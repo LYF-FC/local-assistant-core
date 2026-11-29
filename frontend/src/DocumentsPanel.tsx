@@ -33,6 +33,9 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   useEffect(()=>{setPages(null);setRetryOk(false);},[row?.id,row?.revision]);
   const initialTarget=useRef(initialDocument),initialFilters=useRef(filters);
   const active=useRef<AbortController|null>(null),epoch=useRef(0);
+  // List-only reload after an email import. It has its own controller: the import panel and its result stay open, and
+  // opening the imported document (which aborts `run`) does not cancel it.
+  const listRefresh=useRef<AbortController|null>(null);
   function clear(){setPages(null);setRetryOk(false);setEmailImport(false);setArchive(null);setPage(null);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);setNotice("");}
   async function run<T>(operation:(signal:AbortSignal)=>Promise<T>,accept:(v:T)=>void){
     active.current?.abort();const c=new AbortController();active.current=c;const generation=++epoch.current;setBusy(true);setError("");setNotice("");setArchive(null);
@@ -40,11 +43,19 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
     catch(e){if(c.signal.aborted||epoch.current!==generation)return;if(e instanceof api.DocumentError&&[401,403,404,410].includes(e.status)){clear();setSearch("");if(e.status===401)onUnauthorized();}else if(e instanceof api.DocumentError&&e.status===409){setConflict(true);setHistory(null);setExcerpt(null);setAck(false);setForget(false);}else{setPage(null);setHistory(null);setExcerpt(null);setAck(false);}setError(e instanceof api.DocumentError?e.message:"Documents are unavailable or the selected file is invalid. Reload before repeating a change.");}
     finally{if(!c.signal.aborted&&epoch.current===generation)setBusy(false);}
   }
-  useEffect(()=>{const target=filters===initialFilters.current?initialTarget.current:undefined;if(filters!==initialFilters.current){initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;}clear();if(scopes.length)void run(async s=>({page:await api.list(filters,session.csrfToken,s),selected:searchTarget.current?await readSearchSource(session,searchTarget.current,s,true).then(source=>source.kind==="document"?source.record:null).catch(error=>{if(error instanceof SearchDenied)throw new api.DocumentError(error.status);throw error;}):identityTarget.current?await api.readByIdentity(identityTarget.current,session.user.id,session.csrfToken,s):target?await api.action(target,"read",{},session.csrfToken,s):null}),v=>{initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;setPage(v.page);if(v.selected)setRow(v.selected);});return()=>{active.current?.abort();epoch.current++;};
+  function refreshList(){
+    listRefresh.current?.abort();const c=new AbortController();listRefresh.current=c;
+    api.list(filters,session.csrfToken,c.signal).then(v=>{if(!c.signal.aborted)setPage(v);}).catch(e=>{
+      if(c.signal.aborted)return;
+      if(e instanceof api.DocumentError&&[401,403,404,410].includes(e.status)){active.current?.abort();epoch.current++;setBusy(false);clear();setSearch("");setError(e.message);if(e.status===401)onUnauthorized();}
+      else setError("The document list could not be refreshed and may be out of date. Use Reload documents.");
+    });
+  }
+  useEffect(()=>{const target=filters===initialFilters.current?initialTarget.current:undefined;if(filters!==initialFilters.current){initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;}clear();if(scopes.length)void run(async s=>({page:await api.list(filters,session.csrfToken,s),selected:searchTarget.current?await readSearchSource(session,searchTarget.current,s,true).then(source=>source.kind==="document"?source.record:null).catch(error=>{if(error instanceof SearchDenied)throw new api.DocumentError(error.status);throw error;}):identityTarget.current?await api.readByIdentity(identityTarget.current,session.user.id,session.csrfToken,s):target?await api.action(target,"read",{},session.csrfToken,s):null}),v=>{initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;setPage(v.page);if(v.selected)setRow(v.selected);});return()=>{active.current?.abort();listRefresh.current?.abort();epoch.current++;};
     // The parent remounts on session/CSRF changes; each filter is a fresh scoped page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[filters]);
-  function refresh(changes:Partial<api.Filters>={}){active.current?.abort();epoch.current++;clear();setFilters(v=>({...v,...changes,after:changes.after??null}));}
+  function refresh(changes:Partial<api.Filters>={}){active.current?.abort();listRefresh.current?.abort();epoch.current++;clear();setFilters(v=>({...v,...changes,after:changes.after??null}));}
   function open(item:api.Document){setPages(null);setRetryOk(false);setEmailImport(false);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);void run(s=>api.action(item,"read",{},session.csrfToken,s),v=>{setRow(v);setStart(1);setEnd(1);});}
   function save(values:object){void run(async s=>{
     let v=values;
@@ -60,7 +71,7 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
       <label className="reminder-toggle"><input aria-label="Reviewed documents only" type="checkbox" checked={filters.reviewed_only} onChange={e=>refresh({reviewed_only:e.target.checked})}/>Reviewed documents only</label>
       <form onSubmit={e=>{e.preventDefault();refresh({search});}}><label>Find document text<input aria-label="Find document text" maxLength={160} value={search} onChange={e=>setSearch(e.target.value)}/></label><button disabled={busy}>Search documents</button></form></div>
     <div className="memory-actions"><button disabled={busy} onClick={()=>refresh()}>Reload documents</button><button disabled={busy||conflict} onClick={()=>{setRow(null);setHistory(null);setExcerpt(null);setEmailImport(false);setEditor("upload");setAck(false);setForget(false);}}>Upload document</button><button disabled={busy||conflict} onClick={()=>{setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setEmailImport(true);}}>Import forwarded email…</button></div>
-    {emailImport&&<EmailImportPanel key={filters.scope} scope={filters.scope} session={session} onUnauthorized={onUnauthorized} onOpen={open} onClose={()=>setEmailImport(false)}/>}
+    {emailImport&&<EmailImportPanel key={filters.scope} scope={filters.scope} session={session} onUnauthorized={onUnauthorized} onOpen={open} onImported={refreshList} onClose={()=>setEmailImport(false)}/>}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Loading documents…</p>}
     {page&&<><ul className="memory-list">{page.items.map(item=><li key={item.id}><button disabled={busy||conflict} onClick={()=>open(item)}>{item.title}</button> — {item.reviewed?"Reviewed":"Unreviewed"} · {item.filename}{item.extraction&&<> · <span className="extraction-badge">{extractionBadge(item.extraction)}</span></>}</li>)}</ul>{!page.items.length&&<p>No documents match this page.</p>}{page.next_cursor&&<button disabled={busy||conflict} onClick={()=>refresh({after:page.next_cursor})}>Next document page</button>}</>}
     {editor&&<Editor key={`${editor}-${row?.id??"new"}`} row={row} mode={editor} busy={busy} conflict={conflict} onSave={save}/>}
