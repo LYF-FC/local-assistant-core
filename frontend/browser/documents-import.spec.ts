@@ -213,3 +213,54 @@ test("a successful refresh leaves an unrelated error in place", async ({ page })
   await expect(row(page)).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("Documents are unavailable");
 });
+
+// Serves one document: the list shows its current state and `change` answers the owner's write.
+async function mockOne(page: Page, start: object, changes: Record<string, object>) {
+  let current = start as Record<string, unknown>;
+  const queries: Filters[] = [];
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/documents/query") {
+      const filters = route.request().postDataJSON() as Filters;
+      queries.push(filters);
+      return route.fulfill({ json: { ...documentPage([{ ...current, content_text: undefined }]), filters } });
+    }
+    const operation = path.split("/").at(-1)!;
+    if (operation === "read") return route.fulfill({ json: current });
+    if (changes[operation]) { current = changes[operation] as Record<string, unknown>; return route.fulfill({ json: current }); }
+    return route.fulfill({ status: 404, json: { detail: "Unexpected request" } });
+  });
+  await page.goto("/test-harness/documents.html");
+  return { queries };
+}
+const scan = doc({ id: uid(78), revision: 1, title: "Synthetic scan", filename: "scan.pdf", content_text: "", line_count: 0, text_origin: "pdf_text", text_sha256: "c".repeat(64), extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "no_text", pages: 1, page_spans: [], empty_pages: [] } });
+const read = (engine: "poppler-text-v1" | "poppler-tesseract-v1") => ({ ...scan, revision: 2, content_text: "synthetic line", line_count: 1, extraction: { engine, version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: 1 }], empty_pages: [] } });
+
+for (const [button, engine, badge] of [["Run OCR (up to 2 pages)", "poppler-tesseract-v1", "OCR text (uncertain)"], ["Re-extract PDF text", "poppler-text-v1", "Text extracted"]] as const) {
+  test(`after "${button}" the list badge matches the open document without a reload`, async ({ page }) => {
+    await mockOne(page, scan, { extract: read(engine) });
+    const item = panel(page).getByRole("listitem").filter({ hasText: "Synthetic scan" });
+    await expect(item).toContainText("No text found");
+    await item.getByRole("button", { name: "Synthetic scan", exact: true }).click();
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(item).toContainText(badge);
+    await expect(item).not.toContainText("No text found");
+    await expect(panel(page).getByText("new unreviewed version")).toBeVisible();
+    await expect(page.getByRole("article", { name: "Selected document", exact: true })).toContainText(badge);
+  });
+}
+
+test("the source-save notice stays after the list reloads, until the next action", async ({ page }) => {
+  const before = doc({ id: uid(79), title: "Synthetic note", content_text: "synthetic" });
+  const { queries } = await mockOne(page, before, { correct: { ...before, revision: before.revision + 1, reviewed: true } });
+  await panel(page).getByRole("button", { name: "Synthetic note", exact: true }).click();
+  await page.getByRole("button", { name: "Correct and review", exact: true }).click();
+  await page.getByRole("button", { name: "Save document", exact: true }).click();
+  await expect.poll(() => queries.length).toBe(2);
+  await expect(panel(page).getByRole("listitem")).toContainText("Reviewed");
+  await page.waitForTimeout(300);
+  await expect(panel(page).getByText("Document saved. Replacements require a fresh review.")).toBeVisible();
+  await panel(page).getByRole("button", { name: "Reload documents", exact: true }).click();
+  await expect.poll(() => queries.length).toBe(3);
+  await expect(page.getByText("Document saved.")).toHaveCount(0);
+});
