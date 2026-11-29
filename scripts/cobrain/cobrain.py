@@ -37,6 +37,7 @@ import uuid
 
 IMAGE = "python:3.12-slim"
 LABEL = "cobrain=1"
+OWNER = "cobrain.pid"  # the controller that started a container
 MAX_FILE_BYTES = 64 * 1024
 MAX_CASE_BYTES = 256 * 1024
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
@@ -170,7 +171,7 @@ def tar_of(files):
 def docker_command(name, argv, timeout_s=600):
     # The workspace is a tmpfs filled from stdin: no bind mount, nothing from the host is visible, nothing comes back.
     return [
-        "docker", "run", "--rm", "-i", "--pull", "never", "--name", name, "--label", LABEL, "--network", "none",
+        "docker", "run", "--rm", "-i", "--pull", "never", "--name", name, "--label", LABEL, "--label", f"{OWNER}={os.getpid()}", "--network", "none",
         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
         "--pids-limit", "64", "--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
         "--tmpfs", "/tmp:size=16m", "--tmpfs", "/work:size=32m,mode=1777", "--log-driver", "none",
@@ -191,6 +192,31 @@ def remove_container(name):
     LEFTOVER.append(name)
     print(f"WARNING: sandbox container may still exist: {name}", file=sys.stderr)
     return False
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def sweep_leftovers():
+    """Remove harness containers whose controller is gone. Containers of a running controller are left alone."""
+    listed = subprocess.run(
+        ["docker", "ps", "-a", "--filter", f"label={LABEL}", "--format", '{{.Names}}\t{{.State}}\t{{.Label "' + OWNER + '"}}'],
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    swept = []
+    for line in listed.stdout.splitlines():
+        name, state, pid = (line.split("\t") + ["", ""])[:3]
+        orphan = not alive(int(pid)) if pid.isdigit() else state != "running"
+        if orphan and name.startswith("cobrain-") and remove_container(name):
+            swept.append(name)
+    return swept
 
 
 def run_sandbox(files, argv, timeout_s):
@@ -230,20 +256,27 @@ def run_sandbox(files, argv, timeout_s):
 
 
 def test_summary(output):
-    """(tests run, whether unittest ended OK, how many were skipped or expected failures), from unittest's own report."""
-    lines = [line for line in output.strip().splitlines() if line.strip()]
-    ran = [line for line in lines if re.fullmatch(r"Ran \d+ tests? in .*", line)]
-    count = int(ran[-1].split()[1]) if ran else 0
-    last = lines[-1] if lines else ""
-    ok = bool(re.fullmatch(r"OK( \(.*\))?", last))
-    idle = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", last))
+    """(tests run, whether unittest ended OK, how many were skipped or expected failures), from unittest's own report.
+
+    The verdict is the first non-empty line after the last "Ran N tests" line. Anything printed later (atexit handlers,
+    buffered stdout, interpreter warnings) does not change it; the exit status is checked separately."""
+    lines = output.splitlines()
+    ran = [n for n, line in enumerate(lines) if re.fullmatch(r"Ran \d+ tests? in .*", line)]
+    if not ran:
+        return 0, False, 0
+    count = int(lines[ran[-1]].split()[1])
+    verdict = next((line.strip() for line in lines[ran[-1] + 1 :] if line.strip()), "")
+    ok = bool(re.fullmatch(r"OK( \(.*\))?", verdict))
+    idle = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", verdict))
     return count, ok, idle
 
 
-def tests_passed(exit_code, output, at_least=1):
-    """Exit status 0 is not enough: unittest must have really executed tests, no fewer than before, and ended OK."""
+def tests_passed(exit_code, output, at_least=1, idle_at_most=None):
+    """Exit status 0 is not enough: unittest must have really executed tests, no fewer than before, skipped no more
+    than before (a patch can raise SkipTest inside the failing test) and ended OK."""
     count, ok, idle = test_summary(output)
-    return exit_code == 0 and ok and count >= max(1, at_least) and idle < count
+    allowed = idle_at_most is None or idle <= idle_at_most
+    return exit_code == 0 and ok and count >= max(1, at_least) and idle < count and allowed
 
 
 # ---------------------------------------------------------------- model
@@ -428,15 +461,30 @@ class Ollama:
                 if chunk.get("done"):
                     final = chunk
         tokens, duration = final.get("eval_count", 0), final.get("eval_duration", 0)
+        loaded = self.loaded_context()
         return "".join(text), {
             "ttft_s": round(first or 0, 3),
             "prompt_tokens": final.get("prompt_eval_count", 0),
             "output_tokens": tokens,
             "output_tokens_per_s": round(tokens / (duration / 1e9), 2) if duration else 0,
-            "loaded_context": options["num_ctx"],
+            "loaded_context": loaded or options["num_ctx"],
+            "context_reported_by_runtime": bool(loaded),
+            "requested_context": options["num_ctx"],
+            "prompt_chars": sum(len(m["content"]) for m in messages),
             "num_predict": options["num_predict"],
             "done_reason": final.get("done_reason", ""),
         }
+
+    def loaded_context(self):
+        """The context the runtime says the model is loaded with, or None if it does not say."""
+        try:
+            wanted = self.model if ":" in self.model else self.model + ":latest"
+            for entry in self._json("/api/ps").get("models", []):
+                if entry.get("name") == wanted and isinstance(entry.get("context_length"), int):
+                    return entry["context_length"]
+        except Exception:  # unknown stays unknown
+            return None
+        return None
 
     def close(self):
         try:
@@ -455,6 +503,26 @@ def load_backend(spec):
 
 
 # ---------------------------------------------------------------- host observations
+
+
+def truncation_notes(metrics):
+    """Signs that the runtime cut the input or output. A runtime may drop the start of a long prompt silently."""
+    loaded, prompt = metrics.get("loaded_context", 0), metrics.get("prompt_tokens", 0)
+    notes = []
+    if metrics.get("done_reason") == "length":
+        notes.append("output truncated at the token limit")
+    if not loaded:
+        return notes
+    if prompt >= loaded - 4:
+        notes.append(f"input truncated: {prompt} prompt tokens fill the context of {loaded}")
+    elif metrics.get("prompt_chars", 0) / 4 > loaded:
+        # About four characters per token: an estimate, so it is marked as likely and not as measured.
+        notes.append(f"input likely truncated: about {metrics['prompt_chars'] // 4} tokens estimated for a context of {loaded}")
+    elif prompt + metrics.get("num_predict", 0) > loaded:
+        notes.append(f"output room reduced: {prompt} prompt tokens leave less than the output limit in {loaded}")
+    if metrics.get("requested_context", loaded) != loaded:
+        notes.append(f"runtime loaded context {loaded}, requested {metrics['requested_context']}")
+    return notes
 
 
 def swap_used_bytes():
@@ -567,6 +635,7 @@ def packet(result, diff, tail):
             f"- harness revision: {result['harness_revision']}",
             f"- base commit: {result['base_sha'] or 'not recorded (case not packed from git)'}",
             f"- iterations: {len(result['iterations'])}",
+            f"- input truncation detected or likely: {'YES' if result['input_truncated'] else 'no sign'}",
             f"- unknowns: {one_line('; '.join(result['unknowns']) or 'none recorded', 2000)}",
             "",
             "## Diagnosis (model text)",
@@ -616,6 +685,7 @@ def run(args):
         "citations_rejected": [],
         "validation_plan": "",
         "unknowns": [],
+        "input_truncated": False,
         "iterations": [],
         "metrics": {"ttft_s": [], "prompt_tokens": [], "output_tokens": [], "output_tokens_per_s": []},
         "cloud_usage": "none (local inference only); report Claude/ChatGPT usage separately",
@@ -629,6 +699,9 @@ def run(args):
         result["test_image_id"] = image_id()
         if not result["test_image_id"]:
             raise Refused(f"test image {IMAGE} is not present locally; nothing is downloaded")
+        swept = sweep_leftovers()
+        if swept:
+            result["unknowns"].append("removed leftover sandbox container(s) of an earlier run: " + ", ".join(swept))
         backend = load_backend(args.profile)
         result["model"] = dict(backend.identity)
         result["runtime"] = {"name": backend.kind, "version": getattr(backend, "version", "")}
@@ -641,7 +714,7 @@ def run(args):
         if state == "error":
             raise Refused("the sandbox could not run the tests")
         already = state == "done" and tests_passed(code, output)
-        ran_before = test_summary(output)[0] if state == "done" else 0
+        ran_before, _, idle_before = test_summary(output) if state == "done" else (0, False, 0)
         result["baseline"] = {"test_exit_code": code, "tests_run": ran_before, "passed": already}
         if already:
             result["unknowns"].append("the tests already pass before any change; no repair can be shown")
@@ -659,10 +732,11 @@ def run(args):
             if "loaded_context" in metrics:
                 result["metrics"]["loaded_context"] = result["sampling"]["num_ctx"] = metrics["loaded_context"]
                 result["sampling"]["num_predict"] = metrics["num_predict"]
-                if metrics["done_reason"] == "length":
-                    result["unknowns"].append(f"iteration {number}: output truncated at the token limit")
-                if metrics["prompt_tokens"] >= metrics["loaded_context"] - 1:
-                    result["unknowns"].append(f"iteration {number}: input may have been truncated")
+                notes = truncation_notes(metrics)
+                result["unknowns"] += [f"iteration {number}: {note}" for note in notes]
+                if any(note.startswith("input") for note in notes):
+                    result["input_truncated"] = True
+                result["metrics"]["context_reported_by_runtime"] = metrics.get("context_reported_by_runtime", False)
             (out / f"reply-{number}.txt").write_text(text[:MAX_FILE_BYTES * 2])
             entry = {"n": number, "files_sha256": {}, "test_exit_code": None, "test_output_tail": ""}
             result["iterations"].append(entry)
@@ -699,7 +773,9 @@ def run(args):
             entry.update(test_exit_code=code, test_output_tail=tail)
             if state == "error":
                 raise Refused("the sandbox could not run the tests")
-            if state == "done" and tests_passed(code, output, ran_before):
+            if state == "done" and tests_passed(code, output, ran_before) and not tests_passed(code, output, ran_before, idle_before):
+                result["unknowns"].append(f"iteration {number}: more tests were skipped than before the change; not a pass")
+            if state == "done" and tests_passed(code, output, ran_before, idle_before):
                 if already or all(final[p] == case["files"][p] for p in final):
                     result["unknowns"].append("nothing was repaired: the tests did not need this change")
                     status = "failed"
@@ -760,6 +836,7 @@ def execute(args):
     result = {"status": "error", "exit_code": None, "harness_revision": harness_revision()}
     output = ""
     try:
+        result["swept_leftovers"] = sweep_leftovers()
         state, code, output = run_sandbox(files, args.argv, args.timeout_s)
         result["exit_code"] = code
         ok = code == 0

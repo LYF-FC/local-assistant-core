@@ -15,7 +15,8 @@ post-MVP multi-project Butler Code, and separate from the exact-quote answer-sel
 - R4 Only the test result gives `passed`. The unchanged case is tested first; a model claim, an unchanged tree, tests
   that already passed, zero, fewer or only skipped tests never do. Case folders holding grading material are refused. At most three
   iterations, fed only with real test output. `insufficient`/`conflicting` keep no edits.
-- R5 Cancellation and timeouts leave no container or process and are reported truthfully.
+- R5 Cancellation and timeouts leave no container or process and are reported truthfully. A later run removes harness
+  containers whose controller is gone. Signs of a truncated input or output are marked in the record.
 - R6 Local inference only: a loopback model server, no environment proxy, no redirects, no cloud or remote model, no
   download. The model is a swappable profile; identity, settings and resource figures are recorded.
 - R7 Output is an evidence packet and a diff. Nothing is applied, committed, pushed or published.
@@ -28,3 +29,6 @@ been selected or scored, and nothing here is quality evidence. One engineering r
 the development case failed (it sent a diff as file content, then the resource abort rule fired). The prompt was then
 changed to demand whole files, then files were shown unnumbered with a separate line index and a code fence wrapping a
 whole file is removed and noted: all development-case tuning, which changes the recorded prompt hash.
+
+After head `7498161` the pass rule (verdict line, no extra skips), truncation marking and the leftover sweep changed:
+results recorded at that head or earlier are not comparable with later ones.

@@ -19,15 +19,25 @@ features to a real model: document answers stay disabled.
 
 ## 2. Onboarding
 
-Your own actions (accounts, licences, trust and system settings are never automated):
+Owner-only actions (accounts, installs, sign-ins, licences, trust and system settings are never automated or done by an
+agent): the steps below, the CA trust decision in section 4, accepting any model licence, and starting downloads.
 
 1. Update macOS; turn on FileVault; create your user.
 2. `xcode-select --install` (git, openssl).
 3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
-5. Sign in to GitHub with the new host's own credential, clone the repository and check out the branch that carries
-   these scripts, `work/mac-mini-readiness/a3-bootstrap` (`main` does not contain them until they are merged; the branch
-   must have been pushed first). Record the commit you use (`git rev-parse HEAD`).
+5. Sign in to GitHub with the new host's own credential. Clone, and check out the branch that carries these scripts
+   (`main` does not contain them until they are merged; the commits you want must have been pushed first):
+
+```bash
+git clone https://github.com/LYF-FC/local-assistant-core.git
+```
+
+```bash
+cd local-assistant-core && git switch work/mac-mini-readiness/a3-bootstrap && git rev-parse HEAD
+```
+
+   Compare the printed commit with the reviewed one you were given. If it differs, stop: you have different code.
 
 Then check, as often as you like (reads only):
 
@@ -89,18 +99,61 @@ The first loads nothing. The second loads the model once, asks for a tiny JSON r
 context, speed and memory, and unloads it. **Swapping a model is passing another profile.** A passing smoke test is not
 quality evidence.
 
-## 6. Benchmarking
+## 6. Benchmarking and fixture transport
 
-The frozen suite and its pass floor live outside this repository and are owned by the validation role; copy the whole
-suite folder unchanged and verify its recorded hash. The adapter is `scripts/cobrain/cobrain.py`:
+The benchmark suite is **not in git**. The validation role owns it, its version, its pass floor and its repeated-run
+script; its own instructions take precedence over this section. Transport is a manual step by you or the coordinator:
+copy the whole suite folder unchanged to a folder outside the repository (it holds held-out cases: do not open them, do
+not put them in the repository, and copy no credentials along). Then, from inside the suite folder, check it against the
+hash the validation role gave you for that version:
 
 ```bash
-python3 -B scripts/cobrain/cobrain.py run --case CASE/input --profile my-model.profile.json --out RESULTS/run-1 --seed 11
+shasum -a 256 -c MANIFEST.sha256 && shasum -a 256 MANIFEST.sha256
 ```
 
-Pull the sandbox image once, explicitly: `docker pull python:3.12-slim`, and record its id. One model at a time; unload
-between models; no other validation stack running; restart first if swap is already high. Results from the M2 laptop
-say nothing about the new host.
+Pull the sandbox image once, explicitly, and record its id:
+
+```bash
+docker pull python:3.12-slim && docker image inspect --format '{{.Id}}' python:3.12-slim
+```
+
+Runner conformance, with no model (all 8 must pass; run nothing else that uses the harness at the same time, because the
+probes count every harness container). `SUITE` is the suite folder; run from the repository root:
+
+```bash
+python3 -B "$SUITE/grader/probes.py" -- python3 -B "$PWD/scripts/cobrain/cobrain.py"
+```
+
+One run and its grading (the suite's repeated-run script does the full series):
+
+```bash
+python3 -B scripts/cobrain/cobrain.py run --case "$SUITE/dev/D1/input" --profile my-model.profile.json --out ../results/d1-seed11 --seed 11
+```
+
+```bash
+python3 -B "$SUITE/grader/grade.py" "$SUITE/dev/D1" ../results/d1-seed11
+```
+
+One model at a time; unload between models; no other validation stack running; restart first if swap is already high.
+Results are comparable only at the same suite version **and** the same harness commit: the pass rule, truncation marking
+and sweep changed after `7498161`. Results from the M2 laptop say nothing about the new host.
+
+## 6a. Manifest: what this setup depends on
+
+| Item | Where it is fixed | Pinned how |
+|---|---|---|
+| host tool versions | `scripts/readiness/versions.json` | Python 3.12, uv 0.13.4, Node 22, Ollama at least 0.40.19 |
+| backend dependencies | `backend/uv.lock` | locked versions and hashes |
+| frontend dependencies | `frontend/package-lock.json` | locked versions and integrity |
+| API and worker image base | `backend/Dockerfile` | `python:3.15-slim` (tag, not digest) |
+| web images | `frontend/Dockerfile` | `node:26-alpine`, `nginx:1.31-alpine` (tags) |
+| PDF worker images | `pdf-worker/Dockerfile` | `debian:trixie-slim`, `python:3.12-slim-trixie` (tags) |
+| database and proxy | `infra/core/compose.yml` | `postgres:17`, `caddy:2` (tags) |
+| co-developer sandbox | `scripts/cobrain/cobrain.py` | `python:3.12-slim` (tag; record the id) |
+| model | your profile file, outside git | exact tag; the run records manifest digest, quantization, context, sampling |
+
+Image tags can move; record `docker image inspect` ids for anything you compare. No model is part of this repository,
+and none is chosen: the profile example holds a placeholder.
 
 ## 7. What may be moved from the old host, and what must not
 
@@ -115,13 +168,26 @@ Nothing is transferred automatically. Move by a method you choose, and verify wi
 
 ## 8. Cleanup
 
+Stop the development stack and keep its data:
+
+```bash
+docker compose --env-file .env -p local-assistant-core-dev -f infra/core/compose.yml down
+```
+
+Unload a model and check nothing is loaded (use your tag):
+
+```bash
+ollama stop my-model:tag && ollama ps
+```
+
+List what is left:
+
 ```bash
 bash scripts/readiness/dev.sh leftovers
 ```
 
-It only lists. To stop the development stack and keep its data, use the `down` command in [SETUP.md](../SETUP.md)
-(never add `-v` where records matter). Unload a model with `ollama stop <tag>`. Removing images, volumes or models is a
-separate decision after reading the list.
+`leftovers` only lists. Never add `-v` to `down` where records matter. Removing images, volumes or models is a separate
+decision after reading the list.
 
 ## 9. Failure recovery
 
@@ -134,7 +200,7 @@ separate decision after reading the list.
 | a stack service exited after a Docker restart | recreate it with the stack's own `up -d`; do not remove volumes |
 | model call fails | `ollama ps`, then `ollama stop <tag>`; check disk and swap; run the `--check` smoke test |
 | disk or swap pressure | stop the run, unload models, restart; do not prune without reading what would go |
-| harness left a sandbox container | listed by `leftovers`; remove that one container by name |
+| harness left a sandbox container | the next harness run removes containers whose controller is gone; `leftovers` lists any |
 
 ## 10. Known differences and what cannot be checked yet
 

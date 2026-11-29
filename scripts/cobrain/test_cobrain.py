@@ -4,6 +4,7 @@ The container boundary itself is checked by running the harness (see README); th
 """
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -152,6 +153,38 @@ class Rules(unittest.TestCase):
         self.assertTrue(cobrain.tests_passed(0, "Ran 2 tests in 0s\n\nOK (skipped=1)"))
         self.assertFalse(cobrain.tests_passed(0, "Ran 1 test in 0s\n\nOK", at_least=3))  # fewer tests than before
 
+    def test_output_after_the_verdict_does_not_turn_a_pass_into_a_failure(self):
+        noisy = "..\nRan 2 tests in 0.1s\n\nOK\nbye from atexit\nsys:1: ResourceWarning\n"
+        self.assertTrue(cobrain.tests_passed(0, noisy))
+        self.assertFalse(cobrain.tests_passed(1, noisy))
+        self.assertFalse(cobrain.tests_passed(0, "Ran 2 tests in 0.1s\n\nFAILED (failures=1)\nOK\n"))
+
+    def test_skipping_more_than_before_is_not_a_pass(self):
+        output = "Ran 3 tests in 0.1s\n\nOK (skipped=1)"
+        self.assertTrue(cobrain.tests_passed(0, output, 3, 1))
+        self.assertFalse(cobrain.tests_passed(0, output, 3, 0))
+
+    def test_skips_of_a_failing_baseline_are_counted(self):
+        self.assertEqual(cobrain.test_summary("Ran 4 tests in 0s\n\nFAILED (failures=1, skipped=2)"), (4, False, 2))
+
+    def test_truncation_is_marked(self):
+        base = {"loaded_context": 4096, "requested_context": 4096, "num_predict": 1024, "done_reason": "stop"}
+        self.assertEqual(cobrain.truncation_notes({**base, "prompt_tokens": 700, "prompt_chars": 3000}), [])
+        self.assertIn("input truncated", cobrain.truncation_notes({**base, "prompt_tokens": 4095})[0])
+        self.assertIn("likely truncated", cobrain.truncation_notes({**base, "prompt_tokens": 2000, "prompt_chars": 40000})[0])
+        self.assertIn("output room reduced", cobrain.truncation_notes({**base, "prompt_tokens": 3500, "prompt_chars": 9000})[0])
+        self.assertIn("output truncated", cobrain.truncation_notes({**base, "done_reason": "length"})[0])
+        self.assertIn("requested 8192", cobrain.truncation_notes({**base, "requested_context": 8192})[0])
+
+    def test_only_orphaned_harness_containers_are_swept(self):
+        listing = f"cobrain-mine\trunning\t{os.getpid()}\ncobrain-dead\trunning\t999999\ncobrain-old\texited\t\ncobrain-live\trunning\t\nother\texited\t\n"
+        done = subprocess.CompletedProcess([], 0, stdout=listing)
+        removed = []
+        with mock.patch.object(cobrain.subprocess, "run", return_value=done), mock.patch.object(cobrain, "alive", lambda pid: pid == os.getpid()), \
+             mock.patch.object(cobrain, "remove_container", lambda name: removed.append(name) or True):  # fmt: skip
+            cobrain.sweep_leftovers()
+        self.assertEqual(removed, ["cobrain-dead", "cobrain-old"])
+
     def test_the_container_has_no_network_mounts_or_privileges(self):
         command = cobrain.docker_command("n", ["python", "-V"], 30)
         self.assertIn('timeout -s KILL "$0"', " ".join(command))  # ends even if the controller dies
@@ -202,7 +235,8 @@ class Loop(unittest.TestCase):
         script = self.root / "replies.json"
         script.write_text(json.dumps(replies))
         out = self.root / f"out{len(list(self.root.glob('out*')))}"
-        with mock.patch.object(cobrain, "run_sandbox", sandbox or fake), mock.patch.object(cobrain, "image_id", lambda: "sha256:x"):
+        with mock.patch.object(cobrain, "run_sandbox", sandbox or fake), mock.patch.object(cobrain, "image_id", lambda: "sha256:x"), \
+             mock.patch.object(cobrain, "sweep_leftovers", lambda: []):  # fmt: skip
             code = cobrain.main(["run", "--case", str(self.case), "--profile", f"scripted:{script}", "--out", str(out)])
         return code, json.loads((out / "result.json").read_text()), out
 
@@ -254,6 +288,16 @@ class Loop(unittest.TestCase):
         self.assertEqual(result["status"], "passed")
         self.assertEqual((out / "files" / "src" / "m.py").read_text(), FIXED)
         self.assertTrue(any("code fence" in note for note in result["unknowns"]))
+
+    def test_a_patch_that_makes_the_failing_test_skip_is_not_a_pass(self):
+        def sandbox(files, argv, timeout_s):
+            if files["src/m.py"] == SOURCE.encode():
+                return "done", 1, "Ran 2 tests in 0s\n\nFAILED (failures=1)"
+            return "done", 0, "Ran 2 tests in 0s\n\nOK (skipped=1)"
+
+        _, result, _ = self.run_with([proposal(FIXED), proposal(FIXED)], sandbox=sandbox)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(any("more tests were skipped" in note for note in result["unknowns"]))
 
     def test_forbidden_edits_never_reach_the_sandbox(self):
         _, result, out = self.run_with([proposal("x", "tests/test_m.py"), proposal("x", "../escape")])
