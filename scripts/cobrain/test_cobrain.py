@@ -102,6 +102,20 @@ class Rules(unittest.TestCase):
         self.assertIn("tests/test_m.py", case["tree"])
         self.assertEqual(case["budgets"]["num_ctx"], cobrain.CEILING["num_ctx"])
 
+    def test_files_are_shown_unnumbered_with_a_separate_line_index(self):
+        case = cobrain.load_case(make_case(self.root))
+        user = cobrain.build_prompt(case, [])[1]["content"]
+        self.assertIn('<file path="src/m.py">\n' + SOURCE + "\n</file>", user)
+        self.assertIn('<line_numbers path="src/m.py">\n1| def double(x):\n2|     return x\n</line_numbers>', user)
+
+    def test_only_a_fence_around_the_whole_file_is_removed(self):
+        strip = cobrain.strip_enclosing_fence
+        self.assertEqual(strip("m.py", "```python\n" + FIXED + "```"), (FIXED, True))
+        self.assertEqual(strip("m.py", "```\nx = 1\n```\n"), ("x = 1\n", True))
+        for path, content in (("m.py", FIXED), ("m.py", "```\na\n```\nb\n```"), ("m.py", "x\n```\ny\n```"),
+                              ("m.py", "```python\nx"), ("n.md", "```\ncode\n```")):  # fmt: skip
+            self.assertEqual(strip(path, content), (content, False), content)
+
     def test_replies_must_be_one_well_formed_object(self):
         for text in ("fixed!", "[]", '{"kind":"done"}', '{"kind":"proposal","kind":"proposal"}', '{"kind":"proposal","files":[1]}'):
             with self.assertRaises(cobrain.Refused, msg=text):
@@ -231,6 +245,12 @@ class Loop(unittest.TestCase):
                 outside.append(line)
         self.assertEqual([line for line in outside if line.startswith("- status:")], ["- status: **failed**"])
         self.assertIn("test exit status of the last proposed patch: 1", text)
+
+    def test_a_fenced_file_is_unwrapped_tested_and_noted(self):
+        _, result, out = self.run_with([proposal("```python\n" + FIXED + "```")])
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual((out / "files" / "src" / "m.py").read_text(), FIXED)
+        self.assertTrue(any("code fence" in note for note in result["unknowns"]))
 
     def test_forbidden_edits_never_reach_the_sandbox(self):
         _, result, out = self.run_with([proposal("x", "tests/test_m.py"), proposal("x", "../escape")])

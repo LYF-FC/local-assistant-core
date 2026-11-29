@@ -26,4 +26,5 @@ Implementation: first slice on an unmerged branch. Testing: unit tests, the froz
 its development case with a scripted stand-in (no model). Integration, verification, acceptance: none. No model has
 been selected or scored, and nothing here is quality evidence. One engineering run of an existing local 7B model on
 the development case failed (it sent a diff as file content, then the resource abort rule fired). The prompt was then
-changed to demand whole files: development-case tuning, which changes the recorded prompt hash.
+changed to demand whole files, then files were shown unnumbered with a separate line index and a code fence wrapping a
+whole file is removed and noted: all development-case tuning, which changes the recorded prompt hash.
