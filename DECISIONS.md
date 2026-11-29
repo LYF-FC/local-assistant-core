@@ -430,3 +430,14 @@ The owner decided: "Let's forget about the small co-developer on my macbook pro 
 **Priority now.** Readiness for a Mac mini M5 Pro (64 GB, 2 TB) expected around 1 December 2026: a reproducible Apple Silicon clean-host developer setup, build and test path; native local inference separated from the Linux application and test containers; verified dependency and runtime versions; portable scripts; a model-profile swap and smoke-test command; setup, benchmark and cleanup instructions with safe preflight and failure recovery. The same frozen tasks and quality bar apply; the evaluator changes only to remove demonstrated false-failure or truncation risks, before any candidate is scored, and is then re-frozen and reviewed. An existing Hermes transfer is an optional baseline only. Setup is fresh and synthetic: credentials, sessions, `.env` files, trust material and private keys are never copied, and transfer mechanisms are documented but never silently activated.
 
 **Limits.** The Mac mini is not provisioned or tested, and nothing is claimed about it before it exists. The authority, isolation, data and publication boundaries of the earlier entry are unchanged. The owner keeps acceptance. No push, merge or publication is authorized by this decision.
+
+### 29 November 2026 — Prefer implementation and reasoning quality over speed for the local model
+
+The owner stated a preference for the best practical implementation and reasoning quality, even if much slower; overnight work is acceptable in principle and fast chat is unnecessary. Provenance: pasted by the owner from ChatGPT A1 text and condensed by the Claude A1 session. This is a preference and a **future design requirement**: it promises no implementation or budget, and authorizes no new run.
+
+- The historical 600-second smoke-suite ceiling does not become the final selection ceiling. A separate, versioned quality-first long-task profile is to be designed **before** any new candidate scoring; the current frozen suite is unchanged.
+- Ranking order: (1) independently verified correct multi-file implementation without regressions; (2) truthful evidence and uncertainty; (3) robustness; (4) A1 correction effort; (5) latency. Resource feasibility and explicit time, output and context limits remain, and truncated output is distinguished from model inability. Larger, slower or more thinking is not proof of quality.
+- Any overnight mode runs only an explicitly started, approved issue, with bounded iterations, retries and deadline, resumable evidence, the isolated allowed runner, cancellation and a final diff for ChatGPT A1 review. No automatic publication, unrestricted shell, private data or standing automation.
+- 30 to 60 minutes per task and 6 to 8 hours per batch are suggestions to validate, not configured limits or promises.
+
+The Mac mini focus is unchanged and M2 model selection stays cancelled. No Mac mini benchmark has run, and no model is ranked or selected.
