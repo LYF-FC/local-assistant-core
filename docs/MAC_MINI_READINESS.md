@@ -25,7 +25,9 @@ Your own actions (accounts, licences, trust and system settings are never automa
 2. `xcode-select --install` (git, openssl).
 3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
-5. Sign in to GitHub with the new host's own credential and clone the repository.
+5. Sign in to GitHub with the new host's own credential, clone the repository and check out the branch that carries
+   these scripts, `work/mac-mini-readiness/a3-bootstrap` (`main` does not contain them until they are merged; the branch
+   must have been pushed first). Record the commit you use (`git rev-parse HEAD`).
 
 Then check, as often as you like (reads only):
 
@@ -33,7 +35,8 @@ Then check, as often as you like (reads only):
 bash scripts/readiness/dev.sh preflight
 ```
 
-`FAIL` blocks the step it names. `WARN` is a difference to decide on.
+`python3` may be Apple's 3.9 from the command line tools; the preflight, harness and readiness tests run on it, but the
+backend needs Python 3.12. `FAIL` blocks the step it names. `WARN` is a difference to decide on.
 
 ## 3. Build and test
 
@@ -53,7 +56,9 @@ bash scripts/readiness/dev.sh build
 bash scripts/readiness/dev.sh harness-check
 ```
 
-`setup` downloads the locked dependencies; the other three use what is installed. These need no database or model.
+`setup` downloads the locked dependencies; the other three use what is installed (`uv` is told never to fetch a Python).
+**Host tests do not cover the container runtime:** the images use Python 3.15 and Node 26, and CI does not test arm64, so
+passing here says nothing about the stack on the new host. These need no database or model.
 PostgreSQL integration, restore and browser tests need their own disposable targets: see [TESTING.md](TESTING.md).
 
 ## 4. Run the development stack

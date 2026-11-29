@@ -64,6 +64,10 @@ class Smoke(unittest.TestCase):
         self.assertEqual((report["loaded"], report["runtime"]["version"]), (False, "9.9.9"))
         self.assertNotIn("/api/chat", StandIn.calls)
 
+    def test_the_profile_context_is_used(self):
+        report = smoke_model.smoke({**self.profile, "options": {"num_ctx": 8192}}, check_only=False)
+        self.assertEqual(report["metrics"]["loaded_context"], 8192)
+
     def test_one_generation_is_reported_and_the_model_is_unloaded(self):
         report = smoke_model.smoke(self.profile, check_only=False)
         self.assertTrue(report["answered"] and report["model"]["digest_unchanged"])
@@ -93,16 +97,31 @@ class Preflight(unittest.TestCase):
     def test_inference_needs_a_server_and_cloud_switched_off(self):
         answers = {"/api/version": {"version": "0.40.19"}, "/api/tags": {"models": []}}
         with tempfile.TemporaryDirectory() as home:
-            levels = {r["name"]: r["level"] for r in preflight.check_inference(home, answers.__getitem__)}
+            levels = {r["name"]: r["level"] for r in preflight.check_inference(home, answers.__getitem__, lambda: ["127.0.0.1"])}
             self.assertEqual((levels["ollama"], levels["ollama cloud"]), ("PASS", "FAIL"))
             (Path(home) / ".ollama").mkdir()
             (Path(home) / ".ollama" / "server.json").write_text('{"disable_ollama_cloud": true}')
-            self.assertTrue(all(r["level"] == "PASS" for r in preflight.check_inference(home, answers.__getitem__)))
+            self.assertTrue(all(r["level"] == "PASS" for r in preflight.check_inference(home, answers.__getitem__, lambda: ["127.0.0.1", "[::1]"])))
 
         def down(path):
             raise OSError
 
         self.assertEqual([r["level"] for r in preflight.check_inference("/nonexistent", down)], ["FAIL"])
+
+    def test_a_server_open_to_the_network_or_unverifiable_fails(self):
+        answers = {"/api/version": {"version": "0.40.19"}, "/api/tags": {"models": []}}
+        for addresses in (["*"], ["0.0.0.0"], ["127.0.0.1", "192.168.1.5"], []):
+            rows = preflight.check_inference("/nonexistent", answers.__getitem__, lambda: addresses)
+            self.assertEqual(next(r for r in rows if r["name"] == "ollama network")["level"], "FAIL", addresses)
+        with mock.patch.object(preflight, "output", lambda *c: "p1\nf4\nn127.0.0.1:11434\nf5\nn*:11434"):
+            self.assertEqual(preflight.listening_addresses(), ["127.0.0.1", "*"])
+
+    def test_downloads_are_confined_to_setup_and_python_is_pinned(self):
+        text = (HERE / "dev.sh").read_text()
+        self.assertIn("export UV_PYTHON_DOWNLOADS=never", text)
+        self.assertIn('uv sync --locked --extra dev --python "$PY" --no-python-downloads', text)
+        self.assertEqual(text.count("uv sync"), 1)
+        self.assertNotIn("uv run --locked", text)  # a bare `uv run` would sync, and so download
 
     def test_a_missing_python_can_be_provided_by_uv_without_a_download(self):
         def fake(*command):

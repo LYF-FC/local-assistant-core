@@ -126,7 +126,13 @@ def cloud_disabled(home):
         return False
 
 
-def check_inference(home=None, fetch=local_json):
+def listening_addresses(port=11434):
+    """The local addresses something listens on for `port`, as lsof reports them. Empty if that cannot be seen."""
+    text = output("lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn")
+    return [line[1:].rsplit(":", 1)[0] for line in (text or "").splitlines() if line.startswith("n")]
+
+
+def check_inference(home=None, fetch=local_json, listening=listening_addresses):
     try:
         version = fetch("/api/version").get("version", "")
         models = fetch("/api/tags").get("models", [])
@@ -135,6 +141,14 @@ def check_inference(home=None, fetch=local_json):
         return
     old = tuple(int(p) for p in re.findall(r"\d+", version)[:3]) < tuple(int(p) for p in PINS["ollama_minimum"].split("."))
     yield result("WARN" if old else "PASS", "ollama", f"{version} (native, not in a container)", f"expected at least {PINS['ollama_minimum']}" if old else "")
+    addresses = listening()
+    local = bool(addresses) and all(a in ("127.0.0.1", "[::1]") for a in addresses)
+    yield result(
+        "PASS" if local else "FAIL",
+        "ollama network",
+        ("loopback only" if local else f"listening on {', '.join(sorted(set(addresses)))}") if addresses else "listening address could not be verified",
+        "the model server must listen on 127.0.0.1 only: remove OLLAMA_HOST / 'expose to the network', then restart Ollama",
+    )
     off = cloud_disabled(home or os.path.expanduser("~"))
     yield result("PASS" if off else "FAIL", "ollama cloud", "disabled" if off else "not shown as disabled", 'set "disable_ollama_cloud": true in ~/.ollama/server.json yourself, then restart Ollama')
     yield result("PASS", "local models", ", ".join(sorted(m.get("name", "?") for m in models)) or "none yet")

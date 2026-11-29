@@ -50,8 +50,10 @@ def smoke(profile, check_only, timeout_s=300):
     if check_only:
         return report
     swap = cobrain.swap_used_bytes()
+    # The context the profile will really be used with, so that memory figures and fit are honest.
+    budgets = {**BUDGETS, "num_ctx": int(profile.get("options", {}).get("num_ctx", BUDGETS["num_ctx"]))}
     try:
-        text, metrics = backend.reply(MESSAGES, BUDGETS, 11, time.monotonic() + timeout_s)
+        text, metrics = backend.reply(MESSAGES, budgets, 11, time.monotonic() + timeout_s)
         report.update(loaded=True, answered=bool(text.strip()), reply=text[:200], metrics=metrics)
         report["memory"] = {"runtime_rss_bytes": cobrain.runtime_rss_bytes(), "swap_used_bytes_before": swap, "swap_used_bytes_after": cobrain.swap_used_bytes()}
         report["model"]["digest_unchanged"] = backend.digest() == backend.identity["manifest_digest"]
