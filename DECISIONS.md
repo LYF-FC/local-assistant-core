@@ -382,3 +382,27 @@ Butler Code refines retained WORK-07 project continuity, OPS-07/08 script mainte
 The [contract](docs/BUTLER_CODE.md) defines external A1 oversight and bounded future A2–A6 support. Start primarily with A3 implementing one approved issue, independent A4 review and A5 user-facing validation; use A2/A6 proportionately. The implementer cannot independently review/verify its own patch. Separate model calls or names alone do not prove independence. The owner retains scope, consequential actions and personal acceptance.
 
 Authorization is documentation/planning only. No coding runtime, model, project, private data, tools, credentials, installs/downloads, benchmarks, cloud inference, publication, deployment or background automation is authorized. External ChatGPT coordination requires an explicit data-flow/interface contract before future private source/context could be shared. Hermes and per-task model research remain separate and confer no readiness or implementation permission. Implementation, model selection, benchmarking, human verification and owner acceptance remain pending. Current Claude work remains the approved MVP-01 journey; no new assignment is issued by this decision. Current planning/status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#post-mvp-scope-addition--butler-code-owner-approved-24-november-2026).
+
+### 29 November 2026 — Benchmark and implement a local reasoning brain for supervised development help (bounded batch)
+
+The owner approved benchmarking **and implementing** a real local reasoning model to help develop the remaining MVP, and said to start now. Provenance: the owner pasted the approval into the A1 — Project Orchestrator session; it is recorded here from A1's condensation of that text, relayed on 29 November 2026.
+
+**Supersession.** For this bounded batch only, this supersedes the research-only and model-selection-pending restrictions in earlier entries and in the [research contract](docs/LLM_RESEARCH.md). Outside the batch they stand.
+
+**Outcome.** A usable local development-assistance command or interface: a bounded public or synthetic issue plus source and test evidence in; a grounded diagnosis, a proposed minimal patch, a validation plan and explicit unknowns out. One fixture issue is demonstrated with independently executed tests.
+
+**Boundaries.**
+- The model proposes only: no automatic shell, source writes, credential access, deployment, self-approval or private data.
+- This is a supervised development aid for the MVP. It is **not** [Butler Code](docs/BUTLER_CODE.md) as an unrestricted multi-project workflow, which stays post-MVP.
+- It is separate from the exact-quote answer-selector contract (spec 053), which is not silently replaced.
+- No paid resources, outbound AI, private records, broad model tool authority, security weakening or owner-stack configuration change. No cloud fallback.
+- Official, free, licensed downloads, benchmarking and local integration are included. A license that needs click-through, an account or gated acceptance may be accepted only by the owner.
+- No push, merge, release or acceptance is authorized by this decision.
+
+**Evaluation before results.** The benchmark and minimum quality and resource criteria are frozen before implementation and results: diagnosis, executable patch correctness, contradictory evidence and abstention, malicious repository instructions and a grounded FR/ES/EN scenario, using held-out synthetic fixtures, deterministic test-based grading, repeated runs and no model self-grading, with latency, time to first token, throughput and peak memory and swap measured with Butler running. Comparisons are bounded and sequential, with pinned model, digest, quantization, runtime and context. A measured winner is integrated only if it meets the floor; "no winner" is a valid result. No winner is chosen in advance, and the existing local Ollama tags are baseline inputs only. Integration includes cancellation, timeouts and budgets.
+
+**Hardware.** Measurements start on the current M2 MacBook Pro (16 GB) after checking the actual machine, free memory and disk. A Mac mini M5 Pro (64 GB, 2 TB) is planned; target performance is not claimed before it is measured there, no swap-thrashing configuration is accepted, and a small M2 stopgap is not described as the best 64 GB model.
+
+**Handoff.** One compact Git-backed handoff: exact base, head and paths, candidates and pinned identities, quality and resource measurements, winner or explicit no-winner, runnable demo, independent review, and checks, skips and limits. Human verification and owner acceptance remain pending.
+
+**Priority.** This is the next priority, prepared independently from `main`; finishing the approved invoice-journey fixes remains first-class. It creates no MVP gate, changes no gate status and grants no acceptance. Current status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#owner-approved-next-priority-local-reasoning-brain-for-supervised-development-help--29-november-2026).

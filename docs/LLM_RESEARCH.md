@@ -2,6 +2,8 @@
 
 Owner-requested investigation, 8 November 2026. RND-04/05 extend per-service lifecycle research and product innovation; they do not activate a model, change a running agent, download weights, grant a tool or authorize external inference. Both remain planned research. See [register](FEATURE_REGISTER.md), [dependencies](FEATURE_DEPENDENCIES.md), [installation controls](CONFIGURABLE_INSTALLATIONS.md) and [constitution](../.specify/memory/constitution.md).
 
+**29 November 2026:** the owner approved a bounded batch that benchmarks and implements a local reasoning model for supervised development help. For that batch only, the [decision](../DECISIONS.md#29-november-2026--benchmark-and-implement-a-local-reasoning-brain-for-supervised-development-help-bounded-batch) supersedes the research-only, no-download and selection-pending statements in this document; they stand for everything else. No benchmark result or selection is recorded by this note.
+
 ## Specify
 
 Determine whether one general local model or a small set of task-specific local models best meets actual household/professional requirements on each installation's supported hardware. Compare dense and sparse mixture-of-experts (MoE) candidates using reproducible task, privacy, reliability and resource evidence. Preserve a single-model baseline; specialization is a hypothesis, not a mandatory multi-model platform.
