@@ -173,6 +173,19 @@ class Portability(unittest.TestCase):
         for pattern in (r"\brm\b", r"prune", r"down -v", r"\bgit push\b", r"ollama (rm|pull)", r"docker (rm|rmi|volume)"):
             self.assertIsNone(re.search(pattern, code), pattern)
 
+    def test_what_macos_does_not_run_is_listed_exists_and_never_reads_as_a_pass(self):
+        listed = [line for line in (HERE / "macos-not-run.txt").read_text().splitlines() if line and not line.startswith("#")]
+        self.assertTrue(listed)
+        for item in listed:
+            path, _, test = item.partition("::")
+            source = (ROOT / "backend" / path).read_text()
+            if test:
+                self.assertIn(f"def {test}(", source)
+        text = (HERE / "dev.sh").read_text()
+        self.assertIn("NOT RUN on macOS", text)
+        self.assertIn("RESULT: INCOMPLETE", text)
+        self.assertIn("exit 3", text)
+
     def test_usage_is_shown_for_unknown_steps(self):
         done = subprocess.run(["bash", str(HERE / "dev.sh"), "wipe"], capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 2)

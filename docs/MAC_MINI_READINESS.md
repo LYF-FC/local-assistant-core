@@ -72,6 +72,14 @@ leaves out the coverage report, the frontend clean install and build (see `build
 script tests. The co-developer harness and readiness tests run **only** through `harness-check`; neither `make check` nor
 CI runs them.
 
+**On macOS `test` cannot run the whole backend suite.** Run unfiltered on an Apple M2 it gave 51 failed and 652 errors:
+the recovery code needs `os.O_PATH`, which only Linux has, and one calendar test sees an extra macOS variable. `test`
+therefore leaves out the files listed in `scripts/readiness/macos-not-run.txt`, prints them as **NOT RUN**, runs every
+other step even after a failure, and exits **3** when what ran passed but something was not run (1 for a failure; 0 only
+if everything ran). Observed on that machine: 2151 backend and 870 frontend tests passed, exit 3. Exit 3 is not a pass;
+Linux CI is where the listed tests run. The present container images lack the test tools, so no local container run is
+offered.
+
 `setup` downloads the locked dependencies; the other three use what is installed (`uv` is told never to fetch a Python).
 **Host tests do not cover the container runtime:** the images use Python 3.15 and Node 26, and CI does not test arm64, so
 passing here says nothing about the stack on the new host. These need no database or model.
@@ -111,11 +119,13 @@ quality evidence.
 
 ## 6. Benchmarking and fixture transport
 
-The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v2**, manifest hash
-`af2517da545f281efb4eee216ae7e3c07de333745852442ebe0c06b59ad2864f`, and its own `MAC-MINI.md` takes precedence over
-this section. Transport is a deliberate manual step by you or the coordinator: copy the whole suite folder to a folder
-outside the repository (it holds held-out cases: do not open them or put them in the repository; copy no credentials,
-`.env`, sessions, trust stores or keys). Needed besides section 2: a local `python:3.12-slim` image, pulled by you:
+The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v3**
+(`a5-brain-suite-v3`), manifest hash `72be3ae83343358a62d85e3eb6a1bbf84595a8c5c0026263135eb837a72ae782`, and its own
+`MAC-MINI.md` takes precedence over this section (the commands below follow the v2 note; v3's own note was not read when
+this was written). Transport is a deliberate manual step by you or the coordinator: copy the whole folder **by hand** to
+a place outside the repository, then verify its manifest. Only `dev/D1` is public. The held-out cases are kept from the
+implementer by convention, not by access control: do not open them, show them to a model or put them in the repository.
+Copy no credentials, `.env`, sessions, trust stores or keys. Needed besides section 2: a local `python:3.12-slim` image, pulled by you:
 
 ```bash
 docker pull python:3.12-slim && docker image inspect --format '{{.Id}}' python:3.12-slim
@@ -140,8 +150,9 @@ shasum -a 256 -c MANIFEST.sha256 && shasum -a 256 MANIFEST.sha256
 python3 -B grader/selfcheck.py
 ```
 
-Stand-ins only, no model (`HARNESS` is the repository checkout, `HEAD` its reviewed commit, the last argument an empty
-folder):
+Stand-ins only, no model. `HARNESS` is the repository checkout and `HEAD` the commit you checked out and compared with
+the reviewed one (set it with `HEAD="$(git -C "$HARNESS" rev-parse HEAD)"` only after that comparison); the last argument
+is an empty folder:
 
 ```bash
 python3 -B grader/rehearse.py "$HARNESS" "$HEAD" ../rehearsal

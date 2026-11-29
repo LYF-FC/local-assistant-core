@@ -32,10 +32,37 @@ case "${1:-}" in
     [ -d backend/.venv ] && [ -d frontend/node_modules ] || die "run 'setup' first"
     # uv would only warn and use a wrong environment with --no-sync, so the version is checked here.
     backend/.venv/bin/python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || die "backend/.venv is not Python $PY; run 'setup'"
-    (cd backend && run ruff check . ../pdf-worker && run ruff format --check . ../pdf-worker)
-    (cd backend && run pytest -m 'not integration' --allow-unix-socket)
-    (cd frontend && npm test)
-    (cd backend && run python ../scripts/check_repository.py)
+    # Every step runs even after a failure, and the end says what passed, what failed and what was not run.
+    # Exit status: 0 everything ran and passed, 1 something failed, 3 nothing failed but some tests were NOT RUN.
+    failed="" notrun=0
+    step() {
+      local name="$1" dir="$2"; shift 2
+      if (cd "$dir" && "$@"); then say "PASS: $name"; else say "FAIL: $name"; failed="$failed $name;"; fi
+    }
+    deselect=()
+    if [ "$(uname -s)" = Darwin ]; then
+      while IFS= read -r item; do
+        case "$item" in
+          ''|'#'*) continue ;;
+          *::*) deselect+=("--deselect=$item") ;;
+          *) deselect+=("--ignore=$item") ;;
+        esac
+        notrun=$((notrun + 1))
+      done < scripts/readiness/macos-not-run.txt
+    fi
+    step "backend lint" backend run ruff check . ../pdf-worker
+    step "backend format" backend run ruff format --check . ../pdf-worker
+    step "backend unit tests" backend run pytest -m 'not integration' --allow-unix-socket ${deselect[@]+"${deselect[@]}"}
+    step "frontend unit tests" frontend npm test
+    step "repository policy" backend run python ../scripts/check_repository.py
+    if [ "$notrun" -gt 0 ]; then
+      say "NOT RUN on macOS (Linux-only; this is not a pass), $notrun entries:"
+      grep -v '^#' scripts/readiness/macos-not-run.txt | sed 's/^/[readiness]   /'
+      say "CI on Linux runs them."
+    fi
+    if [ -n "$failed" ]; then say "RESULT: FAILED:$failed"; exit 1; fi
+    if [ "$notrun" -gt 0 ]; then say "RESULT: INCOMPLETE. What ran passed; the tests listed above were not run."; exit 3; fi
+    say "RESULT: all steps ran and passed"
     ;;
   build)
     need npm
