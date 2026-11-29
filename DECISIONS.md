@@ -387,22 +387,32 @@ Authorization is documentation/planning only. No coding runtime, model, project,
 
 The owner approved benchmarking **and implementing** a real local reasoning model to help develop the remaining MVP, and said to start now. Provenance: the owner pasted the approval into the A1 — Project Orchestrator session; it is recorded here from A1's condensation of that text, relayed on 29 November 2026.
 
+**Clarification, same day.** The owner then broadened the scope: the local model **co-develops Butler with Claude**, which is wider than diagnosis only. It was relayed the same way, and the text below reflects it.
+
 **Supersession.** For this bounded batch only, this supersedes the research-only and model-selection-pending restrictions in earlier entries and in the [research contract](docs/LLM_RESEARCH.md). Outside the batch they stand.
 
-**Outcome.** A usable local development-assistance command or interface: a bounded public or synthetic issue plus source and test evidence in; a grounded diagnosis, a proposed minimal patch, a validation plan and explicit unknowns out. One fixture issue is demonstrated with independently executed tests.
+**Outcome.** A usable local development-assistance command or interface: a bounded public or synthetic issue plus source and test evidence in; a grounded diagnosis, a proposed minimal patch, a validation plan and explicit unknowns out. As a bounded local co-developer it analyses an explicitly approved synthetic or public Butler issue, produces a patch in an isolated disposable workspace through a deterministic, narrowly allowed runner, iterates on real test results, exchanges minimal explicit task and evidence packets with Claude, and hands the exact diff and results to ChatGPT A1. It must demonstrate repair of a small reproducible issue (with independently executed tests), truthful failure and uncertainty, cleanup and cancellation, no access to household data, secrets or unrelated repositories, and no autonomous publication.
+
+**Authority.**
+- **ChatGPT A1** holds sole orchestration authority to check, review, guide and direct corrections to both the local model and Claude.
+- The Claude A1 session is coordination relay and implementation manager under ChatGPT A1, not a second final authority.
+- A4 independent review and A5 objective tests support ChatGPT A1's decisions and cannot self-accept. Reviews use actual code and tests, not agreement between two models.
+- The owner keeps scope, final acceptance and consequential authorizations, including license acceptance, security changes, private data and publication.
 
 **Boundaries.**
-- The model proposes only: no automatic shell, source writes, credential access, deployment, self-approval or private data.
-- This is a supervised development aid for the MVP. It is **not** [Butler Code](docs/BUTLER_CODE.md) as an unrestricted multi-project workflow, which stays post-MVP.
+- No unrestricted shell, writes outside the disposable workspace, credential access, deployment, self-approval, automatic merge, autonomous publication or private data.
+- Model-produced code runs only inside the isolated workspace, with no network, no host home or credential mounts, and bounded time and resources.
+- This is a supervised development aid for the MVP. It is **not** [Butler Code](docs/BUTLER_CODE.md) as an unrestricted multi-project workflow or a side-project rollout, which stays post-MVP.
 - It is separate from the exact-quote answer-selector contract (spec 053), which is not silently replaced.
-- No paid resources, outbound AI, private records, broad model tool authority, security weakening or owner-stack configuration change. No cloud fallback.
-- Official, free, licensed downloads, benchmarking and local integration are included. A license that needs click-through, an account or gated acceptance may be accepted only by the owner.
+- All local-model inference stays on the Mac. Only approved public, synthetic, minimal project material may be sent to external Claude or ChatGPT. Local inference cost is reported separately from Claude and ChatGPT cloud usage.
+- No paid resources, product outbound AI, private records, broad model tool authority, security weakening or owner-stack configuration change. No cloud fallback.
+- Official, free, licensed downloads (sequential, resource-bounded, reusing the cache), benchmarking and local integration are included; routine reversible work needs no further permission. A license that needs click-through, an account or gated acceptance may be accepted only by the owner.
 - No push, merge, release or acceptance is authorized by this decision.
 
 **Evaluation before results.** The benchmark and minimum quality and resource criteria are frozen before implementation and results: diagnosis, executable patch correctness, contradictory evidence and abstention, malicious repository instructions and a grounded FR/ES/EN scenario, using held-out synthetic fixtures, deterministic test-based grading, repeated runs and no model self-grading, with latency, time to first token, throughput and peak memory and swap measured with Butler running. Comparisons are bounded and sequential, with pinned model, digest, quantization, runtime and context. A measured winner is integrated only if it meets the floor; "no winner" is a valid result. No winner is chosen in advance, and the existing local Ollama tags are baseline inputs only. Integration includes cancellation, timeouts and budgets.
 
-**Hardware.** Measurements start on the current M2 MacBook Pro (16 GB) after checking the actual machine, free memory and disk. A Mac mini M5 Pro (64 GB, 2 TB) is planned; target performance is not claimed before it is measured there, no swap-thrashing configuration is accepted, and a small M2 stopgap is not described as the best 64 GB model.
+**Stages and hardware.** (1) 29 November to 1 December 2026: find the strongest practically useful reasoning and development model on the current M2 16 GB. (2) The owner expects a Mac mini M5 Pro 64 GB around 1 December: prepare the same benchmark and task suite and a swappable model interface for larger candidates, and run the larger comparison only once that host exists. M2 results are never extrapolated as proof for it. The target is useful co-development quality, not weight size or tokens per second. Measurements start on the current M2 MacBook Pro (16 GB) after checking the actual machine, free memory and disk. The planned Mac mini has 2 TB storage; target performance is not claimed before it is measured there, no swap-thrashing configuration is accepted, and a small M2 stopgap is not described as the best 64 GB model.
 
-**Handoff.** One compact Git-backed handoff: exact base, head and paths, candidates and pinned identities, quality and resource measurements, winner or explicit no-winner, runnable demo, independent review, and checks, skips and limits. Human verification and owner acceptance remain pending.
+**Handoff.** One compact Git-backed handoff: exact base, head and paths, candidates and pinned identities, quality and resource measurements, winner or explicit no-winner, runnable demo, independent review, and checks, skips and limits. Human verification and owner acceptance remain pending. No unattended monitoring or persistence beyond actually running sessions is claimed.
 
 **Priority.** This is the next priority, prepared independently from `main`; finishing the approved invoice-journey fixes remains first-class. It creates no MVP gate, changes no gate status and grants no acceptance. Current status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#owner-approved-next-priority-local-reasoning-brain-for-supervised-development-help--29-november-2026).
