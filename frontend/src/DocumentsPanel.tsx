@@ -36,7 +36,9 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   // List-only reload after an email import. It has its own controller: the import panel and its result stay open, and
   // opening the imported document (which aborts `run`) does not cancel it.
   const listRefresh=useRef<AbortController|null>(null);
-  function clear(){setPages(null);setRetryOk(false);setEmailImport(false);setArchive(null);setPage(null);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);setNotice("");}
+  const refreshFailed="The document list could not be refreshed and may be out of date. Use Reload documents.";
+  // Everything that clears the library also drops a list re-read in flight, so it cannot put the list back.
+  function clear(){listRefresh.current?.abort();setPages(null);setRetryOk(false);setEmailImport(false);setArchive(null);setPage(null);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);setNotice("");}
   async function run<T>(operation:(signal:AbortSignal)=>Promise<T>,accept:(v:T)=>void){
     active.current?.abort();const c=new AbortController();active.current=c;const generation=++epoch.current;setBusy(true);setError("");setNotice("");setArchive(null);
     try{const result=await operation(c.signal);if(!c.signal.aborted&&epoch.current===generation)accept(result);}
@@ -45,17 +47,17 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   }
   function refreshList(){
     listRefresh.current?.abort();const c=new AbortController();listRefresh.current=c;
-    api.list(filters,session.csrfToken,c.signal).then(v=>{if(!c.signal.aborted)setPage(v);}).catch(e=>{
+    api.list(filters,session.csrfToken,c.signal).then(v=>{if(!c.signal.aborted){setPage(v);setError(message=>message===refreshFailed?"":message);}}).catch(e=>{
       if(c.signal.aborted)return;
       if(e instanceof api.DocumentError&&[401,403,404,410].includes(e.status)){active.current?.abort();epoch.current++;setBusy(false);clear();setSearch("");setError(e.message);if(e.status===401)onUnauthorized();}
-      else setError("The document list could not be refreshed and may be out of date. Use Reload documents.");
+      else setError(refreshFailed);
     });
   }
   useEffect(()=>{const target=filters===initialFilters.current?initialTarget.current:undefined;if(filters!==initialFilters.current){initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;}clear();if(scopes.length)void run(async s=>({page:await api.list(filters,session.csrfToken,s),selected:searchTarget.current?await readSearchSource(session,searchTarget.current,s,true).then(source=>source.kind==="document"?source.record:null).catch(error=>{if(error instanceof SearchDenied)throw new api.DocumentError(error.status);throw error;}):identityTarget.current?await api.readByIdentity(identityTarget.current,session.user.id,session.csrfToken,s):target?await api.action(target,"read",{},session.csrfToken,s):null}),v=>{initialTarget.current=undefined;searchTarget.current=undefined;identityTarget.current=undefined;setPage(v.page);if(v.selected)setRow(v.selected);});return()=>{active.current?.abort();listRefresh.current?.abort();epoch.current++;};
     // The parent remounts on session/CSRF changes; each filter is a fresh scoped page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[filters]);
-  function refresh(changes:Partial<api.Filters>={}){active.current?.abort();listRefresh.current?.abort();epoch.current++;clear();setFilters(v=>({...v,...changes,after:changes.after??null}));}
+  function refresh(changes:Partial<api.Filters>={}){active.current?.abort();epoch.current++;clear();setFilters(v=>({...v,...changes,after:changes.after??null}));}
   function open(item:api.Document){setPages(null);setRetryOk(false);setEmailImport(false);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);void run(s=>api.action(item,"read",{},session.csrfToken,s),v=>{setRow(v);setStart(1);setEnd(1);});}
   function save(values:object){void run(async s=>{
     let v=values;

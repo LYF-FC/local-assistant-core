@@ -105,3 +105,111 @@ test("a refresh refused as signed out clears the library and signs out", async (
   await expect(page.getByLabel("Signed out", { exact: true })).toHaveAttribute("data-count", "1");
   await expect(page.getByRole("region", { name: "Offline email import", exact: true })).toHaveCount(0);
 });
+
+// Holds the list re-read that follows an import until `release` is called.
+function holdRefresh() {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const state = { answered: false, release: () => release(), afterImport: async (filters: Filters, route: Route) => {
+    await held;
+    await route.fulfill({ json: { ...documentPage([{ ...imported, content_text: undefined }]), filters } }).catch(() => undefined);
+    state.answered = true;
+    return true;
+  } };
+  return state;
+}
+const openImported = (page: Page) => page.getByRole("button", { name: "Open imported document", exact: true }).click();
+const readAnswers = (page: Page, status: number) => page.route(`**/api/v1/documents/${imported.id}/read`, route => route.fulfill(status === 200 ? { json: imported } : { status, json: { detail: "x" } }));
+
+for (const status of [403, 404, 410]) {
+  test(`a read refused with ${status} drops the refresh in flight, so the cleared library stays empty`, async ({ page }) => {
+    const refresh = holdRefresh();
+    await mock(page, { afterImport: refresh.afterImport });
+    await readAnswers(page, status);
+    await open(page);
+    await submitImport(page);
+    await openImported(page);
+    await expect(page.getByRole("alert")).toContainText("no longer available");
+    refresh.release();
+    await expect.poll(() => refresh.answered).toBe(true);
+    await page.waitForTimeout(300);
+    await expect(row(page)).toHaveCount(0);
+  });
+  test(`a refresh refused with ${status} clears the library without signing out`, async ({ page }) => {
+    await mock(page, { afterImport: async (_filters, route) => { await route.fulfill({ status, json: { detail: "x" } }); return true; } });
+    await open(page);
+    await submitImport(page);
+    await expect(page.getByRole("alert")).toContainText("no longer available");
+    await expect(page.getByRole("region", { name: "Offline email import", exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Signed out", { exact: true })).toHaveAttribute("data-count", "0");
+  });
+}
+
+test("opening the imported document does not cancel the refresh", async ({ page }) => {
+  const refresh = holdRefresh();
+  await mock(page, { afterImport: refresh.afterImport });
+  await readAnswers(page, 200);
+  await open(page);
+  await submitImport(page);
+  await openImported(page);
+  await expect(page.getByRole("article", { name: "Selected document", exact: true })).toBeVisible();
+  refresh.release();
+  await expect(row(page)).toBeVisible();
+});
+
+test("unmounting the panel aborts the refresh in flight", async ({ page }) => {
+  const refresh = holdRefresh();
+  await mock(page, { afterImport: refresh.afterImport });
+  await open(page);
+  const sent = page.waitForRequest("**/api/v1/documents/query");
+  await submitImport(page);
+  const request = await sent;
+  const failed = page.waitForEvent("requestfailed", { predicate: item => item === request, timeout: 5000 });
+  await page.getByRole("button", { name: "Unmount documents", exact: true }).click();
+  await failed;
+  refresh.release();
+});
+
+test("the refresh re-reads the page the list is on", async ({ page }) => {
+  const many = Array.from({ length: 25 }, (_, n) => ({ ...doc({ id: uid(n + 1), title: `Synthetic filler ${n + 1}` }), content_text: undefined }));
+  const queries: Filters[] = [];
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/v1/email-intake") return route.fulfill({ json: intake("imported") });
+    const filters = route.request().postDataJSON() as Filters;
+    queries.push(filters);
+    return route.fulfill({ json: { ...documentPage(filters.after ? [] : many), filters, next_cursor: filters.after ? null : uid(25) } });
+  });
+  await page.goto("/test-harness/documents.html");
+  await panel(page).getByRole("button", { name: "Next document page", exact: true }).click();
+  await expect(panel(page)).toContainText("No documents match this page.");
+  await submitImport(page);
+  await expect.poll(() => queries.length).toBe(3);
+  expect(queries.at(-1)!.after).toBe(uid(25));
+});
+
+test("a later successful refresh removes the refresh alert", async ({ page }) => {
+  let failures = 1;
+  await mock(page, { afterImport: async (_filters, route) => { if (failures-- > 0) { await route.fulfill({ status: 503, json: { detail: "x" } }); return true; } return false; } });
+  await open(page);
+  await submitImport(page);
+  await expect(page.getByRole("alert")).toContainText("could not be refreshed");
+  await page.getByRole("button", { name: "Import email attachment", exact: true }).click();
+  await expect(row(page)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a successful refresh leaves an unrelated error in place", async ({ page }) => {
+  await mock(page);
+  await page.route("**/api/v1/documents/export", route => route.fulfill({ status: 503, json: { detail: "x" } }));
+  await open(page);
+  await panel(page).getByRole("button", { name: "Import forwarded email…", exact: true }).click();
+  await page.getByLabel("Acknowledge document copy limits", { exact: true }).check();
+  await panel(page).getByRole("button", { name: "Export current document page", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Documents are unavailable");
+  await page.getByLabel("Email document title", { exact: true }).fill("Synthetic imported invoice");
+  await page.getByLabel("Forwarded email file", { exact: true }).setInputFiles({ name: "synthetic.eml", mimeType: "message/rfc822", buffer: Buffer.from("Subject: synthetic\r\n\r\nbody") });
+  await page.getByRole("button", { name: "Import email attachment", exact: true }).click();
+  await expect(row(page)).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Documents are unavailable");
+});
