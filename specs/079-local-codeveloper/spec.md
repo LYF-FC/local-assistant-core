@@ -8,7 +8,8 @@ post-MVP multi-project Butler Code, and separate from the exact-quote answer-sel
 
 - R1 Input is one case declared synthetic or public: named readable and writable files, one allowlisted unittest
   command, bounded budgets. Tests are never writable. Symlinks and unsafe paths are refused.
-- R2 The model has no tools. It returns one JSON reply: proposal, insufficient or conflicting.
+- R2 The model has no tools. It returns one JSON reply: proposal, insufficient or conflicting, with citations, a
+  validation plan and whole files. Citations are checked only for pointing at lines it was shown.
 - R3 Proposed files are tested on a fresh copy in a container with no network, no bind mounts, no host environment,
   read-only root, non-root, no capabilities, and bounded memory, CPU, processes and time.
 - R4 Only the test result gives `passed`. A model claim, an unchanged tree or "Ran 0 tests" never does. At most three
@@ -22,4 +23,6 @@ post-MVP multi-project Butler Code, and separate from the exact-quote answer-sel
 
 Implementation: first slice on an unmerged branch. Testing: unit tests, the frozen a5-brain-suite-v1 runner probes and
 its development case with a scripted stand-in (no model). Integration, verification, acceptance: none. No model has
-been selected or scored, and nothing here is quality evidence.
+been selected or scored, and nothing here is quality evidence. One engineering run of an existing local 7B model on
+the development case failed (it sent a diff as file content, then the resource abort rule fired). The prompt was then
+changed to demand whole files: development-case tuning, which changes the recorded prompt hash.

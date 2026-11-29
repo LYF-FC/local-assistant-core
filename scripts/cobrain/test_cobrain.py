@@ -83,6 +83,12 @@ class Rules(unittest.TestCase):
             with self.assertRaises(cobrain.Refused, msg=text):
                 cobrain.parse_reply(text)
 
+    def test_citations_are_checked_against_the_shown_files(self):
+        case = cobrain.load_case(make_case(self.root))
+        good = ["src/m.py:2", "src/m.py:1-2", "src/m.py:1,2", "issue.md:1"]
+        bad = ["src/m.py:3", "src/m.py:2-1", "src/m.py", "tests/test_m.py:1", "nowhere.py:1", "src/m.py:0", "src/m.py:x"]
+        self.assertEqual(cobrain.check_citations(case, good + bad), (good, bad))
+
     def test_only_loopback_local_models_are_accepted(self):
         for url in ("https://127.0.0.1:11434", "http://example.invalid", "http://10.0.0.2:11434", "http://u@127.0.0.1"):
             with self.assertRaises(cobrain.Refused, msg=url):
@@ -121,6 +127,8 @@ class Rules(unittest.TestCase):
         )  # fmt: skip
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "packed" / "src" / "m.py").read_text(), SOURCE)
+        head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(cobrain.load_case(self.root / "packed")["base_sha"], head)
 
 
 class Loop(unittest.TestCase):
@@ -153,6 +161,12 @@ class Loop(unittest.TestCase):
         self.assertIn("+    return x * 2", (out / "patch.diff").read_text())
         self.assertIn("UNTRUSTED", (out / "packet.md").read_text())
         self.assertEqual((out / "files" / "src" / "m.py").read_text(), FIXED)
+
+    def test_the_packet_carries_the_validation_plan_and_flags_false_citations(self):
+        reply = {**proposal(FIXED), "citations": ["src/m.py:2", "src/m.py:99"], "validation_plan": "double(2) is 4"}
+        _, result, out = self.run_with([reply])
+        self.assertEqual((result["citations"], result["citations_rejected"]), (["src/m.py:2"], ["src/m.py:99"]))
+        self.assertIn("double(2) is 4", (out / "packet.md").read_text())
 
     def test_a_claim_of_success_never_counts_and_failure_is_said_plainly(self):
         code, result, _ = self.run_with([proposal(SOURCE), proposal(SOURCE)])
