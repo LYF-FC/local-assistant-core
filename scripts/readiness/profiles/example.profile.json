@@ -1,0 +1,7 @@
+{
+ "backend": "ollama",
+ "model": "REPLACE-with-an-exact-local-tag",
+ "url": "http://127.0.0.1:11434",
+ "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9},
+ "identity": {"weights_file_sha256": "", "weights_bytes": 0, "source": "", "license": ""}
+}
