@@ -119,10 +119,12 @@ quality evidence.
 
 ## 6. Benchmarking and fixture transport
 
-The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v3**
-(`a5-brain-suite-v3`), manifest hash `72be3ae83343358a62d85e3eb6a1bbf84595a8c5c0026263135eb837a72ae782`, and its own
-`MAC-MINI.md` takes precedence over this section (the commands below follow the v2 note; v3's own note was not read when
-this was written). Transport is a deliberate manual step by you or the coordinator: copy the whole folder **by hand** to
+The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v4**
+(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984`, and its own
+`MAC-MINI.md` takes precedence over this section (the commands below follow the v2 note; v4's own note was not read when
+this was written). **Truncation rule:** run candidates with `num_ctx` 8192 and `num_predict` 4096; if input is still
+truncated at that setting, the model is **not assessable** (not passed and not failed).
+Transport is a deliberate manual step by you or the coordinator: copy the whole folder **by hand** to
 a place outside the repository, then verify its manifest. Only `dev/D1` is public. The held-out cases are kept from the
 implementer by convention, not by access control: do not open them, show them to a model or put them in the repository.
 Copy no credentials, `.env`, sessions, trust stores or keys. Needed besides section 2: a local `python:3.12-slim` image, pulled by you:
