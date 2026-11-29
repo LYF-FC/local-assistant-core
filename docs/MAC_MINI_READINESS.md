@@ -135,6 +135,9 @@ separate decision after reading the list.
 
 - The Dockerfiles build on Python 3.15 and Node 26 images while CI and the host setup use Python 3.12 and Node 22.
   This guide changes neither; decide which is intended.
+- **This branch lacks the invoice branch's restart fix.** Until the branches are integrated, a host set up from here has
+  the old `scripts/mvp01-owner.sh`, whose plain `restart` can fail ("cannot join network namespace of a non running
+  container"). `restart --kill` was observed to work.
 - Until the new host exists, all of these are **untested**: the chip, memory and disk checks on it; installing the tool
   chain on a clean macOS; first image builds and base-image availability; port and permission prompts; Ollama install
   and cloud setting; model fit, speed, memory and context at 64 GB; any benchmark; transfer of files; sleep and restart
