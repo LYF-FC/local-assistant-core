@@ -387,6 +387,8 @@ Authorization is documentation/planning only. No coding runtime, model, project,
 
 The owner approved benchmarking **and implementing** a real local reasoning model to help develop the remaining MVP, and said to start now. Provenance: the owner pasted the approval into the A1 — Project Orchestrator session; it is recorded here from A1's condensation of that text, relayed on 29 November 2026.
 
+**Narrowed later the same day:** the M2 selection stage below is cancelled; see [the later entry](#29-november-2026--cancel-the-m2-model-selection-and-prioritise-mac-mini-readiness).
+
 **Clarification, same day.** The owner then broadened the scope: the local model **co-develops Butler with Claude**, which is wider than diagnosis only. It was relayed the same way, and the text below reflects it.
 
 **Supersession.** For this bounded batch only, this supersedes the research-only and model-selection-pending restrictions in earlier entries and in the [research contract](docs/LLM_RESEARCH.md). Outside the batch they stand.
@@ -416,3 +418,15 @@ The owner approved benchmarking **and implementing** a real local reasoning mode
 **Handoff.** One compact Git-backed handoff: exact base, head and paths, candidates and pinned identities, quality and resource measurements, winner or explicit no-winner, runnable demo, independent review, and checks, skips and limits. Human verification and owner acceptance remain pending. No unattended monitoring or persistence beyond actually running sessions is claimed.
 
 **Priority.** This is the next priority, prepared independently from `main`; finishing the approved invoice-journey fixes remains first-class. It creates no MVP gate, changes no gate status and grants no acceptance. Current status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#owner-approved-next-priority-local-reasoning-brain-for-supervised-development-help--29-november-2026).
+
+### 29 November 2026 — Cancel the M2 model selection and prioritise Mac mini readiness
+
+The owner decided: "Let's forget about the small co-developer on my macbook pro M2, but prepare for the mac mini's arrival." Provenance: pasted by the owner from ChatGPT A1 text and condensed by the Claude A1 session, from which it is recorded here.
+
+**Cancelled.** M2 benchmarking and selection, any further M2 scoring or model tuning, small-candidate downloads, attempts to make Hermes pass, and any new model download on the M2. This replaces stage (1) of the [earlier entry](#29-november-2026--benchmark-and-implement-a-local-reasoning-brain-for-supervised-development-help-bounded-batch) and the M2 measurement plan in it.
+
+**Historical M2 facts.** Hermes and `llama3:8b` each failed the D1 development fixture at harness heads `619d53757f35bcb0d470bd795e1a4a29353395d5` and `7498161173a9f18a2b22910a95100e808ca8ba36`. These were engineering runs, not suite scores. Held-out scoring started and was stopped on the owner's instruction, with no verdict. There is no winner and no acceptance. The harness head `7498161`, the benchmark suite, the review findings and the evidence are kept for reuse; nothing is deleted.
+
+**Priority now.** Readiness for a Mac mini M5 Pro (64 GB, 2 TB) expected around 1 December 2026: a reproducible Apple Silicon clean-host developer setup, build and test path; native local inference separated from the Linux application and test containers; verified dependency and runtime versions; portable scripts; a model-profile swap and smoke-test command; setup, benchmark and cleanup instructions with safe preflight and failure recovery. The same frozen tasks and quality bar apply; the evaluator changes only to remove demonstrated false-failure or truncation risks, before any candidate is scored, and is then re-frozen and reviewed. An existing Hermes transfer is an optional baseline only. Setup is fresh and synthetic: credentials, sessions, `.env` files, trust material and private keys are never copied, and transfer mechanisms are documented but never silently activated.
+
+**Limits.** The Mac mini is not provisioned or tested, and nothing is claimed about it before it exists. The authority, isolation, data and publication boundaries of the earlier entry are unchanged. The owner keeps acceptance. No push, merge or publication is authorized by this decision.
