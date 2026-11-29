@@ -186,6 +186,13 @@ class Portability(unittest.TestCase):
         self.assertIn("RESULT: INCOMPLETE", text)
         self.assertIn("exit 3", text)
 
+    def test_the_required_ci_job_and_make_check_run_both_test_files(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        scope_job = workflow[workflow.index("\n  scope:") : workflow.index("\n  backend:")]
+        for name in ("scripts/cobrain/test_cobrain.py", "scripts/readiness/test_readiness.py"):
+            self.assertIn(name, scope_job)  # `scope` always runs and the final gate requires it
+            self.assertIn(name, (ROOT / "Makefile").read_text())
+
     def test_usage_is_shown_for_unknown_steps(self):
         done = subprocess.run(["bash", str(HERE / "dev.sh"), "wipe"], capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 2)

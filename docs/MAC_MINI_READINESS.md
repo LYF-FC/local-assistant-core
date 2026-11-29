@@ -27,8 +27,7 @@ agent): the steps below, the CA trust decision in section 4, accepting any model
 3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
 5. Sign in to GitHub with the new host's own credential. Clone, and check out the branch that carries these scripts
-   (`main` does not contain them until they are merged). Commit `110491afa825ababbb4c1412bba85ca628808a47` of that branch
-   is pushed; later commits exist only on the old host until they are pushed too:
+   (`main` does not contain them until they are merged). The review of this work is pull request 96:
 
 ```bash
 git clone https://github.com/LYF-FC/local-assistant-core.git
@@ -69,8 +68,8 @@ bash scripts/readiness/dev.sh harness-check
 
 `test` is a **subset of `make check`**: backend lint and unit tests, frontend unit tests and the repository policy check. It
 leaves out the coverage report, the frontend clean install and build (see `build`), the CI-scope tests and the rehearsal
-script tests. The co-developer harness and readiness tests run **only** through `harness-check`; neither `make check` nor
-CI runs them.
+script tests. The co-developer harness and readiness tests run through `harness-check`, `make check` (its `policy` part)
+and the always-running `scope` job of CI; `dev.sh test` does not run them. They use stand-ins and a loopback stub only.
 
 **On macOS `test` cannot run the whole backend suite.** Run unfiltered on an Apple M2 it gave 51 failed and 652 errors:
 the recovery code needs `os.O_PATH`, which only Linux has, and one calendar test sees an extra macOS variable. `test`
@@ -113,6 +112,12 @@ python3 -B scripts/readiness/smoke_model.py --profile my-model.profile.json
 The harness and smoke test support **only a native Ollama server on loopback**; no other runtime or remote address.
 The smoke generation has 1024 output tokens (`--max-tokens` changes it) so that a model that thinks first can answer.
 
+**A benchmark or harness run needs `expected_manifest_digest` in the profile**: the exact manifest of the model you
+mean to measure. Copy `manifest_digest` from the `--check` output (and compare it with the digest recorded for that
+model elsewhere if you have one). A missing or different digest stops the run before anything is loaded; a digest that
+changes or cannot be rechecked afterwards marks the record `evidence_valid: false`, as does the abort rule (swap growing
+more than 2 GB, or free disk below 5 GB) at any point of a run. Such a record says nothing about the model.
+
 The first loads nothing. The second loads the model once, asks for a tiny JSON reply, reports host, runtime, digest,
 context, speed and memory, and unloads it. **Swapping a model is passing another profile.** A passing smoke test is not
 quality evidence.
@@ -120,10 +125,18 @@ quality evidence.
 ## 6. Benchmarking and fixture transport
 
 The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v4**
-(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984` (**A4 delta check pending**), and its own
-`MAC-MINI.md` takes precedence over this section (the commands below follow the v2 note; v4's own note was not read when
-this was written). **Truncation rule:** run candidates with `num_ctx` 8192 and `num_predict` 4096; if input is still
-truncated at that setting, the model is **not assessable** (not passed and not failed).
+(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984`. Its public
+`SPEC.md` and `MAC-MINI.md` take precedence over this section.
+
+**Truncation rule (v4):** use the same `num_ctx` 8192 and `num_predict` 4096 for every candidate. A run is invalid when
+the harness says input was truncated, the prompt fills the context, or output was cut with settings below 8192/4096.
+Output cut at 8192/4096 is an ordinary failed run. A model whose input is still truncated at 8192 is **not assessable**
+in this suite; other models' verdicts stand. A model needs all 18 runs graded and none flagged.
+
+**Before using this harness commit with v4:** v4's own note names harness `4290ada5527427688868544ee843a6a5968a4641` as
+the validated head. This branch has moved since (resource abort, expected digest), so the validation role must validate
+the commit you use. Its profile example has no `expected_manifest_digest`; add it, and expect the suite's own
+fake-server checks to need it too until the validation role has confirmed otherwise.
 Transport is a deliberate manual step by you or the coordinator: copy the whole folder **by hand** to
 a place outside the repository, then verify its manifest. Only `dev/D1` is public. The held-out cases are kept from the
 implementer by convention, not by access control: do not open them, show them to a model or put them in the repository.
@@ -136,7 +149,7 @@ docker pull python:3.12-slim && docker image inspect --format '{{.Id}}' python:3
 One profile per candidate, for example `A.json`, outside the repository:
 
 ```json
-{"backend": "ollama", "model": "<tag>", "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9}, "identity": {"source": "...", "license": "..."}}
+{"backend": "ollama", "model": "<tag>", "expected_manifest_digest": "<64 hex from smoke --check>", "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9}, "identity": {"source": "...", "license": "..."}}
 ```
 
 **The suite commands need Python 3.12 or newer** (plain `python3` may be Apple's 3.9), so they are written with
@@ -173,7 +186,9 @@ caffeinate -i python3.12 -B run_suite.py --harness "$HARNESS" --expect-head "$HE
 ```
 
 Resume by running the same command again; stop with Ctrl-C (graded runs stay, the run in flight is repeated later and
-the model is unloaded). Summary only: `python3.12 -B run_suite.py --summarize-only --out ../results`.
+the model is unloaded). Summary only: `python3.12 -B run_suite.py --summarize-only --out ../results`. After `kill -9` of
+the runner a harness run may keep going (up to 15 minutes) and a model may stay loaded: check `pgrep -fl cobrain.py` and
+`ollama ps` before resuming.
 
 One model at a time; nothing else using the harness or another validation stack; restart first if swap is already high.
 Results are comparable only at the same suite version **and** the same harness commit. Results from the M2 laptop say

@@ -13,7 +13,9 @@ python3 -B scripts/cobrain/test_cobrain.py        # no Docker or model needed
 
 - A case is a directory with `task.json` (readable and writable files, the unittest command, budgets) and its files.
 - `--profile scripted:replies.json` replays replies instead of a model. A real profile is
-  `{"backend": "ollama", "model": "<local tag>", "options": {"num_ctx": 4096, "num_predict": 1024}}`.
+  `{"backend": "ollama", "model": "<local tag>", "expected_manifest_digest": "<64 hex>", "options": {"num_ctx": 4096,
+  "num_predict": 1024}}`. A model run needs the expected digest; identity drift or the resource abort rule makes the
+  record invalid evidence (`evidence_valid: false`).
 - Needs a local `python:3.12-slim` image. Nothing is downloaded (`--pull never`, no model pulls).
 - Output: `result.json`, `packet.md`, `patch.diff`, `files/`, `reply-N.txt`. Read the diff before using it.
 

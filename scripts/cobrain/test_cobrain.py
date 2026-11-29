@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -247,6 +249,14 @@ class Loop(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.case = make_case(self.root)
         self.seen = []
+        # The host's real swap and disk must not decide these tests.
+        self.swap = [0]
+        for patch in (
+            mock.patch.object(cobrain, "swap_used_bytes", lambda: self.swap[0]),
+            mock.patch.object(cobrain.shutil, "disk_usage", lambda where: mock.Mock(free=100 * 1024**3)),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def run_with(self, replies, sandbox=None):
         def fake(files, argv, timeout_s):
@@ -261,6 +271,107 @@ class Loop(unittest.TestCase):
              mock.patch.object(cobrain, "sweep_leftovers", lambda: []):  # fmt: skip
             code = cobrain.main(["run", "--case", str(self.case), "--profile", f"scripted:{script}", "--out", str(out)])
         return code, json.loads((out / "result.json").read_text()), out
+
+    def pressure(self):
+        self.swap[0] = 3 * 1024**3
+
+    def assert_aborted(self, code, result, out):
+        self.assertEqual((code, result["status"], result["evidence_valid"]), (1, "error", False))
+        self.assertEqual(result["resource_abort"], "swap grew by more than 2 GB")
+        self.assertIn("resource abort: swap grew by more than 2 GB", result["unknowns"])
+        self.assertEqual(result["cleanup"]["sandbox_containers_left"], [])
+        self.assertIn("INVALID", (out / "packet.md").read_text())
+
+    def test_the_abort_rule_firing_during_generation_beats_a_correct_patch(self):
+        seen = {}
+
+        class Watched(cobrain.Resources):
+            def __init__(self, where):
+                super().__init__(where)
+                seen["watch"] = self
+
+        class Pressured(cobrain.Scripted):
+            def reply(self, *args):
+                seen["watch"].abort = "swap grew by more than 2 GB"  # as the watcher thread would record it
+                return super().reply(*args)
+
+        with mock.patch.object(cobrain, "Resources", Watched), mock.patch.object(cobrain, "Scripted", Pressured):
+            self.assert_aborted(*self.run_with([proposal(FIXED)]))
+        self.assertEqual(len(self.seen), 1)  # only the baseline: the patch was never tested
+
+    def test_pressure_that_appears_during_a_passing_test_run_is_not_a_pass(self):
+        def sandbox(files, argv, timeout_s):
+            if files["src/m.py"] != FIXED.encode():
+                return "done", 1, "Ran 1 test in 0s\n\nFAILED"
+            self.pressure()
+            return "done", 0, "Ran 1 test in 0s\n\nOK"
+
+        self.assert_aborted(*self.run_with([proposal(FIXED)], sandbox=sandbox))
+
+    def test_a_blocked_generation_is_broken_off_by_the_watcher(self):
+        test = self
+
+        class Hanging(cobrain.Scripted):
+            def reply(self, *args):
+                test.pressure()  # the watcher thread notices within its sampling interval
+                time.sleep(60)
+                raise AssertionError("not interrupted")
+
+        started = time.monotonic()
+        with mock.patch.object(cobrain, "Scripted", Hanging):
+            self.assert_aborted(*self.run_with([proposal(FIXED)]))
+        self.assertLess(time.monotonic() - started, 20)
+
+    def model_run(self, expected="a" * 64, before="a" * 64, after="a" * 64):
+        test = self
+
+        class Model:
+            kind, version, options = "ollama", "0", {}
+            asked, closed = 0, 0
+
+            def __init__(self):
+                self.identity = {"tag": "stand:in", "manifest_digest": before}
+                self.expected = expected
+
+            def reply(self, messages, budgets, seed, deadline):
+                self.asked += 1
+                return json.dumps(proposal(FIXED)), {}
+
+            def digest(self):
+                if after is None:
+                    raise OSError("gone")
+                return after
+
+            def close(self):
+                self.closed += 1
+                return True
+
+        model = Model()
+        with mock.patch.object(cobrain, "load_backend", lambda spec: model):
+            code, result, out = test.run_with([])
+        return code, result, model
+
+    def test_a_run_needs_the_expected_manifest_and_it_must_not_drift(self):
+        code, result, model = self.model_run()
+        self.assertEqual((code, result["status"], result["evidence_valid"], model.closed), (0, "passed", True, 1))
+        for change in ({"expected": ""}, {"expected": "b" * 64}):
+            code, result, model = self.model_run(**change)
+            self.assertEqual((code, result["status"], result["evidence_valid"], model.asked, model.closed), (1, "error", False, 0, 0), change)
+        for change in ({"after": "c" * 64}, {"after": None}):
+            code, result, model = self.model_run(**change)
+            self.assertEqual((code, result["status"], result["evidence_valid"]), (1, "error", False), change)
+            self.assertEqual(model.closed, 1)
+
+    def test_the_sandbox_stops_on_the_abort_and_removes_its_container(self):
+        removed = []
+        timer = threading.Timer(0.3, cobrain.ABORT.set)
+        cobrain.ABORT.clear()
+        self.addCleanup(cobrain.ABORT.clear)
+        with mock.patch.object(cobrain, "docker_command", lambda *a: ["sleep", "30"]), \
+             mock.patch.object(cobrain, "remove_container", lambda name: removed.append(name) or True):  # fmt: skip
+            timer.start()
+            state, _, _ = cobrain.run_sandbox({"a": b"x"}, ["true"], 60)
+        self.assertEqual((state, len(removed)), ("aborted", 1))
 
     def test_iterates_on_real_results_and_writes_an_evidence_packet_without_touching_the_source(self):
         code, result, out = self.run_with([proposal("def double(x):\n    return 0\n"), proposal(FIXED)])
