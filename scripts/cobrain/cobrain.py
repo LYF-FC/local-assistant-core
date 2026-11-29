@@ -16,6 +16,7 @@ Local inference only: a model backend must be an Ollama server on a loopback add
 import argparse
 import difflib
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -325,6 +326,11 @@ def build_prompt(case, history):
     return messages
 
 
+def prompt_hash():
+    """Identifies the whole prompt template: the system text and the code that lays out the case and the history."""
+    return sha256(SYSTEM_PROMPT + inspect.getsource(build_prompt))
+
+
 class Scripted:
     """A stand-in for tests and demonstrations: replays a JSON list of replies. Not a model."""
 
@@ -600,7 +606,7 @@ def run(args):
         "runtime": {"name": "", "version": ""},
         "model": {},
         "sampling": {"seed": args.seed},
-        "prompt_template_sha256": sha256(SYSTEM_PROMPT),
+        "prompt_template_sha256": prompt_hash(),
         "test_image_id": "",
         "baseline": {"test_exit_code": None, "tests_run": 0, "passed": False},
         "status": "error",

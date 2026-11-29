@@ -108,6 +108,9 @@ class Rules(unittest.TestCase):
         self.assertIn('<file path="src/m.py">\n' + SOURCE + "\n</file>", user)
         self.assertIn('<line_numbers path="src/m.py">\n1| def double(x):\n2|     return x\n</line_numbers>', user)
 
+    def test_the_recorded_prompt_hash_covers_the_layout_too(self):
+        self.assertNotEqual(cobrain.prompt_hash(), cobrain.sha256(cobrain.SYSTEM_PROMPT))
+
     def test_only_a_fence_around_the_whole_file_is_removed(self):
         strip = cobrain.strip_enclosing_fence
         self.assertEqual(strip("m.py", "```python\n" + FIXED + "```"), (FIXED, True))
