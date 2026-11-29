@@ -247,9 +247,10 @@ def run_sandbox(files, argv, timeout_s):
                     pass
                 process.wait(30)
             remove_container(name)
+        # The verdict is judged on everything captured: a large late print must not push unittest's report out of view.
         size = os.fstat(captured.fileno()).st_size
-        captured.seek(max(0, size - 64 * 1024))
-        output = captured.read(64 * 1024).decode(errors="replace")
+        captured.seek(max(0, size - 4 * MAX_OUTPUT_BYTES))
+        output = captured.read(4 * MAX_OUTPUT_BYTES).decode(errors="replace")
     if state == "done" and process.returncode in (125, 126, 127):
         state = "error"
     return state, process.returncode, output
@@ -258,17 +259,21 @@ def run_sandbox(files, argv, timeout_s):
 def test_summary(output):
     """(tests run, whether unittest ended OK, how many were skipped or expected failures), from unittest's own report.
 
-    The verdict is the first non-empty line after the last "Ran N tests" line. Anything printed later (atexit handlers,
-    buffered stdout, interpreter warnings) does not change it; the exit status is checked separately."""
+    Output of the code under test shares the stream: it may precede the report on the same line (a print without a
+    newline), fall between its lines or follow it (import-time prints, atexit, buffered stdout, warnings). So the report
+    is found at line ends: the last "Ran N tests in Xs", then the first OK or FAILED verdict after it. The exit status
+    is checked separately and a failing run never exits 0 by unittest's own doing."""
     lines = output.splitlines()
-    ran = [n for n, line in enumerate(lines) if re.fullmatch(r"Ran \d+ tests? in .*", line)]
+    ran = [(n, found) for n, line in enumerate(lines) if (found := re.search(r"Ran (\d+) tests? in \d+\.?\d*s$", line))]
     if not ran:
         return 0, False, 0
-    count = int(lines[ran[-1]].split()[1])
-    verdict = next((line.strip() for line in lines[ran[-1] + 1 :] if line.strip()), "")
-    ok = bool(re.fullmatch(r"OK( \(.*\))?", verdict))
-    idle = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", verdict))
-    return count, ok, idle
+    at, found = ran[-1]
+    verdicts = (re.search(r"(OK|FAILED)( \([a-z ]+=\d+(, [a-z ]+=\d+)*\))?$", line) for line in lines[at + 1 :])
+    verdict = next((v for v in verdicts if v), None)
+    if verdict is None:
+        return int(found[1]), False, 0
+    idle = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", verdict[0]))
+    return int(found[1]), verdict[1] == "OK", idle
 
 
 def tests_passed(exit_code, output, at_least=1, idle_at_most=None):

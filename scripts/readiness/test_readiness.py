@@ -68,6 +68,16 @@ class Smoke(unittest.TestCase):
         report = smoke_model.smoke({**self.profile, "options": {"num_ctx": 8192}}, check_only=False)
         self.assertEqual(report["metrics"]["loaded_context"], 8192)
 
+    def test_a_thinking_model_gets_room_to_answer(self):
+        report = smoke_model.smoke({**self.profile, "options": {"num_predict": 16}}, check_only=False)
+        self.assertEqual(report["metrics"]["num_predict"], 1024)
+        report = smoke_model.smoke(self.profile, check_only=False, max_tokens=3000)
+        self.assertEqual(report["metrics"]["num_predict"], 3000)
+
+    def test_first_run_says_when_it_reuses_an_existing_env_file(self):
+        text = (ROOT / "scripts" / "first-run.sh").read_text()
+        self.assertIn("REUSING the existing .env", text)
+
     def test_one_generation_is_reported_and_the_model_is_unloaded(self):
         report = smoke_model.smoke(self.profile, check_only=False)
         self.assertTrue(report["answered"] and report["model"]["digest_unchanged"])

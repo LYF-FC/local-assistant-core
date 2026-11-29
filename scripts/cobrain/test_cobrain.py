@@ -6,6 +6,7 @@ The container boundary itself is checked by running the harness (see README); th
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -163,6 +164,27 @@ class Rules(unittest.TestCase):
         output = "Ran 3 tests in 0.1s\n\nOK (skipped=1)"
         self.assertTrue(cobrain.tests_passed(0, output, 3, 1))
         self.assertFalse(cobrain.tests_passed(0, output, 3, 0))
+
+    def test_real_unittest_output_with_stray_prints_is_still_judged_correctly(self):
+        """Real interpreter output of trivial synthetic tests written here, both streams in one pipe."""
+        noise = {
+            "print at import": "print('at import')",
+            "large print": "print('x' * 300000)",
+            "no newline": "print('partial', end='')",
+            "flushed, no newline": "print('partial', end='', flush=True)",
+            "at exit": "import atexit; atexit.register(lambda: print('bye', end=''))",
+            "to stderr": "import sys; sys.stderr.write('warn without newline')",
+        }
+        for name, line in noise.items():
+            for expected, assertion in ((True, "self.assertTrue(True)"), (False, "self.assertTrue(False)")):
+                with self.subTest(name, expected=expected), tempfile.TemporaryDirectory() as temp:
+                    (Path(temp) / "test_x.py").write_text(
+                        f"import unittest\n{line}\nclass T(unittest.TestCase):\n    def test_a(self):\n        {line}\n        {assertion}\n"
+                    )
+                    done = subprocess.run(
+                        [sys.executable, "-B", "-m", "unittest", "discover", "-s", temp], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60
+                    )  # fmt: skip
+                    self.assertEqual(cobrain.tests_passed(done.returncode, done.stdout), expected, done.stdout[-300:])
 
     def test_skips_of_a_failing_baseline_are_counted(self):
         self.assertEqual(cobrain.test_summary("Ran 4 tests in 0s\n\nFAILED (failures=1, skipped=2)"), (4, False, 2))

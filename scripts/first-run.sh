@@ -10,6 +10,10 @@ die() { printf '\n[butler-first-run] ERROR: %s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker is not available. Make a reviewed local Docker environment available; see SETUP.md."
 docker info >/dev/null 2>&1 || die "Docker engine is not running."
 
+if [[ -f .env ]]; then
+  log "REUSING the existing .env (its secrets and settings come from an earlier setup; it is not recreated). On a host that should be new, stop now (Ctrl-C), check where that file came from, and remove it yourself before running again."
+fi
+
 if [[ ! -f .env ]]; then
   log "Creating .env from .env.example"
   cp .env.example .env

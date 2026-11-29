@@ -27,7 +27,8 @@ agent): the steps below, the CA trust decision in section 4, accepting any model
 3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
 5. Sign in to GitHub with the new host's own credential. Clone, and check out the branch that carries these scripts
-   (`main` does not contain them until they are merged; the commits you want must have been pushed first):
+   (`main` does not contain them until they are merged). Commit `110491afa825ababbb4c1412bba85ca628808a47` of that branch
+   is pushed; later commits exist only on the old host until they are pushed too:
 
 ```bash
 git clone https://github.com/LYF-FC/local-assistant-core.git
@@ -77,7 +78,8 @@ PostgreSQL integration, restore and browser tests need their own disposable targ
 bash scripts/first-run.sh
 ```
 
-It creates a **new** private `.env` with fresh secrets on this host, builds the images (downloads base images) and
+On a new clone it creates a **new** private `.env` with fresh secrets on this host (if a `.env` already exists it is
+reused and the script says so: on a new host that is a reason to stop), builds the images (downloads base images) and
 exports the public development CA. Importing that CA into your trust store is your own, separate decision
 ([LOCAL_HTTPS.md](LOCAL_HTTPS.md)). Provision identities as new synthetic ones ([IDENTITY.md](IDENTITY.md)).
 
@@ -95,48 +97,60 @@ python3 -B scripts/readiness/smoke_model.py --profile my-model.profile.json --ch
 python3 -B scripts/readiness/smoke_model.py --profile my-model.profile.json
 ```
 
+The harness and smoke test support **only a native Ollama server on loopback**; no other runtime or remote address.
+The smoke generation has 1024 output tokens (`--max-tokens` changes it) so that a model that thinks first can answer.
+
 The first loads nothing. The second loads the model once, asks for a tiny JSON reply, reports host, runtime, digest,
 context, speed and memory, and unloads it. **Swapping a model is passing another profile.** A passing smoke test is not
 quality evidence.
 
 ## 6. Benchmarking and fixture transport
 
-The benchmark suite is **not in git**. The validation role owns it, its version, its pass floor and its repeated-run
-script; its own instructions take precedence over this section. Transport is a manual step by you or the coordinator:
-copy the whole suite folder unchanged to a folder outside the repository (it holds held-out cases: do not open them, do
-not put them in the repository, and copy no credentials along). Then, from inside the suite folder, check it against the
-hash the validation role gave you for that version:
-
-```bash
-shasum -a 256 -c MANIFEST.sha256 && shasum -a 256 MANIFEST.sha256
-```
-
-Pull the sandbox image once, explicitly, and record its id:
+The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v2**, manifest hash
+`af2517da545f281efb4eee216ae7e3c07de333745852442ebe0c06b59ad2864f`, and its own `MAC-MINI.md` takes precedence over
+this section. Transport is a deliberate manual step by you or the coordinator: copy the whole suite folder to a folder
+outside the repository (it holds held-out cases: do not open them or put them in the repository; copy no credentials,
+`.env`, sessions, trust stores or keys). Needed besides section 2: a local `python:3.12-slim` image, pulled by you:
 
 ```bash
 docker pull python:3.12-slim && docker image inspect --format '{{.Id}}' python:3.12-slim
 ```
 
-Runner conformance, with no model (all 8 must pass; run nothing else that uses the harness at the same time, because the
-probes count every harness container). `SUITE` is the suite folder; run from the repository root:
+One profile per candidate, for example `A.json`, outside the repository:
 
-```bash
-python3 -B "$SUITE/grader/probes.py" -- python3 -B "$PWD/scripts/cobrain/cobrain.py"
+```json
+{"backend": "ollama", "model": "<tag>", "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9}, "identity": {"source": "...", "license": "..."}}
 ```
 
-One run and its grading (the suite's repeated-run script does the full series):
+From inside the suite folder; the printed hash must equal the one above:
 
 ```bash
-python3 -B scripts/cobrain/cobrain.py run --case "$SUITE/dev/D1/input" --profile my-model.profile.json --out ../results/d1-seed11 --seed 11
+shasum -a 256 -c MANIFEST.sha256 && shasum -a 256 MANIFEST.sha256
 ```
 
 ```bash
-python3 -B "$SUITE/grader/grade.py" "$SUITE/dev/D1" ../results/d1-seed11
+python3 -B grader/selfcheck.py
 ```
 
-One model at a time; unload between models; no other validation stack running; restart first if swap is already high.
-Results are comparable only at the same suite version **and** the same harness commit: the pass rule, truncation marking
-and sweep changed after `7498161`. Results from the M2 laptop say nothing about the new host.
+Stand-ins only, no model (`HARNESS` is the repository checkout, `HEAD` its reviewed commit, the last argument an empty
+folder):
+
+```bash
+python3 -B grader/rehearse.py "$HARNESS" "$HEAD" ../rehearsal
+```
+
+The series (probes first, then each model; this loads models):
+
+```bash
+caffeinate -i python3 -B run_suite.py --harness "$HARNESS" --expect-head "$HEAD" --profile A.json --profile B.json --out ../results
+```
+
+Resume by running the same command again; stop with Ctrl-C (graded runs stay, the run in flight is repeated later and
+the model is unloaded). Summary only: `python3 -B run_suite.py --summarize-only --out ../results`.
+
+One model at a time; nothing else using the harness or another validation stack; restart first if swap is already high.
+Results are comparable only at the same suite version **and** the same harness commit. Results from the M2 laptop say
+nothing about the new host.
 
 ## 6a. Manifest: what this setup depends on
 
@@ -203,6 +217,9 @@ decision after reading the list.
 | harness left a sandbox container | the next harness run removes containers whose controller is gone; `leftovers` lists any |
 
 ## 10. Known differences and what cannot be checked yet
+
+- The preflight reads Ollama's cloud-off setting from `~/.ollama/server.json` only; it does not prove what the running
+  server does. Restart Ollama after changing it.
 
 - The Dockerfiles build on Python 3.15 and Node 26 images while CI and the host setup use Python 3.12 and Node 22.
   This guide changes neither; decide which is intended.
