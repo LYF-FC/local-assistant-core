@@ -223,7 +223,7 @@ async function mockOne(page: Page, start: object, changes: Record<string, object
     if (path === "/api/v1/documents/query") {
       const filters = route.request().postDataJSON() as Filters;
       queries.push(filters);
-      return route.fulfill({ json: { ...documentPage([{ ...current, content_text: undefined }]), filters } });
+      return route.fulfill({ json: { ...documentPage(current.state === "forgotten" ? [] : [{ ...current, content_text: undefined }]), filters } });
     }
     const operation = path.split("/").at(-1)!;
     if (operation === "read") return route.fulfill({ json: current });
@@ -263,4 +263,26 @@ test("the source-save notice stays after the list reloads, until the next action
   await panel(page).getByRole("button", { name: "Reload documents", exact: true }).click();
   await expect.poll(() => queries.length).toBe(3);
   await expect(page.getByText("Document saved.")).toHaveCount(0);
+});
+
+test("the forgotten notice stays after the list reloads", async ({ page }) => {
+  const before = doc({ id: uid(80), title: "Synthetic to forget", content_text: "synthetic" });
+  const { queries } = await mockOne(page, before, { forget: { id: before.id, owner_id: before.owner_id, scope: before.scope, state: "forgotten", revision: before.revision + 1, created_at: stamp, updated_at: stamp, can_edit: true } });
+  await panel(page).getByRole("button", { name: "Synthetic to forget", exact: true }).click();
+  await page.getByRole("button", { name: "Forget document", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm forget document", exact: true }).click();
+  await expect.poll(() => queries.length).toBe(2);
+  await expect(panel(page)).toContainText("No documents match this page.");
+  await page.waitForTimeout(300);
+  await expect(panel(page).getByText("Document and all managed versions forgotten.")).toBeVisible();
+});
+
+test("the forgotten-history notice stays after the list reloads", async ({ page }) => {
+  const before = doc({ id: uid(81), title: "Synthetic forgotten elsewhere", content_text: "synthetic" });
+  await mockOne(page, before, {});
+  await page.route(`**/api/v1/documents/${before.id}/history`, route => route.fulfill({ json: { schema_version: 1, document_id: before.id, current_revision: before.revision, state: "forgotten", items: [], next_cursor: null } }));
+  await panel(page).getByRole("button", { name: "Synthetic forgotten elsewhere", exact: true }).click();
+  await page.getByRole("button", { name: "Document history", exact: true }).click();
+  await page.waitForTimeout(500);
+  await expect(panel(page).getByText("This document was forgotten. Current library reloaded.")).toBeVisible();
 });

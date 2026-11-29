@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DESTROY_WAIT_MS, type Engine, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
+import { canvasScale, DESTROY_WAIT_MS, type Engine, MAX_PAGE_POINTS, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
 
 // A fake pdf.js: records teardown, and lets a test decide when (or whether) a page render settles.
 function fake(options: { pages?: number; width?: number; height?: number; render?: "never" | "ok" } = {}) {
@@ -127,6 +127,13 @@ describe("bounded in-page PDF view (spec 078)", () => {
     expect(pageFits(10000, 10, 0.5)).toBe(false);
     expect(pageFits(Number.NaN, 792, 1)).toBe(false);
     expect(pageFits(612, 792, 100)).toBe(false);
+    expect(pageFits(MAX_PAGE_POINTS, MAX_PAGE_POINTS, 0.5)).toBe(true);
+    expect(pageFits(MAX_PAGE_POINTS + 1, 600, 0.5)).toBe(false);
+    expect(pageFits(100000, 100000, 0.012)).toBe(false); // refused by size, before downscaling can hide it
+    // Never below half a canvas pixel per point, even on a narrow screen, and never above the pixel budget.
+    expect(canvasScale(2384, 3370, 300, 1)).toBeCloseTo(0.5, 2);
+    expect(canvasScale(MAX_PAGE_POINTS, MAX_PAGE_POINTS, 300, 1)).toBe(0.5);
+    expect(canvasScale(612, 792, 600, 1)).toBeCloseTo(600 / 612, 5);
     stubDom();
     const { engine, log } = fake({ width: 10, height: 10000 });
     await expect(renderOriginalPages(new Uint8Array([1]), container(), new AbortController().signal, engine)).rejects.toThrow("cannot be drawn");
