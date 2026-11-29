@@ -67,6 +67,11 @@ bash scripts/readiness/dev.sh build
 bash scripts/readiness/dev.sh harness-check
 ```
 
+`test` is a **subset of `make check`**: backend lint and unit tests, frontend unit tests and the repository policy check. It
+leaves out the coverage report, the frontend clean install and build (see `build`), the CI-scope tests and the rehearsal
+script tests. The co-developer harness and readiness tests run **only** through `harness-check`; neither `make check` nor
+CI runs them.
+
 `setup` downloads the locked dependencies; the other three use what is installed (`uv` is told never to fetch a Python).
 **Host tests do not cover the container runtime:** the images use Python 3.15 and Node 26, and CI does not test arm64, so
 passing here says nothing about the stack on the new host. These need no database or model.
@@ -121,6 +126,9 @@ One profile per candidate, for example `A.json`, outside the repository:
 ```json
 {"backend": "ollama", "model": "<tag>", "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9}, "identity": {"source": "...", "license": "..."}}
 ```
+
+**The suite commands need Python 3.12 or newer.** Plain `python3` may be Apple's 3.9: check `python3 --version`, and if
+it is older, write `python3.12` (or the interpreter `uv python find 3.12` prints) wherever `python3` appears below.
 
 From inside the suite folder; the printed hash must equal the one above:
 
