@@ -42,3 +42,9 @@ removed and noted: all development-case tuning, which changes the recorded promp
 Results are comparable only at one harness commit: the pass rule, truncation marking, leftover sweep, abort enforcement
 and identity requirement all changed after `7498161`. Budgets are still capped at 3 iterations, 900 s, context 8192 and
 4096 output tokens; longer or larger profiles need a separate change.
+
+Reviewed benchmark pairing (not in git): suite v5, manifest
+`3e9986cb07327840814fd1d4dd1c8664ac2614a194edc3aa445bf3b71eb9d0c7`, with harness commit `0e4b8d6edbd30f61619744b4d12748f7f272134e`.
+
+Open, not fixed: a sandbox container rarely not removable after an interrupt (reported truthfully); a SIGUSR1 handler
+restore race; unreadable swap leaves the swap part of the abort rule unenforced.

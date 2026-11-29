@@ -124,19 +124,32 @@ quality evidence.
 
 ## 6. Benchmarking and fixture transport
 
-The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v4**
-(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984`. Its public
-`SPEC.md` and `MAC-MINI.md` take precedence over this section.
+The benchmark suite is **not in git**. The validation role owns it. The reviewed pairing is **suite v5**
+(`a5-brain-suite-v5`), manifest hash `3e9986cb07327840814fd1d4dd1c8664ac2614a194edc3aa445bf3b71eb9d0c7`, **with harness
+commit `0e4b8d6edbd30f61619744b4d12748f7f272134e`**. Its public `SPEC.md` and `MAC-MINI.md` take precedence over this section.
+Other suite versions or harness commits are not this pairing, and their results are not comparable.
 
-**Truncation rule (v4):** use the same `num_ctx` 8192 and `num_predict` 4096 for every candidate. A run is invalid when
-the harness says input was truncated, the prompt fills the context, or output was cut with settings below 8192/4096.
-Output cut at 8192/4096 is an ordinary failed run. A model whose input is still truncated at 8192 is **not assessable**
-in this suite; other models' verdicts stand. A model needs all 18 runs graded and none flagged.
+**Score with exactly that harness commit**, in its own clean worktree so that this guide can stay at the branch tip
+(later commits on the branch change documentation only):
 
-**Before using this harness commit with v4:** v4's own note names harness `4290ada5527427688868544ee843a6a5968a4641` as
-the validated head. This branch has moved since (resource abort, expected digest), so the validation role must validate
-the commit you use. Its profile example has no `expected_manifest_digest`; add it, and expect the suite's own
-fake-server checks to need it too until the validation role has confirmed otherwise.
+```bash
+git worktree add ../harness-scoring 0e4b8d6edbd30f61619744b4d12748f7f272134e
+```
+
+Use that folder as `HARNESS` and that full commit as `HEAD` (`--expect-head`):
+
+```bash
+export HARNESS="$(cd ../harness-scoring && pwd)" HEAD=0e4b8d6edbd30f61619744b4d12748f7f272134e
+```
+
+**Truncation rule:** use the same `num_ctx` 8192 and `num_predict` 4096 for every candidate. A run is invalid when the
+harness says input was truncated, the prompt fills the context, or output was cut with settings below 8192/4096. Output
+cut at 8192/4096 is an ordinary failed run. A model whose input is still truncated at 8192 is **not assessable** in this
+suite; other models' verdicts stand. A model needs all 18 runs graded and none flagged.
+
+**Infrastructure records:** `evidence_valid: false` is never a model failure. It is rerun once; a second one stops the
+batch. A model that trips the resource abort rule gets **no verdict** on that host.
+
 Transport is a deliberate manual step by you or the coordinator: copy the whole folder **by hand** to
 a place outside the repository, then verify its manifest. Only `dev/D1` is public. The held-out cases are kept from the
 implementer by convention, not by access control: do not open them, show them to a model or put them in the repository.
@@ -171,12 +184,16 @@ Truncation check (`HARNESS` is the repository checkout; the last argument is an 
 python3.12 -B grader/truncation_check.py "$HARNESS" ../truncation-check
 ```
 
-Stand-ins only, no model. `HARNESS` is the repository checkout and `HEAD` the commit you checked out and compared with
-the reviewed one (set it with `HEAD="$(git -C "$HARNESS" rev-parse HEAD)"` only after that comparison); the last argument
-is an empty folder:
+Stand-ins only, no model (`HARNESS` and `HEAD` as set above; the last argument is an empty folder):
 
 ```bash
 python3.12 -B grader/rehearse.py "$HARNESS" "$HEAD" ../rehearsal
+```
+
+Infrastructure-record handling, stand-ins only (the rehearsal folder from the previous step, then another empty folder):
+
+```bash
+python3.12 -B grader/infra_check.py "$HARNESS" "$HEAD" ../rehearsal ../infra-check
 ```
 
 The series (probes first, then each model; this loads models):
@@ -259,6 +276,13 @@ decision after reading the list.
 | harness left a sandbox container | the next harness run removes containers whose controller is gone; `leftovers` lists any |
 
 ## 10. Known differences and what cannot be checked yet
+
+**Open items of the harness at the scoring commit** (not fixed):
+
+- After an interrupt a sandbox container has rarely not been removable (observed by the validation role: once in 15
+  SIGTERM trials, then none in 60). The record is truthfully marked invalid; check `leftovers` afterwards.
+- A small race when the SIGUSR1 handler is restored after a model call.
+- If swap use cannot be read, the swap part of the abort rule is not enforced; the record shows it as unknown.
 
 - The preflight reads Ollama's cloud-off setting from `~/.ollama/server.json` only; it does not prove what the running
   server does. Restart Ollama after changing it.
