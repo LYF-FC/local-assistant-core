@@ -12,7 +12,8 @@ post-MVP multi-project Butler Code, and separate from the exact-quote answer-sel
   validation plan and whole files. Citations are checked only for pointing at lines it was shown.
 - R3 Proposed files are tested on a fresh copy in a container with no network, no bind mounts, no host environment,
   read-only root, non-root, no capabilities, and bounded memory, CPU, processes and time.
-- R4 Only the test result gives `passed`. A model claim, an unchanged tree or "Ran 0 tests" never does. At most three
+- R4 Only the test result gives `passed`. The unchanged case is tested first; a model claim, an unchanged tree, tests
+  that already passed, zero, fewer or only skipped tests never do. Case folders holding grading material are refused. At most three
   iterations, fed only with real test output. `insufficient`/`conflicting` keep no edits.
 - R5 Cancellation and timeouts leave no container or process and are reported truthfully.
 - R6 Local inference only: a loopback model server, no environment proxy, no redirects, no cloud or remote model, no
