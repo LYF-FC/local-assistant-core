@@ -47,7 +47,7 @@ const ink = (page: Page) => page.getByRole("img", { name: /Original page 1/ }).e
 });
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
-  for (const [name, width, height] of [["an A4-like page", 612, 792], ["an A0 page", 2384, 3370], ["a page just inside the bound", 4000, 4000]] as const) {
+  for (const [name, width, height] of [["an A4-like page", 612, 792], ["an A0 page", 2384, 3370], ["a page just inside the bound", 4000, 4000], ["a photo-shaped page", 3024, 4032], ["a landscape photo page", 4032, 3024], ["a long export", 612, 6000]] as const) {
     test(`${name} is drawn with visible ink at ${viewport.width} px`, async ({ page }) => {
       await page.setViewportSize(viewport);
       const region = await view(page, width, height);
