@@ -120,7 +120,7 @@ quality evidence.
 ## 6. Benchmarking and fixture transport
 
 The benchmark suite is **not in git**. The validation role owns it; the current version is **suite v4**
-(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984`, and its own
+(`a5-brain-suite-v4`), manifest hash `993198d5cf3d1157fec6a4e0799ae8fb3e3d5a30f675b72db60a207eba2e9984` (**A4 delta check pending**), and its own
 `MAC-MINI.md` takes precedence over this section (the commands below follow the v2 note; v4's own note was not read when
 this was written). **Truncation rule:** run candidates with `num_ctx` 8192 and `num_predict` 4096; if input is still
 truncated at that setting, the model is **not assessable** (not passed and not failed).
@@ -139,8 +139,8 @@ One profile per candidate, for example `A.json`, outside the repository:
 {"backend": "ollama", "model": "<tag>", "options": {"num_ctx": 8192, "num_predict": 4096, "temperature": 0.2, "top_p": 0.9}, "identity": {"source": "...", "license": "..."}}
 ```
 
-**The suite commands need Python 3.12 or newer.** Plain `python3` may be Apple's 3.9: check `python3 --version`, and if
-it is older, write `python3.12` (or the interpreter `uv python find 3.12` prints) wherever `python3` appears below.
+**The suite commands need Python 3.12 or newer** (plain `python3` may be Apple's 3.9), so they are written with
+`python3.12`. If that name is not on your path, use the interpreter that `uv python find 3.12` prints.
 
 From inside the suite folder; the printed hash must equal the one above:
 
@@ -149,7 +149,13 @@ shasum -a 256 -c MANIFEST.sha256 && shasum -a 256 MANIFEST.sha256
 ```
 
 ```bash
-python3 -B grader/selfcheck.py
+python3.12 -B grader/selfcheck.py
+```
+
+Truncation check (`HARNESS` is the repository checkout; the last argument is an empty folder):
+
+```bash
+python3.12 -B grader/truncation_check.py "$HARNESS" ../truncation-check
 ```
 
 Stand-ins only, no model. `HARNESS` is the repository checkout and `HEAD` the commit you checked out and compared with
@@ -157,17 +163,17 @@ the reviewed one (set it with `HEAD="$(git -C "$HARNESS" rev-parse HEAD)"` only 
 is an empty folder:
 
 ```bash
-python3 -B grader/rehearse.py "$HARNESS" "$HEAD" ../rehearsal
+python3.12 -B grader/rehearse.py "$HARNESS" "$HEAD" ../rehearsal
 ```
 
 The series (probes first, then each model; this loads models):
 
 ```bash
-caffeinate -i python3 -B run_suite.py --harness "$HARNESS" --expect-head "$HEAD" --profile A.json --profile B.json --out ../results
+caffeinate -i python3.12 -B run_suite.py --harness "$HARNESS" --expect-head "$HEAD" --profile A.json --profile B.json --out ../results
 ```
 
 Resume by running the same command again; stop with Ctrl-C (graded runs stay, the run in flight is repeated later and
-the model is unloaded). Summary only: `python3 -B run_suite.py --summarize-only --out ../results`.
+the model is unloaded). Summary only: `python3.12 -B run_suite.py --summarize-only --out ../results`.
 
 One model at a time; nothing else using the harness or another validation stack; restart first if swap is already high.
 Results are comparable only at the same suite version **and** the same harness commit. Results from the M2 laptop say
