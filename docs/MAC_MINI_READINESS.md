@@ -26,15 +26,15 @@ agent): the steps below, the CA trust decision in section 4, accepting any model
 2. `xcode-select --install` (git, openssl).
 3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
-5. Sign in to GitHub with the new host's own credential. Clone, and check out the branch that carries these scripts
-   (`main` does not contain them until they are merged). The review of this work is pull request 96:
+5. Sign in to GitHub with the new host's own credential. Clone the repository. These preparation scripts are on `main` via PR #96, merge
+   `fce97510f60ef8cd4e2422d0c6e5a2bd3ed8f83a` (30 November 2026). The exact historical harness pairing in section 6 stays unchanged:
 
 ```bash
 git clone https://github.com/LYF-FC/local-assistant-core.git
 ```
 
 ```bash
-cd local-assistant-core && git switch work/mac-mini-readiness/a3-bootstrap && git rev-parse HEAD
+cd local-assistant-core && git switch main && git rev-parse HEAD
 ```
 
    Compare the printed commit with the reviewed one you were given. If it differs, stop: you have different code.
