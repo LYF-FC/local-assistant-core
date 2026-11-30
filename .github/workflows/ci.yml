@@ -36,6 +36,8 @@ jobs:
       - run: uv run --locked python ../scripts/check_repository.py && uv run --locked python ../scripts/test_ci_scope.py
         working-directory: backend
       - run: python3 scripts/test_mvp01_owner.py
+      # Local co-developer harness and host readiness: stand-ins and a loopback stub only; no model, container or download.
+      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py
       - id: scope
         env:
           BUTLER_CI_EVENT: ${{ github.event_name }}

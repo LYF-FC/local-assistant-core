@@ -1,0 +1,13 @@
+# Backend tests that need Linux and are NOT RUN by `dev.sh test` on macOS (observed on an Apple M2, 29 November 2026).
+# Recovery code uses os.O_PATH, which macOS does not have. Whole files are listed, so tests in them that would pass on
+# macOS are not run here either. The calendar test fails because macOS adds __CF_USER_TEXT_ENCODING to a child process.
+# CI on Linux runs all of them.
+tests/test_recovery_set_corrections.py
+tests/test_recovery_set_format.py
+tests/test_recovery_set_fsset.py
+tests/test_recovery_set_overlap_metadata.py
+tests/test_recovery_set_publish.py
+tests/test_recovery_set_review.py
+tests/test_recovery_set_verify.py
+tests/test_recovery_staging.py
+tests/test_calendar_fetch.py::test_the_child_inherits_no_environment_secret_and_does_not_run_in_the_working_directory
