@@ -382,3 +382,62 @@ Butler Code refines retained WORK-07 project continuity, OPS-07/08 script mainte
 The [contract](docs/BUTLER_CODE.md) defines external A1 oversight and bounded future A2–A6 support. Start primarily with A3 implementing one approved issue, independent A4 review and A5 user-facing validation; use A2/A6 proportionately. The implementer cannot independently review/verify its own patch. Separate model calls or names alone do not prove independence. The owner retains scope, consequential actions and personal acceptance.
 
 Authorization is documentation/planning only. No coding runtime, model, project, private data, tools, credentials, installs/downloads, benchmarks, cloud inference, publication, deployment or background automation is authorized. External ChatGPT coordination requires an explicit data-flow/interface contract before future private source/context could be shared. Hermes and per-task model research remain separate and confer no readiness or implementation permission. Implementation, model selection, benchmarking, human verification and owner acceptance remain pending. Current Claude work remains the approved MVP-01 journey; no new assignment is issued by this decision. Current planning/status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#post-mvp-scope-addition--butler-code-owner-approved-24-november-2026).
+
+### 29 November 2026 — Benchmark and implement a local reasoning brain for supervised development help (bounded batch)
+
+The owner approved benchmarking **and implementing** a real local reasoning model to help develop the remaining MVP, and said to start now. Provenance: the owner pasted the approval into the A1 — Project Orchestrator session; it is recorded here from A1's condensation of that text, relayed on 29 November 2026.
+
+**Narrowed later the same day:** the M2 selection stage below is cancelled; see [the later entry](#29-november-2026--cancel-the-m2-model-selection-and-prioritise-mac-mini-readiness).
+
+**Clarification, same day.** The owner then broadened the scope: the local model **co-develops Butler with Claude**, which is wider than diagnosis only. It was relayed the same way, and the text below reflects it.
+
+**Supersession.** For this bounded batch only, this supersedes the research-only and model-selection-pending restrictions in earlier entries and in the [research contract](docs/LLM_RESEARCH.md). Outside the batch they stand.
+
+**Outcome.** A usable local development-assistance command or interface: a bounded public or synthetic issue plus source and test evidence in; a grounded diagnosis, a proposed minimal patch, a validation plan and explicit unknowns out. As a bounded local co-developer it analyses an explicitly approved synthetic or public Butler issue, produces a patch in an isolated disposable workspace through a deterministic, narrowly allowed runner, iterates on real test results, exchanges minimal explicit task and evidence packets with Claude, and hands the exact diff and results to ChatGPT A1. It must demonstrate repair of a small reproducible issue (with independently executed tests), truthful failure and uncertainty, cleanup and cancellation, no access to household data, secrets or unrelated repositories, and no autonomous publication.
+
+**Authority.**
+- **ChatGPT A1** holds sole orchestration authority to check, review, guide and direct corrections to both the local model and Claude.
+- The Claude A1 session is coordination relay and implementation manager under ChatGPT A1, not a second final authority.
+- A4 independent review and A5 objective tests support ChatGPT A1's decisions and cannot self-accept. Reviews use actual code and tests, not agreement between two models.
+- The owner keeps scope, final acceptance and consequential authorizations, including license acceptance, security changes, private data and publication.
+
+**Boundaries.**
+- No unrestricted shell, writes outside the disposable workspace, credential access, deployment, self-approval, automatic merge, autonomous publication or private data.
+- Model-produced code runs only inside the isolated workspace, with no network, no host home or credential mounts, and bounded time and resources.
+- This is a supervised development aid for the MVP. It is **not** [Butler Code](docs/BUTLER_CODE.md) as an unrestricted multi-project workflow or a side-project rollout, which stays post-MVP.
+- It is separate from the exact-quote answer-selector contract (spec 053), which is not silently replaced.
+- All local-model inference stays on the Mac. Only approved public, synthetic, minimal project material may be sent to external Claude or ChatGPT. Local inference cost is reported separately from Claude and ChatGPT cloud usage.
+- No paid resources, product outbound AI, private records, broad model tool authority, security weakening or owner-stack configuration change. No cloud fallback.
+- Official, free, licensed downloads (sequential, resource-bounded, reusing the cache), benchmarking and local integration are included; routine reversible work needs no further permission. A license that needs click-through, an account or gated acceptance may be accepted only by the owner.
+- No push, merge, release or acceptance is authorized by this decision.
+
+**Evaluation before results.** The benchmark and minimum quality and resource criteria are frozen before implementation and results: diagnosis, executable patch correctness, contradictory evidence and abstention, malicious repository instructions and a grounded FR/ES/EN scenario, using held-out synthetic fixtures, deterministic test-based grading, repeated runs and no model self-grading, with latency, time to first token, throughput and peak memory and swap measured with Butler running. Comparisons are bounded and sequential, with pinned model, digest, quantization, runtime and context. A measured winner is integrated only if it meets the floor; "no winner" is a valid result. No winner is chosen in advance, and the existing local Ollama tags are baseline inputs only. Integration includes cancellation, timeouts and budgets.
+
+**Stages and hardware.** (1) 29 November to 1 December 2026: find the strongest practically useful reasoning and development model on the current M2 16 GB. (2) The owner expects a Mac mini M5 Pro 64 GB around 1 December: prepare the same benchmark and task suite and a swappable model interface for larger candidates, and run the larger comparison only once that host exists. M2 results are never extrapolated as proof for it. The target is useful co-development quality, not weight size or tokens per second. Measurements start on the current M2 MacBook Pro (16 GB) after checking the actual machine, free memory and disk. The planned Mac mini has 2 TB storage; target performance is not claimed before it is measured there, no swap-thrashing configuration is accepted, and a small M2 stopgap is not described as the best 64 GB model.
+
+**Handoff.** One compact Git-backed handoff: exact base, head and paths, candidates and pinned identities, quality and resource measurements, winner or explicit no-winner, runnable demo, independent review, and checks, skips and limits. Human verification and owner acceptance remain pending. No unattended monitoring or persistence beyond actually running sessions is claimed.
+
+**Priority.** This is the next priority, prepared independently from `main`; finishing the approved invoice-journey fixes remains first-class. It creates no MVP gate, changes no gate status and grants no acceptance. Current status is recorded in [PROJECT_MASTER.md](PROJECT_MASTER.md#owner-approved-next-priority-local-reasoning-brain-for-supervised-development-help--29-november-2026).
+
+### 29 November 2026 — Cancel the M2 model selection and prioritise Mac mini readiness
+
+The owner decided: "Let's forget about the small co-developer on my macbook pro M2, but prepare for the mac mini's arrival." Provenance: pasted by the owner from ChatGPT A1 text and condensed by the Claude A1 session, from which it is recorded here.
+
+**Cancelled.** M2 benchmarking and selection, any further M2 scoring or model tuning, small-candidate downloads, attempts to make Hermes pass, and any new model download on the M2. This replaces stage (1) of the [earlier entry](#29-november-2026--benchmark-and-implement-a-local-reasoning-brain-for-supervised-development-help-bounded-batch) and the M2 measurement plan in it.
+
+**Historical M2 facts.** Hermes and `llama3:8b` each failed the D1 development fixture at harness heads `619d53757f35bcb0d470bd795e1a4a29353395d5` and `7498161173a9f18a2b22910a95100e808ca8ba36`. These were engineering runs, not suite scores. Held-out scoring started and was stopped on the owner's instruction, with no verdict. There is no winner and no acceptance. The harness head `7498161`, the benchmark suite, the review findings and the evidence are kept for reuse; nothing is deleted.
+
+**Priority now.** Readiness for a Mac mini M5 Pro (64 GB, 2 TB) expected around 1 December 2026: a reproducible Apple Silicon clean-host developer setup, build and test path; native local inference separated from the Linux application and test containers; verified dependency and runtime versions; portable scripts; a model-profile swap and smoke-test command; setup, benchmark and cleanup instructions with safe preflight and failure recovery. The same frozen tasks and quality bar apply; the evaluator changes only to remove demonstrated false-failure or truncation risks, before any candidate is scored, and is then re-frozen and reviewed. An existing Hermes transfer is an optional baseline only. Setup is fresh and synthetic: credentials, sessions, `.env` files, trust material and private keys are never copied, and transfer mechanisms are documented but never silently activated.
+
+**Limits.** The Mac mini is not provisioned or tested, and nothing is claimed about it before it exists. The authority, isolation, data and publication boundaries of the earlier entry are unchanged. The owner keeps acceptance. No push, merge or publication is authorized by this decision.
+
+### 29 November 2026 — Prefer implementation and reasoning quality over speed for the local model
+
+The owner stated a preference for the best practical implementation and reasoning quality, even if much slower; overnight work is acceptable in principle and fast chat is unnecessary. Provenance: pasted by the owner from ChatGPT A1 text and condensed by the Claude A1 session. This is a preference and a **future design requirement**: it promises no implementation or budget, and authorizes no new run.
+
+- The historical 600-second smoke-suite ceiling does not become the final selection ceiling. A separate, versioned quality-first long-task profile is to be designed **before** any new candidate scoring; the current frozen suite is unchanged.
+- Ranking order: (1) independently verified correct multi-file implementation without regressions; (2) truthful evidence and uncertainty; (3) robustness; (4) A1 correction effort; (5) latency. Resource feasibility and explicit time, output and context limits remain, and truncated output is distinguished from model inability. Larger, slower or more thinking is not proof of quality.
+- Any overnight mode runs only an explicitly started, approved issue, with bounded iterations, retries and deadline, resumable evidence, the isolated allowed runner, cancellation and a final diff for ChatGPT A1 review. No automatic publication, unrestricted shell, private data or standing automation.
+- 30 to 60 minutes per task and 6 to 8 hours per batch are suggestions to validate, not configured limits or promises.
+
+The Mac mini focus is unchanged and M2 model selection stays cancelled. No Mac mini benchmark has run, and no model is ranked or selected.
