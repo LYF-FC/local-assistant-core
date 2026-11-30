@@ -28,11 +28,11 @@ post-MVP multi-project Butler Code, and separate from the exact-quote answer-sel
 
 ## Status (separate facts)
 
-Implementation: on an unmerged branch (pull request 96). Testing: 39 harness and 18 readiness unit tests with stand-ins
+Implementation: preparation merged via [PR #96](https://github.com/LYF-FC/local-assistant-core/pull/96), merge `fce97510f60ef8cd4e2422d0c6e5a2bd3ed8f83a`, reviewed head `7d379ff55f2ae42f7f2160860ef499cb1608d81b` (30 November 2026). Testing: 39 harness and 18 readiness unit tests with stand-ins
 and a loopback stub, run on the author's Mac and in a Linux container, and added to the required CI `scope` job and
 `make check`; the frozen suite's runner probes and its development case with a scripted stand-in were run at earlier
 heads. Not tested: any real model against this revision, the abort rule against real memory pressure, anything on a Mac
-mini. Integration, verification, acceptance: none. No model has been selected, and nothing here is quality evidence.
+mini. Integration: the preparation above only; verification and acceptance: none. No model has been selected, and nothing here is quality evidence.
 
 Historical, on an M2 laptop at earlier heads: engineering runs of two local models on the development case all failed
 (one sent a diff as file content; others answered "insufficient" or "conflicting"). The prompt was then changed to
