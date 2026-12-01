@@ -12,6 +12,13 @@ const MAX_CANVAS_PIXELS = 4_000_000;
 const MAX_CANVAS_SIDE = 8192;
 const MIN_CANVAS_SIDE = 50;
 const MAX_ASPECT = 20;
+// Legibility bounds, checked before any downscaling. No page is drawn below MIN_SCALE canvas pixels per point, so 14 point
+// text stays about 7 pixels high in the canvas; MAX_PAGE_AREA is what the pixel budget allows at that scale. The canvas is
+// shrunk to the view width on screen, so the width is bounded too. A 3024 x 4032 point photo page (either way round), an A0
+// sheet and a 612 x 6000 point long export fit. This is not blank detection.
+export const MAX_PAGE_WIDTH = 4096;
+export const MAX_PAGE_AREA = 16_000_000;
+const MIN_SCALE = 0.5;
 
 export type RenderResult = { pages: number; shown: number };
 
@@ -25,13 +32,13 @@ export type Engine = {
 export function canvasScale(pageWidth: number, pageHeight: number, cssWidth: number, ratio: number): number {
   const wanted = (Math.max(cssWidth, 100) * Math.min(Math.max(ratio, 1), 2)) / pageWidth;
   const limit = Math.sqrt(MAX_CANVAS_PIXELS / (pageWidth * pageHeight));
-  return Math.min(wanted, limit);
+  return Math.min(Math.max(wanted, MIN_SCALE), limit);
 }
 
 /** Refuse a page whose shape cannot be drawn within the limits (very tall or very narrow, or not finite). */
 export function pageFits(width: number, height: number, scale: number): boolean {
   if (![width, height, scale].every(Number.isFinite) || width <= 0 || height <= 0 || scale <= 0) return false;
-  if (Math.max(width, height) / Math.min(width, height) > MAX_ASPECT) return false;
+  if (width > MAX_PAGE_WIDTH || width * height > MAX_PAGE_AREA || Math.max(width, height) / Math.min(width, height) > MAX_ASPECT) return false;
   const w = Math.floor(width * scale);
   const h = Math.floor(height * scale);
   return w >= MIN_CANVAS_SIDE && h >= MIN_CANVAS_SIDE && w <= MAX_CANVAS_SIDE && h <= MAX_CANVAS_SIDE && w * h <= MAX_CANVAS_PIXELS;

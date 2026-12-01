@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DESTROY_WAIT_MS, type Engine, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
+import { canvasScale, DESTROY_WAIT_MS, type Engine, MAX_PAGE_AREA, MAX_PAGE_WIDTH, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
 
 // A fake pdf.js: records teardown, and lets a test decide when (or whether) a page render settles.
 function fake(options: { pages?: number; width?: number; height?: number; render?: "never" | "ok" } = {}) {
@@ -127,6 +127,16 @@ describe("bounded in-page PDF view (spec 078)", () => {
     expect(pageFits(10000, 10, 0.5)).toBe(false);
     expect(pageFits(Number.NaN, 792, 1)).toBe(false);
     expect(pageFits(612, 792, 100)).toBe(false);
+    for (const [w, h] of [[3024, 4032], [4032, 3024], [612, 6000], [2384, 3370], [4000, 4000]]) // photo, long export, A0
+      expect(pageFits(w, h, canvasScale(w, h, 390, 1)), `${w}x${h}`).toBe(true);
+    expect(pageFits(4001, 4001, 0.5)).toBe(false); // area above what the pixel budget allows at the minimum scale
+    expect(pageFits(MAX_PAGE_WIDTH + 1, 600, 0.5)).toBe(false); // too wide to stay legible once shrunk to the view
+    expect(4000 * 4000).toBe(MAX_PAGE_AREA);
+    expect(pageFits(100000, 100000, 0.012)).toBe(false); // refused by size, before downscaling can hide it
+    // Never below half a canvas pixel per point, even on a narrow screen, and never above the pixel budget.
+    expect(canvasScale(2384, 3370, 300, 1)).toBeCloseTo(0.5, 2);
+    expect(canvasScale(4000, 4000, 300, 1)).toBe(0.5);
+    expect(canvasScale(612, 792, 600, 1)).toBeCloseTo(600 / 612, 5);
     stubDom();
     const { engine, log } = fake({ width: 10, height: 10000 });
     await expect(renderOriginalPages(new Uint8Array([1]), container(), new AbortController().signal, engine)).rejects.toThrow("cannot be drawn");
