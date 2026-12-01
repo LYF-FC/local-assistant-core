@@ -82,3 +82,38 @@ A review (A4) found the 4000-point side bound also refused drawable pages (3024 
 ## Not run / limits
 
 Not run: the full backend unit suite and the full 1200-test PostgreSQL suite (only the new module and the touched script tests), S14 (worker killed mid-request), S16 (duplicate hints), S20 (reset lists compared), S21 (egress/log evidence beyond config), a Linux run of the script tests with free ports (CI), the real-Mac browser pass, a host reboot, clean-host recovery, OCR on a second platform, a 2-page OCR scan, the optional Wi-Fi-off step. The non-owner *editor* is covered by PostgreSQL only (live needs a third fixture user). The pdf.js dependency adds `@napi-rs/canvas` optional native packages to the lockfile (unused in the browser build); it needs the reviewer's explicit look together with the new third-party parser in the browser. The paper-journey checker confirms fields from the document text and falls back to a manual plan when the OCR invoice number is not exact.
+
+## 1 December 2026 — bounded overnight regression follow-up (unmerged)
+
+Branch `work/mvp01-paper-invoice/a1-overnight-regressions` starts from verified main
+`4f7bf478fcfe8a44226bdaa4a6529df8293015b7`, with PR #99 head
+`fa42a618cdcb2daf88e996425e6c81c30e3a3a21` integrated only locally at
+`cca0d0b0b8727f1f9ede454708e3367a15a25ccb`. No GitHub PR merge is implied.
+
+The rendering timer/abort guard now includes loading the PDF engine (not the earlier HTTP original-byte fetch).
+After each awaited stage cancellation is rechecked before worker or DOM side effects. Wholly transparent or
+near-white output is refused before a canvas is published; prior partial output is removed on failure. Pixel
+readback failure and zero-page output also fail visibly. Legitimately blank/faint originals may be refused; the
+original remains unchanged and downloadable with the existing acknowledgement. This is not a completeness,
+OCR accuracy, displayed legibility or PDF-confinement proof. Dynamic module fetching itself is not cancellable;
+late completion cannot create a worker or revive the view.
+
+Exact engineering checks on the final unchanged source files, native Python 3.12.16/Node 22.23.5/Chromium 159:
+
+- Two stalled-engine timeout/abort regressions failed before the fix and passed afterwards.
+- The same-turn resolved-render/abort/replacement regression failed before its fix and passed afterwards.
+- Frontend unit suite: 877 passed; production TypeScript/Vite build passed.
+- Independent A4 review found no remaining blocker in the correction and independently passed all 15
+  original-pages unit tests. Reviewed implementation SHA256:
+  `e6bc6d407ffa82d3a5dda835624045ea82b906e724be46117563598a7655c111`.
+- Independent A5 baseline: 36 browser cases passed before changes. Updated real-pdf.js/synthetic-API matrix:
+  47 passed, no skips/retries/flakiness. This includes six blank/white/off-page refusals at desktop/390px,
+  a real engine-module timeout (20.306 s), and Hide/switch/unmount checks proving no late worker/view.
+- Small text remains an explicit limit: two-point content produced visible backing pixels while displaying
+  at approximately 1.046 CSS pixels; large-page baseline 14-point content shrank to about 1–2 CSS pixels.
+  These are measurements, not readability acceptance. General R6 legibility and rendering decision A-4 remain open.
+
+The CI container job now runs the document-panel local browser regressions using its already-installed Chromium;
+those files were outside the default `e2e/` selection. Hosted CI and a final disposable production-stack journey
+for this follow-up remain pending at this source checkpoint. Historical PR #99 run 46412691445 passed all six
+jobs at fa42a618; that is not CI for these new changes. Human verification and owner acceptance remain pending.

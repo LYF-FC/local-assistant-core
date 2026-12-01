@@ -53,6 +53,17 @@ Excluded: a real destination, NAS or folder; a live mailbox; handwriting and pho
 
 Real engines on synthetic bytes; OCR output varies by platform and no accuracy is claimed. Seccomp is Docker's default profile plus an in-process libseccomp guard: not verified confinement. The filing destination is the simulated metadata ledger. pdf.js (Apache-2.0) is a new third-party dependency that parses the original in the browser; it is drawn-only and was exercised with a hostile test PDF, which is not a security proof. The browser tests run on a disposable copy, not on the owner's stack.
 
+## Bounded original-view follow-up
+
+Engineering refinement of R6, prepared on 1 December 2026 for the unmerged PR #99 / overnight fix batch. This section defines the intended guard, not a completion or acceptance claim:
+
+- The existing 20-second `renderOriginalPages` limit covers loading the pdf.js engine/module and rendering, including a loader that never resolves. Timeout, Hide, another document and unmount keep their cancellation/worker cleanup obligations; cleanup may take up to 500 ms. This limit starts when rendering is invoked with original bytes available; it adds no deadline to the original-byte HTTP fetch.
+- Refuse a rendered page whose output is entirely white or transparent and show the existing “The original could not be shown here” state; do not silently present that output as a successfully shown original. Retain the page/pixel/dimension limits and a positive case for ordinary text and scanned images.
+- This check is an engineering guard, not OCR, semantic blank detection, contrast measurement, readability validation or parser confinement. It may refuse a legitimate empty page and does not establish that tiny, low-contrast or unsupported content is legible. R6's general “never a blank” expectation and the existing open gap are not declared closed.
+- Validation must cover non-resolving engine loading, timeout cleanup, Hide/document changes, white and transparent output refusal, and ordinary text/scan rendering, including phone width. Real pdf.js/browser evidence is separate from fake-loader/unit checks; exact-head results and remaining gaps belong in the convergence record and PR metadata. No new guard execution is claimed here.
+
+No dependency upgrade, backend/worker/migration/permission change, external filing destination, owner decision on A-4 or acceptance is introduced.
+
 ## Acceptance
 
 None claimed. Human verification and owner acceptance are pending; see [plan](plan.md), [tasks](tasks.md), [checklist](checklist.md), [analysis](analysis.md), [convergence](convergence.md).

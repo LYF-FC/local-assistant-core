@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canvasScale, DESTROY_WAIT_MS, type Engine, MAX_PAGE_AREA, MAX_PAGE_WIDTH, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
+import { canvasScale, hasVisiblePixels, DESTROY_WAIT_MS, type Engine, MAX_PAGE_AREA, MAX_PAGE_WIDTH, MAX_PAGES, pageFits, renderOriginalPages } from "./original-pages";
 
 // A fake pdf.js: records teardown, and lets a test decide when (or whether) a page render settles.
 function fake(options: { pages?: number; width?: number; height?: number; render?: "never" | "ok" } = {}) {
@@ -29,12 +29,116 @@ function fake(options: { pages?: number; width?: number; height?: number; render
 const canvases: unknown[] = [];
 function stubDom() {
   canvases.length = 0;
-  vi.stubGlobal("document", { createElement: () => { const c = { width: 0, height: 0, className: "", setAttribute() {}, getContext: () => ({}) }; canvases.push(c); return c; } });
+  vi.stubGlobal("document", { createElement: () => { const c = { width: 0, height: 0, className: "", setAttribute() {}, getContext: () => ({ getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) }) }) }; canvases.push(c); return c; } });
 }
 const container = () => ({ clientWidth: 600, replaceChildren() {}, append() {} }) as unknown as HTMLElement;
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("bounded in-page PDF view (spec 078)", () => {
+  it("never appends an old canvas when render resolves and abort/replacement happen in the same turn", async () => {
+    stubDom();
+    const state = fake();
+    let entered!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const original = state.engine.getDocument;
+    state.engine.getDocument = options => {
+      const task = original(options);
+      task.promise = task.promise.then(doc => ({ ...doc, getPage: async (number: number) => {
+        const page = await doc.getPage(number);
+        return { ...page, render: () => { entered(); return { promise: pending, cancel() {} }; } };
+      } }));
+      return task;
+    };
+    const contents: unknown[] = [];
+    const host = { clientWidth: 600, replaceChildren: () => { contents.length = 0; }, append: (value: unknown) => contents.push(value) } as unknown as HTMLElement;
+    const control = new AbortController();
+    const ending = renderOriginalPages(new Uint8Array([1]), host, control.signal, state.engine).then(() => null, error => error);
+    await ready;
+    finish();
+    control.abort();
+    contents.splice(0, contents.length, "replacement view");
+    expect(await ending).toMatchObject({ name: "AbortError" });
+    expect(contents).toEqual(["replacement view"]);
+    expect(state.log.terminated).toBe(1);
+  });
+  it("clears page one if the following rendered page has no visible content", async () => {
+    let reads = 0;
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, setAttribute() {}, getContext: () => ({ getImageData: () => ({ data: new Uint8ClampedArray(++reads === 1 ? [0, 0, 0, 255] : [255, 255, 255, 255]) }) }) }) });
+    const contents: unknown[] = [];
+    const append = vi.fn((value: unknown) => contents.push(value));
+    const host = { clientWidth: 600, append, replaceChildren: () => { contents.length = 0; } } as unknown as HTMLElement;
+    const state = fake({ pages: 2 });
+    await expect(renderOriginalPages(new Uint8Array([1]), host, new AbortController().signal, state.engine)).rejects.toThrow("no visible rendered content");
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(contents).toHaveLength(0);
+    expect(state.log.terminated).toBe(1);
+  });
+
+  it("distinguishes transparent/near-white pixels from composited visible colour without claiming readability", () => {
+    for (const rgba of [[0, 0, 0, 0], [255, 255, 255, 255], [252, 252, 252, 255], [0, 0, 0, 5]])
+      expect(hasVisiblePixels(new Uint8ClampedArray(rgba))).toBe(false);
+    for (const rgba of [[0, 0, 0, 255], [255, 0, 255, 255], [240, 240, 240, 255]])
+      expect(hasVisiblePixels(new Uint8ClampedArray(rgba))).toBe(true);
+  });
+  it("refuses no-page or wholly white output, clears partial pages and tears down the worker", async () => {
+    stubDom();
+    const empty = fake({ pages: 0 });
+    await expect(renderOriginalPages(new Uint8Array([1]), container(), new AbortController().signal, empty.engine)).rejects.toThrow("no drawable pages");
+    expect(empty.log.terminated).toBe(1);
+    const host = { clientWidth: 600, replaceChildren: vi.fn(), append: vi.fn() } as unknown as HTMLElement;
+    const white = fake();
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, setAttribute() {}, getContext: () => ({ getImageData: () => ({ data: new Uint8ClampedArray([255, 255, 255, 255]) }) }) }) });
+    await expect(renderOriginalPages(new Uint8Array([1]), host, new AbortController().signal, white.engine)).rejects.toThrow("no visible rendered content");
+    expect(host.append).not.toHaveBeenCalled();
+    expect(white.log.terminated).toBe(1);
+    expect(white.log.taskDestroyed).toBe(1);
+  });
+  it("refuses unreadable canvas evidence and still releases the worker", async () => {
+    stubDom();
+    const state = fake();
+    vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, setAttribute() {}, getContext: () => ({ getImageData: () => { throw new Error("read failed"); } }) }) });
+    await expect(renderOriginalPages(new Uint8Array([1]), container(), new AbortController().signal, state.engine)).rejects.toThrow("read failed");
+    expect(state.log.terminated).toBe(1);
+  });
+
+  it("bounds a stalled engine import and never creates a late worker", async () => {
+    stubDom();
+    vi.useFakeTimers();
+    const { engine, log } = fake();
+    let release!: (engine: Engine) => void;
+    const loader = vi.fn(() => new Promise<Engine>(resolve => { release = resolve; }));
+    const settled: unknown[] = [];
+    const running = renderOriginalPages(new Uint8Array([1]), container(), new AbortController().signal, undefined, 100, loader).catch(error => { settled.push(error); });
+    await vi.advanceTimersByTimeAsync(101);
+    const bounded = settled.length;
+    release(engine);
+    await running;
+    vi.useRealTimers();
+    expect(bounded).toBe(1);
+    expect(settled[0]).toBeInstanceOf(Error);
+    expect(log.taskDestroyed).toBe(0);
+    expect(log.terminated).toBe(0);
+  });
+  it("aborts a pending engine import without creating workers when it later resolves", async () => {
+    stubDom();
+    const { engine, log } = fake();
+    let release!: (engine: Engine) => void;
+    const control = new AbortController();
+    const settled: unknown[] = [];
+    const running = renderOriginalPages(new Uint8Array([1]), container(), control.signal, undefined, 1000, () => new Promise<Engine>(resolve => { release = resolve; })).catch(error => { settled.push(error); });
+    control.abort();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const cancelled = settled.length;
+    release(engine);
+    await running;
+    expect(cancelled).toBe(1);
+    expect(settled[0]).toMatchObject({ name: "AbortError" });
+    expect(log.taskDestroyed).toBe(0);
+    expect(log.terminated).toBe(0);
+  });
+
   it("draws at most 3 pages and tears the worker and task down when it is done", async () => {
     stubDom();
     const { engine, log } = fake({ pages: 9 });
