@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { syntheticJpxPdf } from "../e2e/fixtures/synthetic-jpx";
 import { doc, documentPage, me, uid } from "../src/test-support/attention";
 
 // Spec 078 R6 with the real pdf.js and a mocked API: a page is either drawn with something visible or refused with the
@@ -23,8 +24,8 @@ function pdf(width: number, height: number, content?: string): Buffer {
   return Buffer.from(out, "latin1");
 }
 
-async function view(page: Page, width: number, height: number, options: { content?: string; anotherDocument?: boolean } = {}) {
-  const bytes = pdf(width, height, options.content), sha256 = createHash("sha256").update(bytes).digest("hex");
+async function view(page: Page, width: number, height: number, options: { content?: string; anotherDocument?: boolean; bytes?: Buffer } = {}) {
+  const bytes = options.bytes ?? pdf(width, height, options.content), sha256 = createHash("sha256").update(bytes).digest("hex");
   const row = doc({ id: uid(90), revision: 1, owner_id: me, title: "Synthetic sized page", filename: "sized.pdf", sha256, byte_size: bytes.length, content_text: "synthetic", line_count: 1, text_origin: "pdf_text", text_sha256: "d".repeat(64), extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: 1 }], empty_pages: [] } });
   const other = { ...row, id: uid(91), title: "Other synthetic document" };
   await page.route("**/api/**", async route => {
@@ -193,3 +194,10 @@ for (const [name, width, height] of [["just past the bound", 4001, 4001], ["the 
     await expect(page.getByRole("img", { name: /Original page/ })).toHaveCount(0);
   });
 }
+
+test("a synthetic JPX scan renders using the same-origin non-WASM codec", async ({ page }) => {
+  const requested = page.waitForResponse(response => new URL(response.url()).pathname === "/pdf-codecs/openjpeg_nowasm_fallback.js");
+  await view(page, 256, 256, { bytes: syntheticJpxPdf() });
+  expect((await requested).ok()).toBe(true);
+  await expect(page.getByRole("img", { name: /Original page 1/ })).toBeVisible();
+});
