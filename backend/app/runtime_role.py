@@ -163,6 +163,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # The application role reads the folder write authority and can never grant it.
+        cursor.execute(
+            sql.SQL("GRANT SELECT ON public.filing_folder_authority TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         cursor.execute(
             sql.SQL(
                 "GRANT SELECT, INSERT ON public.routine_revisions, public.routine_occurrences TO {}"
@@ -287,6 +293,7 @@ def configure(connection, password: str) -> None:
             "butler_lock_installation_scope(uuid,text)",
             "butler_discovery_review_deadline(uuid,uuid,uuid,text,text,integer)",
             "butler_audit_summary(text,timestamptz,integer)",
+            "butler_folder_epoch()",
         ):
             cursor.execute(
                 sql.SQL("GRANT EXECUTE ON FUNCTION public.{} TO {}").format(

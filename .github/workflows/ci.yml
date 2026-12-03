@@ -128,11 +128,11 @@ jobs:
         with: {node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json}
       - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
         working-directory: frontend
-      - name: Synthetic document-panel browser regressions
+      - name: Synthetic document and invoice browser regressions
         env:
           BUTLER_ENV: test
           BUTLER_LOCAL_UI_TESTS: '1'
-        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts
+        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts
         working-directory: frontend
       - run: sudo apt-get install -y libnss3-tools
       - run: bash scripts/test-containers.sh

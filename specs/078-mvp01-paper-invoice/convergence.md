@@ -117,3 +117,8 @@ The CI container job now runs the document-panel local browser regressions using
 those files were outside the default `e2e/` selection. Hosted CI and a final disposable production-stack journey
 for this follow-up remain pending at this source checkpoint. Historical PR #99 run 46412691445 passed all six
 jobs at fa42a618; that is not CI for these new changes. Human verification and owner acceptance remain pending.
+
+
+## Exact merge evidence (3 December 2026)
+
+[PR #99](https://github.com/LYF-FC/local-assistant-core/pull/99) merged at `60769b81c0ccfd947ff6e5bfa5c870feaae45211` from `c85acd3974a08e5bcf252bf76fc9402e4c9200f7`. The Git trees match. [PR-head run 46653065945](https://github.com/LYF-FC/local-assistant-core/actions/runs/46653065945) and [exact-merge run 47172315123](https://github.com/LYF-FC/local-assistant-core/actions/runs/47172315123) passed all six jobs. Individual phase skips do not count as passes. This records integration and testing. The rendering decision, general legibility, personal verification and owner acceptance remain open.

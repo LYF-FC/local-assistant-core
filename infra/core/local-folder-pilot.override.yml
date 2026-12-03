@@ -1,0 +1,120 @@
+# Synthetic local-folder filing pilot (spec 081). Development/test only; synthetic fixture PDFs only.
+# Used together with compose.yml, answers-synthetic.override.yml and mvp01-owner.override.yml of a FRESH,
+# disposable project. The destination is one dedicated, unsynced, empty host directory that only the folder
+# worker mounts (read-write). The API never mounts it and only knows the root id and the fixture allowlist.
+# Host mounts added by this file (source -> container, purpose, mode):
+#   ${BUTLER_FILING_FOLDER_HOST_PATH} -> /var/lib/butler-filing-folder   pilot root (folder worker, init, authority)  read-write
+# Required in the project's env file: BUTLER_FILING_FOLDER_HOST_PATH (absolute, owned by uid 10001, mode 0700),
+# BUTLER_FILING_FOLDER_ROOT_ID and BUTLER_FILING_FOLDER_ALLOWED_SHA256 (comma separated SHA-256 of the published
+# synthetic fixture PDFs). Nothing mounts a home directory, a cloud sync folder, .env or private records.
+# Compose interpolates all of these before it runs ANY service, including `filing_folder_init`, which prints the real
+# root id. Bootstrap (exact commands: docs/LOCAL_FOLDER_PILOT.md, Setup):
+#   1. Env file: host path, allowlist, and TEMPORARY BUTLER_FILING_FOLDER_ROOT_ID=00000000-0000-0000-0000-000000000000
+#   2. docker compose ... run --rm --no-deps filing_folder_init     # prints the root id once; marks an EMPTY directory
+#   3. STOP. Replace the temporary id with the printed one BEFORE starting the API or any worker, or activating.
+#   4. Start the API (without the folder worker), then:
+#      docker compose ... run --rm filing_folder_authority python -m app.folder_authority activate \
+#        --database <db> --operator <technical-admin uuid> --decision activate_folder_writes
+#   5. docker compose ... up -d filing_folder_worker
+# Nothing is written until activated. A restored database is not activated and never revives older requests.
+# Every bind refuses a missing host directory: prepare the dedicated empty directory explicitly first.
+# Before and after restoring a database follow docs/LOCAL_FOLDER_PILOT.md.
+services:
+  api:
+    environment:
+      BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:-}
+      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:-}
+  filing_folder_init:
+    profiles: [folder-init]
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: 'no'
+    command: [python, -m, app.folder_destination, init, --root, /var/lib/butler-filing-folder]
+    environment:
+      BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
+      BUTLER_POSTGRES_USER: butler_runtime
+      BUTLER_POSTGRES_PASSWORD: ${BUTLER_RUNTIME_PASSWORD:?BUTLER_RUNTIME_PASSWORD is required}
+    volumes:
+      # Long syntax on purpose: a missing host directory is refused, never created by Docker.
+      - type: bind
+        source: ${BUTLER_FILING_FOLDER_HOST_PATH:?BUTLER_FILING_FOLDER_HOST_PATH is required}
+        target: /var/lib/butler-filing-folder
+        bind:
+          create_host_path: false
+    network_mode: none
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    pids_limit: 32
+    mem_limit: 128m
+  # Releases or withdraws folder writes. Run by hand only; it holds the database owner credentials.
+  filing_folder_authority:
+    profiles: [folder-authority]
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    depends_on:
+      role_setup:
+        condition: service_completed_successfully
+    restart: 'no'
+    command: [python, -m, app.folder_authority, status]
+    environment:
+      BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
+      BUTLER_POSTGRES_USER: ${BUTLER_POSTGRES_USER:-butler}
+      BUTLER_POSTGRES_PASSWORD: ${BUTLER_POSTGRES_PASSWORD:?BUTLER_POSTGRES_PASSWORD is required}
+      BUTLER_POSTGRES_HOST: postgres
+      BUTLER_POSTGRES_PORT: '5432'
+      BUTLER_FILING_FOLDER_ROOT: /var/lib/butler-filing-folder
+      BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:?BUTLER_FILING_FOLDER_ROOT_ID is required}
+    volumes:
+      - type: bind
+        source: ${BUTLER_FILING_FOLDER_HOST_PATH:?BUTLER_FILING_FOLDER_HOST_PATH is required}
+        target: /var/lib/butler-filing-folder
+        bind:
+          create_host_path: false
+    networks: [data]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    pids_limit: 32
+    mem_limit: 256m
+  filing_folder_worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    depends_on:
+      role_setup:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    command: [python, -m, app.filing_worker, --loop, --destination, folder, --interval, '5']
+    environment:
+      BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_APP_VERSION: 0.1.0-dev
+      BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
+      BUTLER_POSTGRES_USER: butler_runtime
+      BUTLER_POSTGRES_PASSWORD: ${BUTLER_RUNTIME_PASSWORD:?BUTLER_RUNTIME_PASSWORD is required}
+      BUTLER_POSTGRES_HOST: postgres
+      BUTLER_POSTGRES_PORT: '5432'
+      BUTLER_AUTH_ORIGIN: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}
+      BUTLER_FILING_FOLDER_ROOT: /var/lib/butler-filing-folder
+      BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:?BUTLER_FILING_FOLDER_ROOT_ID is required}
+      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:?BUTLER_FILING_FOLDER_ALLOWED_SHA256 is required}
+    volumes:
+      # Long syntax on purpose: a missing host directory is refused, never created by Docker.
+      - type: bind
+        source: ${BUTLER_FILING_FOLDER_HOST_PATH:?BUTLER_FILING_FOLDER_HOST_PATH is required}
+        target: /var/lib/butler-filing-folder
+        bind:
+          create_host_path: false
+    networks: [data]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    pids_limit: 128
+    mem_limit: 512m

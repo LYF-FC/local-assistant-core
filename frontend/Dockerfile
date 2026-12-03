@@ -4,6 +4,9 @@ COPY package.json package-lock.json /app/
 RUN npm ci --ignore-scripts
 COPY tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts index.html /app/
 COPY src /app/src
+# Off unless a disposable synthetic build asks for the spec 081 one-screen invoice prototype ("1").
+ARG VITE_BUTLER_INVOICE_PROTOTYPE=""
+ENV VITE_BUTLER_INVOICE_PROTOTYPE=$VITE_BUTLER_INVOICE_PROTOTYPE
 RUN npm run build
 FROM nginx:1.31-alpine
 COPY --from=build /app/dist /usr/share/nginx/html

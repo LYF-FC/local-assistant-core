@@ -3,6 +3,9 @@ import { renderOriginalPages } from "./original-pages";
 
 export default function OriginalPages({ bytes, onClose }: { bytes: Uint8Array; onClose: () => void }) {
   const host = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opening the viewer disables nothing the keyboard can stay on, so focus moves to the viewer itself.
+  useEffect(() => heading.current?.focus(), []);
   const [state, setState] = useState<{ phase: "drawing" | "done" | "error"; pages?: number; shown?: number }>({ phase: "drawing" });
   useEffect(() => {
     const control = new AbortController(); // Hide, a new document or unmount aborts the render and terminates the worker
@@ -14,7 +17,7 @@ export default function OriginalPages({ bytes, onClose }: { bytes: Uint8Array; o
     return () => control.abort();
   }, [bytes]);
   return <section aria-label="Original pages" className="original-pages">
-    <h4>Original (rendered pages)</h4>
+    <h4 ref={heading} tabIndex={-1}>Original (rendered pages)</h4>
     <p>Up to the first 3 pages are drawn as images in this page only. Nothing is saved or downloaded, and no PDF script, link or form is run. Reading a PDF in the browser is not verified confinement; do not treat it as safe.</p>
     {state.phase === "drawing" && <p role="status">Drawing the original pages…</p>}
     {state.phase === "error" && <p role="alert">The original could not be shown here (it may be damaged, encrypted, blank, unsupported or too large to draw). It is unchanged and still kept; use the acknowledged download instead.</p>}

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     calendar_fetch_timeout_seconds: float = 30.0
     document_archive_directory: Path | None = None
     filing_synthetic_ledger_directory: Path | None = None
+    # Spec 081 synthetic local-folder pilot. The API only needs the id and the allowlist; the worker the root.
+    filing_folder_root: Path | None = None
+    filing_folder_root_id: str | None = None
+    filing_folder_allowed_sha256: str = ""
+    filing_folder_label: str = ""
     pdf_socket_directory: Path | None = None
     document_answers_enabled: bool = False
     document_answer_model: str = ""

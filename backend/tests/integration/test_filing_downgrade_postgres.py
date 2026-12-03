@@ -89,7 +89,7 @@ def test_downgrading_0034_destroys_filing_records_but_keeps_audit_and_reopens_th
             )
         ).all()
     assert events == 3 and {"filing.requested", "filing.attempted", "filing.filed"} <= set(audits)
-    assert objects(admin) == (2, 2, 4)
+    assert objects(admin) == (2, 2, 5)  # includes the 0040 folder binding trigger
 
     migrate("downgrade", "0033_notification_integrity")
     try:
@@ -109,7 +109,7 @@ def test_downgrading_0034_destroys_filing_records_but_keeps_audit_and_reopens_th
         migrate("check")
         with admin.begin() as db:  # recreated tables need the restricted role's grants again
             configure(db.connection().connection.driver_connection, RUNTIME_PASSWORD)
-    assert objects(admin) == (2, 2, 4)
+    assert objects(admin) == (2, 2, 5)  # includes the 0040 folder binding trigger
     with admin() as db:
         assert db.scalar(text("SELECT count(*) FROM filing_executions")) == 0
         assert db.scalar(text("SELECT count(*) FROM filing_execution_events")) == 0

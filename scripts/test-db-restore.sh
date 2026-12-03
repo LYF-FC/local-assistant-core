@@ -279,7 +279,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0038_work_status_audit_category ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0040_filing_folder_authority ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.
@@ -395,3 +395,6 @@ docker exec "$CONTAINER_ID" pg_dump -U postgres -d butler_test_restore -Fc > "$D
 docker exec "$CONTAINER_ID" createdb -U postgres butler_test_source_preserved
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_source_preserved --exit-on-error < "$DUMP"
 (cd backend && BUTLER_POSTGRES_DB=butler_test_source_preserved uv run --locked python ../scripts/work-source-withdrawal-fixtures.py preserved)
+
+# Spec 081: a restored older database never regains local-folder write authority (own databases and folder).
+BUTLER_CI_POSTGRES_CONTAINER="$CONTAINER_ID" bash scripts/test-folder-restore-authority.sh

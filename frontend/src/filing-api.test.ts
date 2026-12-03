@@ -89,3 +89,32 @@ it("accepts an empty listing for a non-owner editor who is the caller, and refus
  vi.stubGlobal("fetch",reply(listing([],owner)));
  await expect(queryFilings(doc,"c",signal,editor)).rejects.toThrow();
 });
+it("sends the folder request with its own acknowledgement and never the synthetic one",async()=>{
+ const fetch=reply({schema_version:1,replayed:false,filing:row({destination:"local_folder"})},201);vi.stubGlobal("fetch",fetch);
+ const created=await requestFiling(doc,receipt,"csrf",signal,"local_folder");
+ expect(created.filing.destination).toBe("local_folder");
+ const [,init]=fetch.mock.calls[0];
+ expect(JSON.parse(init.body)).toEqual({scope:"household_shared",document_id:id,expected_document_revision:2,expected_review_revision:4,destination:"local_folder",acknowledge_local_folder:true,acknowledge_exact_plan:true});
+});
+it("refuses an answer for another destination than the one requested",async()=>{
+ vi.stubGlobal("fetch",reply({schema_version:1,replayed:false,filing:row({destination:"synthetic"})},201));
+ await expect(requestFiling(doc,receipt,"csrf",signal,"local_folder")).rejects.toThrow("Invalid synthetic filing response");
+ vi.stubGlobal("fetch",reply({schema_version:1,replayed:false,filing:row({destination:"local_folder"})},201));
+ await expect(requestFiling(doc,receipt,"csrf",signal)).rejects.toThrow("Invalid synthetic filing response");
+});
+it.each([
+ ["absent",{},false],
+ ["false",{local_folder_available:false},false],
+ ["true",{local_folder_available:true},true],
+])("offers the pilot folder only when the listing advertises it: %s",async(_name,extra,expected)=>{
+ vi.stubGlobal("fetch",reply({schema_version:1,checked_at:"2026-11-22T10:00:00+00:00",owner_id:owner,scope:"household_shared",state:"all",items:[row({destination:"local_folder"})],next_cursor:null,notice:"n",...extra}));
+ const listing=await queryFilings(doc,"c",signal);
+ expect(listing.local_folder_available).toBe(expected);expect(listing.items[0].destination).toBe("local_folder");
+});
+it.each([["text","true"],["number",1],["null",null]])("rejects a malformed folder capability: %s",async(_name,value)=>{
+ vi.stubGlobal("fetch",reply({schema_version:1,checked_at:"2026-11-22T10:00:00+00:00",owner_id:owner,scope:"household_shared",state:"all",items:[],next_cursor:null,notice:"n",local_folder_available:value}));
+ await expect(queryFilings(doc,"c",signal)).rejects.toThrow();
+});
+it("refuses a destination kind it does not know",()=>{
+ expect(()=>parseFiling(row({destination:"nas" as never}),doc)).toThrow("Invalid synthetic filing response");
+});
