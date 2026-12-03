@@ -441,3 +441,14 @@ The owner stated a preference for the best practical implementation and reasonin
 - 30 to 60 minutes per task and 6 to 8 hours per batch are suggestions to validate, not configured limits or promises.
 
 The Mac mini focus is unchanged and M2 model selection stays cancelled. No Mac mini benchmark has run, and no model is ranked or selected.
+
+
+## 1 December 2026 — Prepare one synthetic local-folder invoice filing pilot
+
+The owner directed the project to finish one useful feature before expanding scope, then authorized proceeding after the Mac mini restart in response to the dedicated synthetic test folder proposal. Prepare a disposable same-host trial for an actual openable export of a published synthetic invoice. The one destination is an unsynced test folder with explicit per-invoice authorization. Existing simulated filing approvals do not authorize any physical copy. The previously approved paper-invoice rehearsal retains its original scope. No real data, real inbox, NAS, synced root or owner-stack activation is authorized. This is a scope decision. Human verification and acceptance are separate.
+
+## 2 December 2026 — Accept the Spec 081 synthetic local-folder pilot on the Mac mini
+
+The owner stated, “I accept the Spec 081 synthetic local-folder pilot on the Mac mini based on the walkthrough.” This decision accepts the bounded synthetic pilot in disposable Mac mini Docker with one dedicated unsynced test folder. The Codex-operated walkthrough imported the published fixture twice with one document, approved the plan with zero file effects, filed once by separate exact request, opened the exact matching PDF from Finder, and replayed the request with no duplicate. A5's independent logical-restore drill is separate engineering evidence.
+
+Accepted runtime: base `c85acd3974a08e5bcf252bf76fc9402e4c9200f7` with the local Spec 081 source pinned by the 38-file review manifest SHA-256 `d383d629042c2cc683cffd6ea67eadd24aa88b7a6fe3cd6082106d811515908d` before this documentation change. The owner accepted on agent evidence. Personal walkthrough, integration and formal exact-`main` reviewer verification remain pending. Gate 7, full MVP-01, live invoices, NAS, production use and physical snapshot recovery remain outside this decision. See the [project status](PROJECT_MASTER.md#first-usable-feature--synthetic-invoice-folder-pilot-1-december-2026).

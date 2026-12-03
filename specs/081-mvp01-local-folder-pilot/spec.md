@@ -1,0 +1,20 @@
+# Spec 081 — File a reviewed synthetic invoice to one local folder
+
+This contract defines the synthetic pilot. Its base is validated invoice PR #99 revision `c85acd3974a08e5bcf252bf76fc9402e4c9200f7`. Delivery, verification and the bounded owner decision are recorded in [PROJECT_MASTER.md](../../PROJECT_MASTER.md#first-usable-feature--synthetic-invoice-folder-pilot-1-december-2026). The pilot does not promote Gate 7 or the whole Everyday MVP.
+
+## User outcome
+
+On a disposable Mac mini installation, import the published synthetic invoice twice, review it, leave uncertain fields Unknown, approve an exact destination plan, and separately request filing. Open one resulting PDF in Finder and confirm it is the same PDF that was reviewed. The destination is a dedicated unsynced test folder with a name visible to the owner. Real invoices, real mailbox ingestion, remote or synced folders, NAS, automatic export deletion and activation in the owner stack are excluded.
+
+## Requirements
+
+1. **Opt-in installation.** Give the pilot a fresh disposable project and database. Mount just the dedicated, initially empty root into the filing worker. Fail closed if its expected identity is missing, changed, unsafe or unavailable. The synthetic and default adapters retain their current behavior. No copy or creation through the API or another worker.
+2. **Exact authority.** Use the existing owner, scope, source revision, review revision and plan binding. Destination kind and root identity are explicit and durable for the exact request. No settings toggle or restored row can turn a synthetic authorization into a folder write. Plan approval remains non-executable. Reject unapproved, stale, withdrawn, revoked or forgotten sources as applicable before publication. Preserve claim-before-effect and use the established lock order.
+3. **Exact bytes.** Load the authoritative original bytes for the authorized source/version. Verify PDF type, size, hash and the published synthetic fixture allowlist before writing. File only the bounded plan's approved name, under the one configured root. Keep the approved browser/API copy limits and the worker's existing sensitive-data logging restrictions.
+4. **No overwrite.** Publish an intact PDF with a filesystem operation that cannot replace an existing entry. Reject unsafe paths, symlink components, aliases and foreign entries. A server crash, competing worker or duplicate request cannot result in two published files for the exact request. Existence or matching bytes alone are insufficient to claim ownership of a foreign file.
+5. **Recover honestly.** Reconcile before retry. Found requires intact bytes and evidence binding the published object to the exact filing. Absence is conclusive only on the recognized root with settled prior work. Collision, unavailable root, lost evidence and uncertain publication are distinct. Never report Filed solely from a database state, sidecar or filename when publication is uncertain. After an older database restore, quarantine consumers until the restored intents and newer folder have reconciled. Use a visible unknown state when ownership cannot be proven.
+6. **Clear limits.** Show the folder destination in the pilot before request and report one confirmed file after publication. Forgetting the Butler record cannot recall the exported copy. No file auto-deletion, silent replay, auto-created substitute root or broadened API access. Preserve audit semantics and the recorded uncertainty.
+
+## Verification to be designed independently by A5
+
+Positive browser-to-Finder walk with exact SHA-256 and one PDF; duplicate, no-overwrite and path-boundary negatives; disposable PostgreSQL tests for current authority, audit order and competing claims; separate process terminations before and after the publication point; mount loss and restore of older DB against the existing newer folder; explicit forget/export wording. The reviewer must distinguish filesystem semantics observed on the Mac Docker mount from ordinary Linux test artifacts.

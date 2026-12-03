@@ -51,3 +51,10 @@ See the [spec](../specs/069-invoice-filing-execution/spec.md). Limits: effect su
 ## Evidence in tests
 
 Synthetic only. `test_mvp03_journey_postgres.py` forwards one offline email twice (one document, one envelope), extracts, reviews, plans, approves, requests and runs the worker to a filed destination entry whose checksum and size are those of the email attachment, and shows the lineage email, document, filing and destination entry; it also covers a crash before the effect, during it, and after it before recording, an unknown outcome kept visible while lookup is unavailable, and a collision. `test_filing_fence_postgres.py` covers late workers and reconcilers. `test_filing_downgrade_postgres.py` covers the rollback above. These do not complete MVP-03 (see [acceptance](MVP_ACCEPTANCE.md)).
+
+## Local-folder destination (spec 081)
+
+A second destination kind, `local_folder`, writes one exact synthetic PDF into a dedicated pilot folder. It has its
+own request acknowledgement, its own worker pass (`--destination folder`) and a durable proof committed with the first
+claim. The synthetic destinations above never write a file and a folder filing is never filed by them. See
+`docs/LOCAL_FOLDER_PILOT.md` and `specs/081-mvp01-local-folder-pilot/design.md`.

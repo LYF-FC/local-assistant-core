@@ -57,8 +57,10 @@ export type FilingItem = { id: string; document_id: string | null; owner_id: str
 export type FilingPage = { checked_at: string; state: FailureState; items: FilingItem[]; next_cursor: string | null; notice: string };
 const FILING_KEYS = ["id", "document_id", "owner_id", "scope", "destination", "state", "revision", "plan_revision", "source_revision", "attempts", "next_attempt_at", "resolved_at", "reason", "created_at", "updated_at", "scrubbed"];
 export function parseFilingPage(v: unknown, scope: TaskScope, state: FailureState, session: Session): FilingPage {
-  const page = envelope(v, scope, ["schema_version", "checked_at", "owner_id", "scope", "state", "items", "next_cursor", "notice"]);
-  if (page.owner_id !== session.user.id || page.scope !== scope || page.state !== state || !word(page.notice, 200)) invalid();
+  // The filing query adds this capability only for a configured pilot folder. The inbox checks its type and drops it.
+  const optional = object(v) && Object.hasOwn(v, "local_folder_available") ? ["local_folder_available"] : [];
+  const page = envelope(v, scope, ["schema_version", "checked_at", "owner_id", "scope", "state", "items", "next_cursor", "notice", ...optional]);
+  if (page.owner_id !== session.user.id || page.scope !== scope || page.state !== state || !word(page.notice, 200) || (optional.length > 0 && typeof page.local_folder_available !== "boolean")) invalid();
   const items = (page.items as unknown[]).map((row): FilingItem => {
     if (!object(row)) invalid();
     exactKeys(row, FILING_KEYS);

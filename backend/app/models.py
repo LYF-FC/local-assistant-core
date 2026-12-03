@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import (
     CHAR,
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -22,6 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from app.db import Base
 
@@ -570,6 +572,39 @@ class NotificationDeliveryEvent(Base):
     snapshot: Mapped[dict] = mapped_column(JSON_TYPE, nullable=False)
 
 
+class Xid(UserDefinedType):
+    """PostgreSQL transaction id, as stored to recognise a re-inserted row."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **_):
+        return "xid"
+
+
+class FilingFolderAuthority(Base):
+    """Append-only activations and revocations of local-folder writes (spec 081)."""
+
+    __tablename__ = "filing_folder_authority"
+    __table_args__ = (
+        CheckConstraint(
+            "sequence>=1 AND length(root_id)=36 AND ((kind='activated' AND epoch IS NOT NULL AND length(epoch)=64 AND system_identifier IS NOT NULL AND database_oid IS NOT NULL AND filing_oid IS NOT NULL AND activation_xid IS NOT NULL) OR (kind='revoked' AND epoch IS NULL AND system_identifier IS NULL AND database_oid IS NULL AND filing_oid IS NULL AND activation_xid IS NULL))",
+            name="ck_folder_authority",
+        ),
+    )
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    epoch: Mapped[str | None] = mapped_column(String(64), unique=True)
+    root_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    operator_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    system_identifier: Mapped[str | None] = mapped_column(String(32))
+    database_oid: Mapped[int | None] = mapped_column(BigInteger)
+    filing_oid: Mapped[int | None] = mapped_column(BigInteger)
+    activation_xid: Mapped[str | None] = mapped_column(String(12).with_variant(Xid(), "postgresql"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class FilingExecution(Base):
     __tablename__ = "filing_executions"
     __table_args__ = (
@@ -582,7 +617,13 @@ class FilingExecution(Base):
             "scope_key IN ('household_shared','member_a_private','member_b_private')",
             name="ck_filing_scope",
         ),
-        CheckConstraint("destination IN ('synthetic')", name="ck_filing_destination"),
+        CheckConstraint(
+            "destination IN ('synthetic','local_folder')", name="ck_filing_destination"
+        ),
+        CheckConstraint(
+            "(destination='synthetic' AND folder_root_id IS NULL AND folder_proof IS NULL AND folder_target IS NULL AND folder_sha256 IS NULL AND folder_size IS NULL) OR (destination='local_folder' AND folder_root_id IS NOT NULL AND length(folder_root_id)=36 AND (folder_proof IS NULL OR length(folder_proof)=64) AND (folder_sha256 IS NULL OR length(folder_sha256)=64) AND (folder_size IS NULL OR folder_size BETWEEN 1 AND 131072) AND (attempts=0 OR folder_proof IS NOT NULL))",
+            name="ck_filing_folder",
+        ),
         CheckConstraint(
             "destination_key IS NULL OR length(destination_key)=64", name="ck_filing_key"
         ),
@@ -594,8 +635,12 @@ class FilingExecution(Base):
             name="ck_filing_timing",
         ),
         CheckConstraint(
-            "reason IS NULL OR reason IN ('transient_error','collision','attempts_exhausted','ambiguous_outcome','reconciled_absent','cancelled_by_owner','plan_changed','source_changed','owner_unavailable','scope_unavailable')",
+            "reason IS NULL OR reason IN ('transient_error','collision','attempts_exhausted','ambiguous_outcome','reconciled_absent','cancelled_by_owner','plan_changed','source_changed','owner_unavailable','scope_unavailable','ownership_unproven','authority_expired')",
             name="ck_filing_reason",
+        ),
+        CheckConstraint(
+            "folder_epoch IS NULL OR (destination='local_folder' AND length(folder_epoch)=64)",
+            name="ck_filing_epoch",
         ),
         CheckConstraint(
             "(attempts=0 AND authorization_consumed_at IS NULL) OR (attempts>0 AND authorization_consumed_at IS NOT NULL)",
@@ -628,6 +673,12 @@ class FilingExecution(Base):
     source_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     destination_key: Mapped[str | None] = mapped_column(String(64))
     destination: Mapped[str] = mapped_column(String(16), nullable=False)
+    folder_root_id: Mapped[str | None] = mapped_column(String(36))
+    folder_epoch: Mapped[str | None] = mapped_column(String(64))
+    folder_proof: Mapped[str | None] = mapped_column(String(64))
+    folder_target: Mapped[str | None] = mapped_column(String(384))
+    folder_sha256: Mapped[str | None] = mapped_column(String(64))
+    folder_size: Mapped[int | None] = mapped_column(Integer)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False)

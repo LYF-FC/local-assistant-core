@@ -244,7 +244,7 @@ footer {
 .memory-panel button, .records-nav button, dialog button { padding: 10px 14px; border: 1px solid #aaa497; border-radius: 4px; background: #faf8f2; color: #282620; cursor: pointer; }
 .records-nav button[aria-pressed="true"] { border-color: #645a40; background: #e9e4d8; }
 .records-nav button:focus-visible { outline: 3px solid #645a40; outline-offset: 3px; }
-.memory-panel button:disabled, dialog button:disabled { opacity: .5; cursor: default; }
+.memory-panel button:disabled, .memory-panel button[aria-disabled="true"], dialog button:disabled { opacity: .5; cursor: default; }
 .memory-panel :focus-visible, dialog :focus-visible { outline: 3px solid #645a40; outline-offset: 3px; }
 .memory-filters, .memory-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 16px 0; }
 .memory-filters label, .memory-editor label { display: grid; gap: 6px; }
@@ -407,6 +407,12 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .invoice-panel { margin-block: 1rem; border-block: 1px solid #8794a5; padding-block: 1rem; overflow-wrap: anywhere; }
 .invoice-panel fieldset { margin-block: .75rem; min-width: 0; }
 .filing-path{display:block;overflow-wrap:anywhere;white-space:normal}
+.filing-receipt { border-inline-start: 4px solid #645a40; padding-inline-start: .75rem; }
+.filing-execution fieldset label.reminder-toggle, .one-screen label.reminder-toggle { display: flex; align-items: flex-start; gap: .55rem; }
+.one-screen .one-screen-field label { display: grid; gap: 4px; }
+.one-screen input:not([type="checkbox"]) { width: 100%; max-width: 40rem; box-sizing: border-box; }
+.evidence-lines { max-height: 16rem; overflow: auto; white-space: pre-wrap; }
+.evidence-lines [aria-current="true"] { background: #f1e6b8; }
 
 .email-provenance code{overflow-wrap:anywhere}
 

@@ -15,16 +15,17 @@ purpose: the newer attempt, or the next lookup, resolves the filing.
 """
 
 import argparse
+import secrets
 import time
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import filing, identity, synthetic_ledger
+from app import filing, folder_authority, folder_destination, identity, synthetic_ledger
 from app import queue_eligibility as eligible
 from app.config import settings
 from app.db import SessionLocal
-from app.models import DocumentRecord, FilingExecution
+from app.models import DocumentRecord, DocumentVersion, FilingExecution
 from app.models import InvoiceReview as Review
 from app.notification_worker import lock_owner
 
@@ -37,7 +38,8 @@ def lock_row(db, execution_id, revision=None):
     return db.scalar(query.with_for_update().execution_options(populate_existing=True))
 
 
-def candidates(db, limit):
+def candidates(db, limit, kind=filing.DESTINATION):
+    """Due work of one destination kind: a synthetic pass never touches a folder filing and vice versa."""
     now = identity.now_utc()
     return list(
         db.execute(
@@ -46,8 +48,13 @@ def candidates(db, limit):
                 FilingExecution.owner_id,
                 FilingExecution.scope_key,
                 FilingExecution.document_id,
+                FilingExecution.state,
+                FilingExecution.attempt_started_at,
             )
-            .where(or_(eligible.filing_due(now), eligible.filing_in_flight_expired(now)))
+            .where(
+                FilingExecution.destination == kind,
+                or_(eligible.filing_due(now), eligible.filing_in_flight_expired(now)),
+            )
             .order_by(FilingExecution.next_attempt_at, FilingExecution.id)
             .limit(limit)
         )
@@ -97,12 +104,40 @@ def inspect(row, user, granted, source, review):
     return None, (path, source.sha256, source.byte_size)
 
 
-def claim(db, candidate):
+def folder_original(db, source, row):
+    """The exact approved original bytes, or None unless they are an acceptable published fixture.
+
+    Read under the same shared source lock as the claim, for the exact source revision of the request.
+    """
+    data = db.scalar(
+        select(DocumentVersion.original_bytes).where(
+            DocumentVersion.document_id == source.id,
+            DocumentVersion.revision == row.source_revision,
+        )
+    )
+    if data is None:
+        return None
+    data = bytes(data)
+    return (
+        data
+        if folder_destination.acceptable_original(data, source.sha256, source.byte_size)
+        else None
+    )
+
+
+def claim(db, candidate, kind=filing.DESTINATION):
     # Lock order everywhere: owner, source, review, filing row. Forgetting follows the same order.
     user, granted = lock_owner(db, candidate.owner_id, candidate.scope_key)
+    if kind == filing.LOCAL_FOLDER:
+        folder_authority.shared(db)
     source, review = lock_plan(db, candidate.document_id)
     row = lock_row(db, candidate.id)
-    if row is None or row.state not in {"pending", "unknown"} or row.scrubbed_at is not None:
+    if (
+        row is None
+        or row.state not in {"pending", "unknown"}
+        or row.scrubbed_at is not None
+        or row.destination != kind
+    ):
         return "skipped", None
     now = identity.now_utc()
     in_flight = row.state == "pending" and row.attempt_started_at is not None
@@ -127,6 +162,30 @@ def claim(db, candidate):
         # The episode is identified by the revision that put the row into this unknown state.
         return "reconcile", (str(row.id), row.revision)
     reason, effect = inspect(row, user, granted, source, review)
+    intent = {}
+    if not reason and kind == filing.LOCAL_FOLDER:
+        try:
+            folder_destination.parts_of(effect[0])
+        except folder_destination.FolderError:
+            reason = "plan_changed"
+        if not reason and (
+            row.folder_root_id != settings.filing_folder_root_id or not row.folder_root_id
+        ):
+            reason = "plan_changed"
+        if not reason and folder_original(db, source, row) is None:
+            reason = "plan_changed"
+        if not reason and folder_authority.stale(db, row):
+            reason = "authority_expired"
+        if not reason and row.folder_proof is None:
+            # The intent is committed with the first claim, before any disk effect, and then sealed.
+            intent = {
+                "folder_proof": secrets.token_hex(32),
+                "folder_target": effect[0],
+                "folder_sha256": effect[1],
+                "folder_size": effect[2],
+            }
+        elif not reason and (row.folder_target, row.folder_sha256, row.folder_size) != effect:
+            reason = "plan_changed"
     if reason:
         filing.change(db, row, "cancelled", now, **filing.resolve("cancelled", now, reason))
         return "cancelled", None
@@ -140,6 +199,7 @@ def claim(db, candidate):
         # The authorization is consumed by the first claim, in the same atomic update.
         authorization_consumed_at=row.authorization_consumed_at or now,
         reason=None,
+        **intent,
     )
     # The attempt owns the revision its own claim just produced.
     return "apply", (str(row.id), *effect, row.revision)
@@ -150,6 +210,10 @@ def finish(db, candidate, outcome, fence):
     row = lock_row(db, candidate.id, fence)
     if row is None or row.state != "pending" or row.attempt_started_at is None:
         return "skipped"
+    return apply_outcome(db, row, outcome)
+
+
+def apply_outcome(db, row, outcome):
     now = identity.now_utc()
     if outcome == filing.Outcome.ACCEPTED:
         filing.change(db, row, "filed", now, **filing.resolve("filed", now))
@@ -184,8 +248,19 @@ def finish(db, candidate, outcome, fence):
     return "retried"
 
 
+def candidate_is_folder(db, candidate):
+    # The destination kind is sealed at insert, so it can be read without a lock.
+    return (
+        db.scalar(select(FilingExecution.destination).where(FilingExecution.id == candidate.id))
+        == filing.LOCAL_FOLDER
+    )
+
+
 def reconcile(db, candidate, found, fence):
     lock_owner(db, candidate.owner_id, candidate.scope_key)
+    folder = candidate_is_folder(db, candidate)
+    if folder:
+        folder_authority.shared(db)
     row = lock_row(db, candidate.id, fence)
     if row is None or row.state != "unknown":
         return "skipped"
@@ -193,19 +268,29 @@ def reconcile(db, candidate, found, fence):
     if found == filing.Lookup.FILED:
         filing.change(db, row, "reconciled", now, **filing.resolve("filed", now))
         return "filed"
-    if found == filing.Lookup.UNAVAILABLE:
+    if found == filing.Lookup.COLLISION:
+        # The name belongs to something that is not this filing and Butler never linked it.
+        filing.change(db, row, "failed", now, **filing.resolve("failed", now, "collision"))
+        return "failed"
+    if found in {filing.Lookup.UNAVAILABLE, filing.Lookup.UNPROVEN}:
         filing.change(
             db,
             row,
             "unknown",
             now,
-            reason="ambiguous_outcome",
+            reason="ownership_unproven" if found == filing.Lookup.UNPROVEN else "ambiguous_outcome",
             next_attempt_at=now + filing.BACKOFF[-1],
         )
         return "unknown"
     if row.attempts >= filing.MAX_ATTEMPTS:
         filing.change(db, row, "failed", now, **filing.resolve("failed", now, "attempts_exhausted"))
         return "failed"
+    if folder and folder_authority.stale(db, row):
+        # Nothing is published and this request may never publish: it ends instead of waiting to retry.
+        filing.change(
+            db, row, "cancelled", now, **filing.resolve("cancelled", now, "authority_expired")
+        )
+        return "cancelled"
     filing.change(
         db,
         row,
@@ -219,9 +304,78 @@ def reconcile(db, candidate, found, fence):
     return "retried"
 
 
-def process(maker, candidate, destination):
+def publish_locked(maker, candidate, fence, destination):
+    """The folder effect, inside the transaction that holds the owner, source, review and filing locks.
+
+    Forgetting, cancelling or revoking needs one of those locks, so it waits for the effect; one that
+    committed first is seen by the re-inspection below and nothing is written. The fence makes a stale
+    claimant (reaped, reconciled, re-claimed) fail before any disk effect.
+    """
     with maker.begin() as db:
-        action, payload = claim(db, candidate)
+        user, granted = lock_owner(db, candidate.owner_id, candidate.scope_key)
+        # Held through the effect: revocation or activation waits for it.
+        folder_authority.shared(db)
+        source, review = lock_plan(db, candidate.document_id)
+        row = lock_row(db, candidate.id, fence)
+        if row is None or row.state != "pending" or row.attempt_started_at is None:
+            return "skipped"
+        reason, effect = inspect(row, user, granted, source, review)
+        data = None if reason else folder_original(db, source, row)
+        if not reason and (
+            data is None
+            or not row.folder_proof
+            or (row.folder_target, row.folder_sha256, row.folder_size) != effect
+        ):
+            reason = "plan_changed"
+        if not reason and folder_authority.stale(db, row):
+            reason = "authority_expired"
+        if reason:
+            # Provably before any effect: nothing was written for this attempt.
+            now = identity.now_utc()
+            filing.change(db, row, "cancelled", now, **filing.resolve("cancelled", now, reason))
+            return "cancelled"
+        try:
+            outcome = destination.publish(row.folder_proof, effect[0], data, row.folder_epoch)
+        except Exception:  # noqa: BLE001 - an unknown destination failure is ambiguous
+            outcome = filing.Outcome.TIMEOUT
+        return apply_outcome(db, row, outcome)
+
+
+def folder_intent(maker, candidate):
+    with maker.begin() as db:
+        row = db.execute(
+            select(
+                FilingExecution.folder_proof,
+                FilingExecution.folder_target,
+                FilingExecution.folder_sha256,
+                FilingExecution.folder_size,
+            ).where(FilingExecution.id == candidate.id)
+        ).first()
+    return None if row is None or None in tuple(row) else tuple(row)
+
+
+def process(maker, candidate, destination, write_ok=True):
+    kind = getattr(destination, "kind", filing.DESTINATION)
+    if (
+        kind == filing.LOCAL_FOLDER
+        and not write_ok
+        and candidate.state == "pending"
+        and candidate.attempt_started_at is None
+    ):
+        return "skipped"  # quarantine or reconcile-only: fresh work and retries never write
+    with maker.begin() as db:
+        action, payload = claim(db, candidate, kind)
+    if action == "apply" and kind == filing.LOCAL_FOLDER:
+        return publish_locked(maker, candidate, payload[-1], destination)
+    if action == "reconcile" and kind == filing.LOCAL_FOLDER:
+        _, fence = payload
+        intent = folder_intent(maker, candidate)
+        try:
+            found = destination.lookup(*intent) if intent else filing.Lookup.UNAVAILABLE
+        except Exception:  # noqa: BLE001 - lookup failure keeps the ambiguity visible
+            found = filing.Lookup.UNAVAILABLE
+        with maker.begin() as db:
+            return reconcile(db, candidate, found, fence)
     if action == "apply":
         key, path, sha256, size, fence = payload
         try:
@@ -241,9 +395,31 @@ def process(maker, candidate, destination):
     return action
 
 
-def run_once(destination, maker=SessionLocal, limit=100):
+def folder_write_allowed(destination, maker, reconcile_only):
+    """Writes need a current authority that the folder agrees with, and a root whose evidence the database
+    knows (design.md, restore authority and restore quarantine). Returns (allowed, unknown evidence)."""
+    if reconcile_only:
+        return False, 0
+    with maker.begin() as db:
+        epoch = folder_authority.current_epoch(db)
+        known = set(
+            db.scalars(
+                select(FilingExecution.folder_proof).where(
+                    FilingExecution.folder_proof.is_not(None)
+                )
+            )
+        )
+    strangers = destination.unknown_evidence(known)
+    if strangers is None:
+        return False, 0
+    released = epoch is not None and destination.authority_epoch() == epoch
+    return released and not strangers, len(strangers)
+
+
+def run_once(destination, maker=SessionLocal, limit=100, reconcile_only=False):
     if not 1 <= limit <= 100:
         raise ValueError("A bounded pass is required")
+    kind = getattr(destination, "kind", filing.DESTINATION)
     result = {
         key: 0
         for key in (
@@ -257,16 +433,20 @@ def run_once(destination, maker=SessionLocal, limit=100):
             "errors",
         )
     }
+    write_ok = True
     try:
+        if kind == filing.LOCAL_FOLDER:
+            write_ok, strangers = folder_write_allowed(destination, maker, reconcile_only)
+            result["quarantined"] = strangers
         with maker.begin() as db:
-            batch = candidates(db, limit)
+            batch = candidates(db, limit, kind)
     except SQLAlchemyError:
         result["errors"] += 1
         return result
     result["checked"] = len(batch)
     for item in batch:
         try:
-            result[process(maker, item, destination)] += 1
+            result[process(maker, item, destination, write_ok)] += 1
         except (SQLAlchemyError, ValueError):
             # A failed transaction rolls back; an uncommitted claim never started an effect.
             result["errors"] += 1
@@ -275,16 +455,22 @@ def run_once(destination, maker=SessionLocal, limit=100):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Restricted filing worker; synthetic destination only, no filesystem"
+        description="Restricted filing worker; synthetic destinations only (memory, durable ledger, pilot folder)"
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--once", action="store_true")
     group.add_argument("--loop", action="store_true")
     parser.add_argument(
         "--destination",
-        choices=["memory", "durable"],
+        choices=["memory", "durable", "folder"],
         default="memory",
-        help="memory (default, forgets on restart) or the opt-in durable synthetic ledger",
+        help="memory (default, forgets on restart), the opt-in durable synthetic ledger, "
+        "or the opt-in synthetic local pilot folder",
+    )
+    parser.add_argument(
+        "--reconcile-only",
+        action="store_true",
+        help="folder only: resolve unknown filings by lookup and never write (use after a restore)",
     )
     parser.add_argument("--interval", type=int, default=30, choices=range(1, 301))
     args = parser.parse_args()
@@ -292,13 +478,17 @@ def main():
         raise RuntimeError("Filing worker requires development/test restricted runtime credentials")
     if settings.env == "test" and not settings.postgres_db.startswith("butler_test"):
         raise RuntimeError("Disposable test database required")
-    if args.destination == "durable":
+    if args.reconcile_only and args.destination != "folder":
+        raise SystemExit("--reconcile-only applies to the folder destination only")
+    if args.destination == "folder":
+        destination = folder_destination.FolderDestination()
+    elif args.destination == "durable":
         # Explicit opt-in; the ledger is verified (environment, marker, directory) on construction.
         destination = synthetic_ledger.DurableSyntheticDestination()
     else:
         destination = filing.SyntheticDestination()
     while True:
-        result = run_once(destination)
+        result = run_once(destination, reconcile_only=args.reconcile_only)
         print(
             "Synthetic filing pass: " + ", ".join(f"{k}={v}" for k, v in result.items()),
             flush=True,
