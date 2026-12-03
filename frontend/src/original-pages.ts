@@ -12,6 +12,13 @@ const MAX_CANVAS_PIXELS = 4_000_000;
 const MAX_CANVAS_SIDE = 8192;
 const MIN_CANVAS_SIDE = 50;
 const MAX_ASPECT = 20;
+// Legibility bounds, checked before any downscaling. No page is drawn below MIN_SCALE canvas pixels per point, so 14 point
+// text stays about 7 pixels high in the canvas; MAX_PAGE_AREA is what the pixel budget allows at that scale. The canvas is
+// shrunk to the view width on screen, so the width is bounded too. A 3024 x 4032 point photo page (either way round), an A0
+// sheet and a 612 x 6000 point long export fit. This is not blank detection.
+export const MAX_PAGE_WIDTH = 4096;
+export const MAX_PAGE_AREA = 16_000_000;
+const MIN_SCALE = 0.5;
 
 export type RenderResult = { pages: number; shown: number };
 
@@ -25,16 +32,25 @@ export type Engine = {
 export function canvasScale(pageWidth: number, pageHeight: number, cssWidth: number, ratio: number): number {
   const wanted = (Math.max(cssWidth, 100) * Math.min(Math.max(ratio, 1), 2)) / pageWidth;
   const limit = Math.sqrt(MAX_CANVAS_PIXELS / (pageWidth * pageHeight));
-  return Math.min(wanted, limit);
+  return Math.min(Math.max(wanted, MIN_SCALE), limit);
 }
 
 /** Refuse a page whose shape cannot be drawn within the limits (very tall or very narrow, or not finite). */
 export function pageFits(width: number, height: number, scale: number): boolean {
   if (![width, height, scale].every(Number.isFinite) || width <= 0 || height <= 0 || scale <= 0) return false;
-  if (Math.max(width, height) / Math.min(width, height) > MAX_ASPECT) return false;
+  if (width > MAX_PAGE_WIDTH || width * height > MAX_PAGE_AREA || Math.max(width, height) / Math.min(width, height) > MAX_ASPECT) return false;
   const w = Math.floor(width * scale);
   const h = Math.floor(height * scale);
   return w >= MIN_CANVAS_SIDE && h >= MIN_CANVAS_SIDE && w <= MAX_CANVAS_SIDE && h <= MAX_CANVAS_SIDE && w * h <= MAX_CANVAS_PIXELS;
+}
+
+/** A bounded near-white/transparent-output guard, not OCR, completeness or displayed legibility detection. */
+export function hasVisiblePixels(data: Uint8ClampedArray): boolean {
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    // Composite onto white before checking contrast, so transparent black is not mistaken for visible ink.
+    if (data[i + 3] * (255 - Math.min(data[i], data[i + 1], data[i + 2])) > 5 * 255) return true;
+  }
+  return false;
 }
 
 async function loadEngine(): Promise<Engine> {
@@ -50,8 +66,8 @@ export async function renderOriginalPages(
   signal: AbortSignal,
   engine?: Engine,
   timeoutMs: number = RENDER_TIMEOUT_MS,
+  loader: () => Promise<Engine> = loadEngine,
 ): Promise<RenderResult> {
-  const pdf = engine ?? (await loadEngine());
   let thread: { terminate(): void } | null = null;
   let worker: { destroy(): void } | null = null;
   let task: { promise: Promise<any>; destroy(): unknown } | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -81,11 +97,18 @@ export async function renderOriginalPages(
     return teardown;
   };
   const guard = <T,>(promise: Promise<T>): Promise<T> => Promise.race([promise, halted]);
+  const active = () => {
+    if (stopped) throw stopped;
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  };
   const onAbort = () => void stop(new DOMException("Aborted", "AbortError"));
   signal.addEventListener("abort", onAbort);
   const timer = setTimeout(() => void stop(new Error("The original took too long to draw")), timeoutMs);
   try {
-    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+    active();
+    container.replaceChildren();
+    const pdf = engine ?? await guard(loader());
+    active();
     thread = new pdf.Worker();
     worker = new pdf.PDFWorker({ port: thread });
     task = pdf.getDocument({
@@ -102,11 +125,14 @@ export async function renderOriginalPages(
       verbosity: 0,
     });
     const doc = await guard<any>(task.promise); // eslint-disable-line @typescript-eslint/no-explicit-any
+    active();
+    if (!Number.isInteger(doc.numPages) || doc.numPages < 1) throw new Error("The original has no drawable pages");
     const shown = Math.min(doc.numPages, MAX_PAGES);
     container.replaceChildren();
     for (let number = 1; number <= shown; number++) {
-      if (stopped) throw stopped;
+      active();
       const page = await guard<any>(doc.getPage(number)); // eslint-disable-line @typescript-eslint/no-explicit-any
+      active();
       const base = page.getViewport({ scale: 1 });
       const ratio = globalThis.devicePixelRatio || 1;
       const scale = canvasScale(base.width, base.height, container.clientWidth || 600, ratio);
@@ -120,14 +146,21 @@ export async function renderOriginalPages(
       canvas.setAttribute("aria-label", `Original page ${number} of ${doc.numPages}`);
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Canvas is not available");
-      container.append(canvas);
       const rendering = page.render({ canvasContext: context, viewport });
       current = rendering;
       await guard(rendering.promise);
+      active();
       current = null;
+      if (!hasVisiblePixels(context.getImageData(0, 0, canvas.width, canvas.height).data))
+        throw new Error("This page has no visible rendered content");
+      active();
+      container.append(canvas);
       page.cleanup();
     }
     return { pages: doc.numPages, shown };
+  } catch (error) {
+    if (!signal.aborted) container.replaceChildren();
+    throw error;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onAbort);

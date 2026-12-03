@@ -34,11 +34,15 @@ test("explicit scanned OCR preserves source, uncertainty, review and history",as
  const row=await add(page,"ocr-scan","Synthetic scanned OCR source");
  expect(row.extraction.status).toBe("no_text");
  const panel=page.getByRole("region",{name:"PDF extraction",exact:true});
+ const listed=page.getByRole("region",{name:"Documents",exact:true}).getByRole("listitem").filter({hasText:row.title});
+ await expect(listed).toContainText("No text found");
  const response=page.waitForResponse(r=>r.url().endsWith(`/${row.id}/extract`));
  await page.getByRole("button",{name:"Run OCR (up to 2 pages)",exact:true}).click();
  const result=await response;expect(result.status()).toBe(200);
  const recognized=await result.json();expect(recognized.extraction.engine).toBe("poppler-tesseract-v1");expect(recognized.sha256).toBe(row.sha256);expect(recognized.reviewed).toBe(false);
  await expect(panel).toContainText("OCR recognition is uncertain");
+ // The list badge follows the extraction without any manual reload.
+ await expect(listed).toContainText("OCR text (uncertain)");
  await page.getByRole("button",{name:"Correct and review",exact:true}).click();
  await page.getByRole("form",{name:"Correct document form"}).getByRole("checkbox").check();
  await page.getByRole("button",{name:"Save document",exact:true}).click();

@@ -39,6 +39,11 @@ elif a[:1] == ["compose"]:
         sys.exit(1)
     if "up" in a and os.environ.get("FAKE_UP_FAILS") == "1":
         sys.exit(1)
+    # The answer model uses `network_mode: service:api`: restarting both at once fails on a real daemon, because the
+    # model cannot join the network namespace of the api container while that container is down.
+    if "restart" in a and "api" in a[a.index("restart"):] and "synthetic_answer_model" in a[a.index("restart"):]:
+        print("Error response from daemon: cannot join network namespace of a non running container", file=sys.stderr)
+        sys.exit(1)
     if "ps" in a and "-q" in a:
         print(os.environ.get("FAKE_RUNNING", ""))
 sys.exit(0)
@@ -315,6 +320,30 @@ class OwnerScriptTests(unittest.TestCase):
             self.assertTrue(composed and all("infra/core/pdf-ingestion.override.yml" in c for c in composed), composed)
             word = "kill -s SIGKILL" if mode else "restart"
             self.assertTrue(any(word in c and " pdf_worker" in c for c in self.calls()), self.calls())
+
+    def test_a_plain_restart_brings_the_api_back_before_the_answer_model_rejoins_its_network(self):
+        for outage in (False, True):
+            with self.subTest(outage=outage):
+                if not self.state.exists():
+                    self.config()
+                    self.start_curl_stub()
+                if outage:
+                    self.state.joinpath("outage.on").write_text("")
+                self.log.write_text("")
+                result = self.run_script("restart", extra={"FAKE_RUNNING": "caddy"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.calls()
+                stop = next(i for i, c in enumerate(calls) if c.endswith(" stop synthetic_answer_model"))
+                restart = next(i for i, c in enumerate(calls) if " restart " in c)
+                up = next(i for i, c in enumerate(calls) if " up -d --wait" in c and i > restart)
+                self.assertLess(stop, restart, calls)
+                self.assertNotIn("synthetic_answer_model", calls[restart].split(" restart ", 1)[1])
+                for service in ("api", "web", "caddy", "reminder_worker", "filing_worker", "pdf_worker"):
+                    self.assertIn(service, calls[restart].split(" restart ", 1)[1].split())
+                # `up` starts every service in dependency order, so the model joins only once the api is healthy.
+                self.assertTrue(calls[up].endswith(" up -d --wait --wait-timeout 300"), calls[up])
+                stopped_after_up = any(c.endswith(" stop synthetic_answer_model") for c in calls[up:])
+                self.assertEqual(stopped_after_up, outage, calls)
 
     def test_the_stopped_flag_is_reapplied_after_start_and_rebuild_too(self):
         self.require_free_ports()

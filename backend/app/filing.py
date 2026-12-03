@@ -8,10 +8,10 @@ folder, network, mailbox or real destination exists here.
 import hashlib
 import unicodedata
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import null, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -25,6 +25,7 @@ from app.models import InvoiceReview as Review
 from app.notifications import BACKOFF, IN_FLIGHT_DEADLINE, MAX_ATTEMPTS, RECONCILE_INTERVAL
 
 DESTINATION = "synthetic"
+LOCAL_FOLDER = "local_folder"
 DESTINATION_POLICY = "destination-v1"
 MAX_PATH = 384
 __all__ = ["BACKOFF", "IN_FLIGHT_DEADLINE", "MAX_ATTEMPTS", "RECONCILE_INTERVAL"]
@@ -41,6 +42,10 @@ class Lookup(StrEnum):
     FILED = "filed"
     ABSENT = "absent"
     UNAVAILABLE = "unavailable"
+    # A name held by something that is not this filing (never linked by us), and a file whose ownership
+    # cannot be proven, respectively.
+    COLLISION = "collision"
+    UNPROVEN = "unproven"
 
 
 class SyntheticDestination:
@@ -50,6 +55,8 @@ class SyntheticDestination:
     an existing path owned by another key is refused (not replaced) and a later lookup by key
     reveals whether a timed-out write was applied.
     """
+
+    kind = DESTINATION
 
     def __init__(self, script=None, *, lookup_available=True):
         self.files = {}
@@ -118,8 +125,32 @@ def destination_key(scope, path):
     return hashlib.sha256(f"{scope}:{canonical_path(path)}".encode()).hexdigest()
 
 
+def folder_allowed_hashes():
+    """SHA-256 values of the published synthetic fixture PDFs the local-folder pilot may write."""
+    return {
+        item.strip().lower()
+        for item in (settings.filing_folder_allowed_sha256 or "").split(",")
+        if item.strip()
+    }
+
+
+def folder_advertised():
+    """Whether the listing may advertise the pilot folder: static configuration only.
+
+    It grants nothing. Request, claim and worker checks (source, name, activation, root) still decide.
+    """
+    if settings.env not in {"development", "test"}:
+        return False
+    root = settings.filing_folder_root_id or ""
+    try:
+        root_id = UUID(root)
+    except ValueError:
+        return False
+    return root_id.int != 0 and str(root_id) == root and bool(folder_allowed_hashes())
+
+
 def explicit(value):
-    if value is not True:
+    if value is not True and value is not None:
         raise ValueError("Explicit acknowledgement required")
     return value
 
@@ -128,11 +159,33 @@ class Request(Scoped):
     document_id: UUID
     expected_document_revision: int = Field(strict=True, ge=1)
     expected_review_revision: int = Field(strict=True, ge=1)
-    acknowledge_synthetic_destination: Literal[True]
+    destination: Literal["synthetic", "local_folder"] = "synthetic"
+    acknowledge_synthetic_destination: Literal[True] | None = None
+    acknowledge_local_folder: Literal[True] | None = None
     acknowledge_exact_plan: Literal[True]
     _explicit = field_validator(
-        "acknowledge_synthetic_destination", "acknowledge_exact_plan", mode="before"
+        "acknowledge_synthetic_destination",
+        "acknowledge_local_folder",
+        "acknowledge_exact_plan",
+        mode="before",
     )(explicit)
+
+    @model_validator(mode="after")
+    def acknowledged_destination(self) -> Self:
+        """Each destination needs its own acknowledgement; one never stands in for the other."""
+        wanted = (
+            self.acknowledge_local_folder
+            if self.destination == LOCAL_FOLDER
+            else self.acknowledge_synthetic_destination
+        )
+        other = (
+            self.acknowledge_synthetic_destination
+            if self.destination == LOCAL_FOLDER
+            else self.acknowledge_local_folder
+        )
+        if wanted is not True or other is not None:
+            raise ValueError("Acknowledge exactly the chosen destination")
+        return self
 
 
 class Cancel(Scoped):
@@ -266,6 +319,26 @@ def current_plan(source, row):
     return plan
 
 
+def folder_refusal(source, plan):
+    """Why this approved plan can never be written to the pilot folder, or None (fail closed)."""
+    from app import folder_destination as folder  # imported here: it imports this module
+
+    if not settings.filing_folder_root_id or len(settings.filing_folder_root_id) != 36:
+        return "filing.folder_not_configured"
+    try:
+        folder.parts_of(canonical_path(plan["relative_path"]))
+    except (ValueError, folder.FolderError):
+        return "filing.folder_name_refused"
+    if (
+        not source.sha256
+        or source.sha256 not in folder_allowed_hashes()
+        or not source.byte_size
+        or source.byte_size > folder.MAX_PDF
+    ):
+        return "filing.folder_source_refused"
+    return None
+
+
 def request(db, token, csrf, body):
     current = authority(db, token, csrf, body.scope, exclusive_user=True, event_prefix="filing")
     if isinstance(current, identity.Result):
@@ -302,6 +375,8 @@ def request(db, token, csrf, body):
             FilingExecution.plan_revision == row.revision,
         )
     )
+    if existing is not None and existing.destination != body.destination:
+        return identity.denied(db, 409, "filing.destination_changed", user=user)
     if existing is not None:
         record = view(existing)
         identity.audit(
@@ -319,6 +394,19 @@ def request(db, token, csrf, body):
         key = destination_key(body.scope, plan["relative_path"])
     except ValueError:
         return identity.denied(db, 422, "filing.invalid_destination", user=user)
+    if body.destination == LOCAL_FOLDER:
+        refusal = folder_refusal(source, plan)
+        if refusal:
+            return identity.denied(db, 422, refusal, user=user)
+    epoch = None
+    if body.destination == LOCAL_FOLDER:
+        from app import folder_authority  # imported here: it imports this module's adapter
+
+        # The request is bound to the authority current now; no later activation extends to it.
+        folder_authority.shared(db)
+        epoch = folder_authority.current_epoch(db)
+        if epoch is None:
+            return identity.denied(db, 422, "filing.folder_not_activated", user=user)
     taken = db.scalar(
         select(FilingExecution.id).where(
             FilingExecution.scope_key == body.scope,
@@ -336,7 +424,9 @@ def request(db, token, csrf, body):
         plan_revision=row.revision,
         source_revision=source.revision,
         destination_key=key,
-        destination=DESTINATION,
+        destination=body.destination,
+        folder_root_id=settings.filing_folder_root_id if body.destination == LOCAL_FOLDER else None,
+        folder_epoch=epoch,
         revision=1,
         state="pending",
         attempts=0,
@@ -411,9 +501,10 @@ def scrub_for_document(db, document_id):
                 "cancelled",
                 now,
                 destination_key=None,
+                folder_target=None,
                 **resolve("cancelled", now, "source_changed"),
             )
-        change(db, row, "scrubbed", now, destination_key=None, scrubbed_at=now)
+        change(db, row, "scrubbed", now, destination_key=None, folder_target=None, scrubbed_at=now)
     if rows:
         db.execute(
             update(FilingExecutionEvent)
@@ -462,7 +553,9 @@ def listing(db, token, csrf, body):
             "state": body.state,
             "items": [view(row) for row in rows[:25]],
             "next_cursor": str(rows[24].id) if len(rows) > 25 else None,
-            "notice": "Synthetic destination only. No file, folder or network effect exists.",
+            "notice": "Each record names its destination: a synthetic filing stores metadata only; a pilot-folder filing writes a real file.",
+            # Present only when configured, so an unconfigured install answers exactly as before.
+            **({"local_folder_available": True} if folder_advertised() else {}),
         },
     )
 

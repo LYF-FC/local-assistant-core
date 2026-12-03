@@ -36,6 +36,8 @@ jobs:
       - run: uv run --locked python ../scripts/check_repository.py && uv run --locked python ../scripts/test_ci_scope.py
         working-directory: backend
       - run: python3 scripts/test_mvp01_owner.py
+      # Local co-developer harness and host readiness: stand-ins and a loopback stub only; no model, container or download.
+      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py
       - id: scope
         env:
           BUTLER_CI_EVENT: ${{ github.event_name }}
@@ -125,6 +127,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with: {node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json}
       - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Synthetic document and invoice browser regressions
+        env:
+          BUTLER_ENV: test
+          BUTLER_LOCAL_UI_TESTS: '1'
+        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts
         working-directory: frontend
       - run: sudo apt-get install -y libnss3-tools
       - run: bash scripts/test-containers.sh

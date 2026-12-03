@@ -1,0 +1,15 @@
+{
+ "required": {"python": "3.12", "uv": "0.13.4", "node": "22"},
+ "ollama_minimum": "0.40.19",
+ "harness_test_image": "python:3.12-slim",
+ "loopback_ports": [8080, 8443, 18081, 18444],
+ "install": {
+  "git": "xcode-select --install",
+  "python": "install Python 3.12 (python.org installer, or: uv python install 3.12)",
+  "uv": "install uv 0.13.4 from the official release",
+  "node": "install Node 22 from nodejs.org or a version manager",
+  "npm": "comes with Node",
+  "openssl": "comes with macOS command line tools",
+  "ollama": "install the official notarized Ollama app and start it"
+ }
+}

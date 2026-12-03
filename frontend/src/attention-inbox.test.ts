@@ -217,7 +217,7 @@ describe("cards, navigation and duplicates", () => {
     const [notification] = all.find(g => g.id === "notifications")!.cards;
     expect(notification.open).toEqual({ type: "reminder", scope, task_id: uid(703) });
     expect(notification.uncertainty.join(" ")).toMatch(/not confirmed/);
-    expect(all.find(g => g.id === "filing")!.notices[0]).toMatch(/Synthetic destination only/);
+    expect(all.find(g => g.id === "filing")!.notices[0]).toMatch(/Each record names its destination/);
   });
   it("puts a document with two reasons in one card with two labels", () => {
     const row = doc({ extraction: { engine: "poppler-text-v1", version: "1", status: "no_text", pages: 1, page_spans: [], empty_pages: [] } });
@@ -264,6 +264,12 @@ describe("cards, navigation and duplicates", () => {
 });
 
 describe("strict parsers", () => {
+  it("accept the optional folder capability of a filing page and drop it", () => {
+    const page = filingPage("failed", [filingRow(1, "failed", { destination: "local_folder" })]);
+    expect(parseFilingPage({ ...page, local_folder_available: true }, scope, "failed", session)).not.toHaveProperty("local_folder_available");
+    expect(() => parseFilingPage({ ...page, local_folder_available: "yes" }, scope, "failed", session)).toThrow();
+    expect(() => parseFilingPage({ ...page, folder_root_id: uid(1) }, scope, "failed", session)).toThrow();
+  });
   it("pin allow-listed shapes", () => {
     expect(parseApprovalPage(approvalPage(), scope).items).toHaveLength(1);
     expect(parseFilingPage(filingPage("failed", [filingRow(1, "failed")]), scope, "failed", session).items[0]).not.toHaveProperty("destination");

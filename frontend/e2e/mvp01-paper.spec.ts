@@ -126,13 +126,12 @@ test("opening another document never shows the previous original or keeps its co
   let detail=page.getByRole("article",{name:"Selected document",exact:true});
   await viewOriginal(page,detail);
   await expect(detail.getByRole("alert").or(detail.getByRole("img",{name:/Original page 1/}))).toBeVisible({timeout:15000});
-  // Oversized page: drawn within the canvas budget (small pixel count), or a visible failure.
+  // Oversized page (100000 points): refused with the visible alert; no canvas, so never a blank "success" (R6).
   await panel.getByRole("button",{name:T.huge,exact:true}).click();
   detail=page.getByRole("article",{name:"Selected document",exact:true});
   await viewOriginal(page,detail);
-  await expect(detail.getByRole("alert").or(detail.getByRole("img",{name:/Original page 1/}))).toBeVisible({timeout:15000});
-  const canvas=detail.getByRole("img",{name:/Original page 1/});
-  if(await canvas.count()){const px=await canvas.evaluate((c:HTMLCanvasElement)=>c.width*c.height);expect(px).toBeLessThanOrEqual(4_000_001);}
+  await expect(detail.getByRole("alert")).toContainText("could not be shown",{timeout:15000});
+  await expect(detail.getByRole("img",{name:/Original page/})).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});await noOverflow(page);
   expect(crashes).toEqual([]);
  });

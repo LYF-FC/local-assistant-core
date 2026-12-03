@@ -239,6 +239,7 @@ with SessionLocal.begin() as db:
             "butler_filing_truncate",
             "butler_filing_event_guard",
             "butler_filing_event_truncate",
+            "butler_filing_folder_binding",
         }
         assert db.scalar(
             text("SELECT count(*) FROM pg_indexes WHERE indexname='uq_filing_destination_active'")
