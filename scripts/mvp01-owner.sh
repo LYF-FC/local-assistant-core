@@ -356,8 +356,11 @@ cmd_restart() {
     compose up -d --wait --wait-timeout 300
   else
     say "[mvp01-owner] CONTAINER RESTART of: ${services} (PostgreSQL stays up; this is not a host reboot)"
+    # The answer model shares the api container's network namespace, so it cannot be restarted together with the api:
+    # stop it, restart the others, then let `up` start it again once the api is healthy (its depends_on condition).
+    compose stop synthetic_answer_model
     # shellcheck disable=SC2086
-    compose restart $services
+    compose restart ${services/ synthetic_answer_model/}
     compose up -d --wait --wait-timeout 300
   fi
   outage_apply_model

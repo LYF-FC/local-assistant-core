@@ -17,7 +17,7 @@ export default function OriginalPages({ bytes, onClose }: { bytes: Uint8Array; o
     <h4>Original (rendered pages)</h4>
     <p>Up to the first 3 pages are drawn as images in this page only. Nothing is saved or downloaded, and no PDF script, link or form is run. Reading a PDF in the browser is not verified confinement; do not treat it as safe.</p>
     {state.phase === "drawing" && <p role="status">Drawing the original pages…</p>}
-    {state.phase === "error" && <p role="alert">The original could not be shown here (it may be damaged, encrypted or too large to draw). It is unchanged and still kept; use the acknowledged download instead.</p>}
+    {state.phase === "error" && <p role="alert">The original could not be shown here (it may be damaged, encrypted, blank, unsupported or too large to draw). It is unchanged and still kept; use the acknowledged download instead.</p>}
     {state.phase === "done" && state.pages !== undefined && state.shown !== undefined && state.pages > state.shown && <p role="status">Showing the first {state.shown} of {state.pages} pages.</p>}
     <div ref={host} className="original-pages-canvases" />
     <button onClick={onClose}>Hide original pages</button>

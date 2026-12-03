@@ -1,6 +1,6 @@
 # Spec 078 convergence record (24 November 2026)
 
-Engineering evidence on the **unmerged** branch `work/mvp01-paper-invoice/a3-implementation`, base `origin/main` `22420be8f9d7799e82aa8d38e88a1314dbc303d9`. Implementation, integration, testing, verification and acceptance are separate: **not merged, not reviewed, not independently verified, not accepted, not tried by the owner.** Nothing here is CI evidence. Every live observation was made on a **disposable patched copy** of the rehearsal (project `local-assistant-core-mvp01-verify`, ports 18091/18454, subnet 172.29.245.0/28, torn down afterwards); the owner's stack and project were never started, touched or reset.
+Engineering evidence gathered on the branch `work/mvp01-paper-invoice/a3-implementation`, base `origin/main` `22420be8f9d7799e82aa8d38e88a1314dbc303d9`, before it was merged. Implementation, integration, testing, verification and acceptance are separate. **Integration:** merged via PR #89 (merge `b3df1b6b0d905f03ad884971efc3ecf2684a3a24`, PR head `33a5acbe4f0a3e52910a88ea13402263a9770495`, 29 November 2026). **Verification:** none. **Acceptance:** none. The merge is not a recorded owner decision on `pdfjs-dist` (A-4). Nothing here is CI evidence. Every live observation was made on a **disposable patched copy** of the rehearsal (project `local-assistant-core-mvp01-verify`, ports 18091/18454, subnet 172.29.245.0/28, torn down afterwards); the owner's stack and project were never started, touched or reset.
 
 ## Results (author's Mac, Darwin, Docker 29.9.3; synthetic only)
 
@@ -51,6 +51,69 @@ F-A5-1: the hostile test PDF had an unbalanced JavaScript string (the catalog wa
 
 Fresh disposable copy (torn down): `paper-journey` 35 checks, `paper-hostile-import`, Playwright `paper-ui` 4 passed (incl. the drawn hostile case) and `paper-down` 1 passed after `pdf-worker stop` and `paper-worker-down`. Local: `npm test` 870, `tsc -b`, build, `check_repository.py`, overview check, 24 script tests.
 
+## Import list refresh (29 November 2026, unmerged branch from `main` `2f69230`)
+
+Defect (reproduced twice, reported through the coordinator from the owner's testing): after a successful `EmailImportPanel` import the `DocumentsPanel` list stayed stale until Reload or a source save. Fix: the import panel signals a completed intake (imported or replayed) and the panel re-reads the current list with its own abort controller, so the import result and duplicate notice stay, opening the imported document does not cancel the re-read, and a scope, search, reviewed-only change or unmount drops it. A refresh answered 401/403/404/410 clears the library as other reads do; any other failure keeps the old list and says it may be out of date. The page cursor is kept, so on a later page a new document may not be visible there.
+
+Evidence: `frontend/browser/documents-import.spec.ts` (mocked API, harness `test-harness/documents.html`), 6 cases at first: all failed before the fix and passed after it. A review round added 11 cases (17 in all): a read refused with 403, 404 or 410 while the re-read is in flight (these three and the alert case below failed before their fix: a refused read cleared the library but the late list answer put it back, now aborted wherever the library is cleared), a re-read refused with those statuses, opening the imported document not cancelling the re-read, unmount aborting it, the page cursor being kept, a later successful re-read removing its own "could not be refreshed" alert, and an unrelated error staying. 17 passed.
+
+Two observations from the agent macOS browser run on `33a5acb` (not an owner acceptance) were then fixed on the same branch. After Run OCR or Re-extract the list kept the old extraction badge until a reload: the list is now re-read after either. The "Document saved…" notice after a source save was wiped by the library reload that follows it: it is now kept until the next action. Three more cases failed without the fix and pass with it (22 in this file, with the two forget cases). The notice after Forget document, and the one shown when history reports a forgotten document, were lost the same way and are now kept too, with two cases that failed before.
+
+Run with the Chromium build already cached on the author's Mac (revision 1217, not the one pinned by Playwright 1.65.1) through a temporary config; nothing was downloaded. `npm test` 870 passed, `npm run typecheck` passed. Not run: the stack-based e2e files (including `emails.spec.ts`), any rehearsal stack. The `browser/` tests are not part of CI.
+
+## Oversized pages and R6 (29 November 2026)
+
+R6 says an oversized PDF ends in the visible "could not be shown" state, never a blank. The agent macOS run (Firefox 160.0.1, head `33a5acb`) observed the 100000 x 100000 point test page drawn as a canvas within the pixel budget that was **visually blank**, with no alert: a contract failure. The earlier results above that say a damaged or oversized PDF ends in a visible state or a bounded canvas checked only the pixel budget for that page.
+
+Fix: a page larger than 4000 points on either side is refused before any downscaling (A0, 2384 x 3370 points, fits; a 14400-point bound was proposed first and tightened, because pages that large cannot stay legible), and no page is drawn below 0.5 canvas pixels per point. With the real pdf.js and a mocked API (`browser/documents-original.spec.ts`), A4-size, A0 and 4000 x 4000 point pages with one 14-point line draw dark pixels at 1280 and 390 px widths within the 4-million-pixel budget; 4001 and 100000 point pages show the alert and no canvas. Before the fix, 4 of these 8 failed (the two refusals, and A0 and 4000 points at 390 px drew almost nothing: 20 and 11 dark pixels).
+
+**Open contract gap (not an accepted limitation):** this is a size bound, not blank detection. A page within the bound can still be drawn blank or unreadably small on screen (the canvas is shrunk to the view width), for example very small text on a large page, text of the background colour, content outside the page box, or a font that is not drawn. R6's "never a blank" is therefore not proven for every PDF.
+
+## Restart ordering (29 November 2026)
+
+A plain `scripts/mvp01-owner.sh restart` failed on the owner stack at `2f69230` ("cannot join network namespace of a non running container"): the answer model shares the api container's network namespace and both were restarted together. The model is now stopped first, the other services restarted, and `up --wait` starts it once the api is healthy; `--kill` is unchanged. Script test (fake Docker refusing the combined restart): failed before, passes after. On a disposable copy the fixed restart passed 5 times in a row, with the outage on, with the PDF worker stopped, with `--kill` and from an api-stopped state; the error was reproduced by restarting the model while the api was down, but the old script's `restart` passed 9 times there, so the failure is timing dependent. **Open:** after a Docker Desktop restart the model was seen staying down while the api came back; this change does not alter that (the fixed `restart` recovered it).
+
+## Stack checks for this batch (29 November 2026)
+
+Disposable stack (project `butler-ci3`, own ports and subnet, torn down), images built that day from this source, Linux Playwright 1.65.1 with the public CA only: `emails.spec.ts` 2 passed (now asserts the imported document is listed without a reload), `pdf-ingestion.spec.ts` 5 passed (now asserts the list badge changes from "No text found" to "OCR text (uncertain)" without a reload), `documents.spec.ts` 13 passed. Local: all `browser/` specs 66 passed (cached Chromium 1217), `npm test` 870, typecheck, build, 25 script tests (5 skipped: loopback ports held by a running rehearsal), repository and overview checks. **Not run:** `mvp01-paper.spec.ts` with its new huge-page assertion (needs a fresh rehearsal build; the network was too slow), Firefox, any other e2e file. The statements above that stack-based e2e files were not run refer to the earlier rounds.
+
+A review (A4) found the 4000-point side bound also refused drawable pages (3024 x 4032 photo pages, 612 x 6000 long exports). It is replaced by: width at most 4096 points and area at most 16 million square points (the pixel budget at 0.5 pixel per point). Photo pages either way round, 612 x 6000 and A0 draw dark pixels at 1280 and 390 px; 4001 x 4001 and 100000 points are refused. Re-run: `npm test`, typecheck and `browser/documents-original.spec.ts` only. The 4000-point figures above and the stack runs predate this change.
+
 ## Not run / limits
 
 Not run: the full backend unit suite and the full 1200-test PostgreSQL suite (only the new module and the touched script tests), S14 (worker killed mid-request), S16 (duplicate hints), S20 (reset lists compared), S21 (egress/log evidence beyond config), a Linux run of the script tests with free ports (CI), the real-Mac browser pass, a host reboot, clean-host recovery, OCR on a second platform, a 2-page OCR scan, the optional Wi-Fi-off step. The non-owner *editor* is covered by PostgreSQL only (live needs a third fixture user). The pdf.js dependency adds `@napi-rs/canvas` optional native packages to the lockfile (unused in the browser build); it needs the reviewer's explicit look together with the new third-party parser in the browser. The paper-journey checker confirms fields from the document text and falls back to a manual plan when the OCR invoice number is not exact.
+
+## 1 December 2026 — bounded overnight regression follow-up (unmerged)
+
+Branch `work/mvp01-paper-invoice/a1-overnight-regressions` starts from verified main
+`4f7bf478fcfe8a44226bdaa4a6529df8293015b7`, with PR #99 head
+`fa42a618cdcb2daf88e996425e6c81c30e3a3a21` integrated only locally at
+`cca0d0b0b8727f1f9ede454708e3367a15a25ccb`. No GitHub PR merge is implied.
+
+The rendering timer/abort guard now includes loading the PDF engine (not the earlier HTTP original-byte fetch).
+After each awaited stage cancellation is rechecked before worker or DOM side effects. Wholly transparent or
+near-white output is refused before a canvas is published; prior partial output is removed on failure. Pixel
+readback failure and zero-page output also fail visibly. Legitimately blank/faint originals may be refused; the
+original remains unchanged and downloadable with the existing acknowledgement. This is not a completeness,
+OCR accuracy, displayed legibility or PDF-confinement proof. Dynamic module fetching itself is not cancellable;
+late completion cannot create a worker or revive the view.
+
+Exact engineering checks on the final unchanged source files, native Python 3.12.16/Node 22.23.5/Chromium 159:
+
+- Two stalled-engine timeout/abort regressions failed before the fix and passed afterwards.
+- The same-turn resolved-render/abort/replacement regression failed before its fix and passed afterwards.
+- Frontend unit suite: 877 passed; production TypeScript/Vite build passed.
+- Independent A4 review found no remaining blocker in the correction and independently passed all 15
+  original-pages unit tests. Reviewed implementation SHA256:
+  `e6bc6d407ffa82d3a5dda835624045ea82b906e724be46117563598a7655c111`.
+- Independent A5 baseline: 36 browser cases passed before changes. Updated real-pdf.js/synthetic-API matrix:
+  47 passed, no skips/retries/flakiness. This includes six blank/white/off-page refusals at desktop/390px,
+  a real engine-module timeout (20.306 s), and Hide/switch/unmount checks proving no late worker/view.
+- Small text remains an explicit limit: two-point content produced visible backing pixels while displaying
+  at approximately 1.046 CSS pixels; large-page baseline 14-point content shrank to about 1–2 CSS pixels.
+  These are measurements, not readability acceptance. General R6 legibility and rendering decision A-4 remain open.
+
+The CI container job now runs the document-panel local browser regressions using its already-installed Chromium;
+those files were outside the default `e2e/` selection. Hosted CI and a final disposable production-stack journey
+for this follow-up remain pending at this source checkpoint. Historical PR #99 run 46412691445 passed all six
+jobs at fa42a618; that is not CI for these new changes. Human verification and owner acceptance remain pending.
