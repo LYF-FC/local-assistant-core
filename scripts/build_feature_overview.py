@@ -196,6 +196,10 @@ def render_markdown(data):
         "",
         "GitHub renders this Markdown summary. It displays HTML as source: download the dashboard and open the saved `.html` in a browser. No Pages hosting, external dependencies, network requests or browser storage are activated.",
         "",
+        "## What remains for a usable MVP-01",
+        "",
+        *(f"- {item}" for item in data.get("mvp_remaining", [])),
+        "",
         "## At a glance",
         "",
         "| Catalog | Full retained contract accepted | Working foundation, partial | Planned / not evidenced | Total |",
@@ -351,6 +355,14 @@ def expected_outputs(root=ROOT):
         (root / "docs/FEATURE_REVIEW.md").read_text(),
         manifest,
     )
+    master = (root / "PROJECT_MASTER.md").read_text()
+    heading = "### What remains for a usable MVP-01\n"
+    if master.count(heading) != 1:
+        raise ValueError("Project master must define one current MVP-01 gap section")
+    remaining = master.split(heading, 1)[1].split("\n### ", 1)[0].strip().splitlines()
+    if not remaining or any(not item.startswith("- ") for item in remaining):
+        raise ValueError("The MVP-01 gap section must contain a plain bullet list")
+    data["mvp_remaining"] = [item[2:] for item in remaining]
     template = (root / "scripts/feature_dashboard_template.html").read_text()
     return data, {OUTPUTS[0]: render_markdown(data), OUTPUTS[1]: render_html(data, template)}
 

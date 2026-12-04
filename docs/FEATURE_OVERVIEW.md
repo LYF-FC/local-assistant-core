@@ -1,10 +1,17 @@
 # Feature overview
 
-Snapshot: **14 November 2026**, merged main [`47b949e`](https://github.com/LYF-FC/local-assistant-core/commit/47b949e61c96a2e3c2fd883e1784a2856946146c) through PR #40. This view does not query CI or certify exact-main/host/provider acceptance.
+Snapshot: **4 December 2026**, merged main [`6d8a567`](https://github.com/LYF-FC/local-assistant-core/commit/6d8a567c5c5aa716a11f6b897538be5b09d245e8) through PR #93. This view does not query CI or certify exact-main/host/provider acceptance.
 
 [Critical review of every feature](FEATURE_REVIEW.md) · [Interactive dashboard — download HTML](FEATURE_DASHBOARD.html) · [Source metadata](FEATURE_PROGRESS.json)
 
 GitHub renders this Markdown summary. It displays HTML as source: download the dashboard and open the saved `.html` in a browser. No Pages hosting, external dependencies, network requests or browser storage are activated.
+
+## What remains for a usable MVP-01
+
+- Finish the invoice slice with local drafting reachable in the standard opt-in deployment. Rehearse a real invoice privately through review, plan, separate filing consent, and receipt.
+- Verify the full everyday journey on the Mini, including private desktop and mobile entry, agenda, authorized cited answers, reminders, reviewed filing, and a controlled restart.
+- Exercise offline and model-down behavior on that integrated runtime, including visible stale or pending states and continued manual work.
+- Keep live inbox and storage integration, cross-store reconciliation, and clean-host recovery as separately evidenced work. Record whole-journey verification and owner acceptance with their exact environment and scope.
 
 ## At a glance
 
@@ -39,7 +46,7 @@ A feature is counted once at its first stage; later expansions remain retained. 
 
 ## Delivered building blocks
 
-25 public feature batches have merged after the imported engineering foundation. Documentation PRs are not feature deliveries; building blocks are not added to the original-feature denominator.
+30 public feature batches have merged after the imported engineering foundation. Documentation PRs are not feature deliveries; building blocks are not added to the original-feature denominator.
 
 | Evidence | Working engineering subset |
 |---|---|
@@ -69,6 +76,11 @@ A feature is counted once at its first stage; later expansions remain retained. 
 | [PR #35 · Operations audit summary](https://github.com/LYF-FC/local-assistant-core/pull/35) | An explicit, audited, count-only summary of security and administrative audit events for a technical administrator through a reviewed SECURITY DEFINER projection (migration 0037); a first slice of OPS-10 only, with no status change. |
 | [PR #37 · Overdue and stalled work observation](https://github.com/LYF-FC/local-assistant-core/pull/37) | An explicit, audited, queue-level overdue/stalled observation of the approved-job, reminder, notification and filing queues for a technical administrator (migration 0038), reusing the workers' own selection rules; not a worker-health check, with OPS-09 and OPS-10 statuses unchanged. |
 | [PR #40 · Recovery-set manifest verification (synthetic)](https://github.com/LYF-FC/local-assistant-core/pull/40) | A synthetic-only offline command that verifies the integrity and authenticity of a defined backup set against an HMAC-authenticated manifest with independently supplied trust inputs, plus a synthetic PostgreSQL restore drill (no migration); it restores and stages nothing, establishes no backup freshness, clean-host recovery or RPO/RTO, and uses no real key or recovery set. Owner-accepted for the synthetic-only scope only; Gate 11 and MVP-05 are not accepted and no status changes. |
+| [PR #77 · Mac-local everyday journey](https://github.com/LYF-FC/local-assistant-core/pull/77) | Bounded synthetic browser journey with a simulated destination, model and calendar. The owner accepted the scoped rehearsal. |
+| [PR #84 · Bad-connection day](https://github.com/LYF-FC/local-assistant-core/pull/84) | Bounded synthetic outage journey with honest stale states and manual fallback. The owner accepted the scoped rehearsal. |
+| [PR #99 · Paper-invoice follow-up](https://github.com/LYF-FC/local-assistant-core/pull/99) | Merged synthetic import and review corrections. Whole-journey verification remains open. |
+| [PR #100 · Spec 081 local test-folder filing](https://github.com/LYF-FC/local-assistant-core/pull/100) | Merged explicit consent, exact-byte copy and receipt in a dedicated local test folder. The earlier pilot acceptance remains scoped to its own rehearsal. |
+| [PR #93 · Same-origin PDF.js viewer](https://github.com/LYF-FC/local-assistant-core/pull/93) | Merged PDF.js 6.5.438 compatibility changes. Exact-main CI passed all six jobs. |
 
 ## All original named features
 
@@ -95,7 +107,7 @@ Statuses come from the [register](FEATURE_REGISTER.md). Review recommendations l
 | ORG-03 | Recurring routines | Working foundation · partial | [Generalize](FEATURE_REVIEW.md#org) | Finite daily/weekly plans, atomic generated tasks/private reminders and current completion/lifecycle history; monthly/exception/delegation/calendar and external delivery remain. |
 | DOC-01 | Dedicated forwarded inbox | Working foundation · partial | [Validate](FEATURE_REVIEW.md#doc) | Bounded offline original email/single attachment, creator-only provenance and exact-message replay. Live mailbox/source rules, jobs/cursors/recovery and broader intake remain open. |
 | DOC-02 | Attachment extraction | Working foundation · partial | [Generalize](FEATURE_REVIEW.md#doc) | Bounded PDF/OCR and invoice candidates, explicit human confirmed/unknown decisions, provenance and scoped duplicate hints advance extraction. Live mailbox lineage and full intake/filing acceptance remain open. Spec 078 ([merged PR #89](https://github.com/LYF-FC/local-assistant-core/pull/89), merge `b3df1b6`) composes the real PDF/OCR engines on synthetic invoices with explicit uncertain/Unknown wording; PR #99 corrections merged at `60769b81c0ccfd947ff6e5bfa5c870feaae45211`. Acceptance stays open. |
-| DOC-03 | Synology filing | Working foundation · partial | [Validate](FEATURE_REVIEW.md#doc) | Logical folder/name proposals, manual review and non-executable approval/withdrawal reuse original-linked invoice history. Offline email lineage is added by spec 058; spec 069 adds execution against a synthetic destination only; live-source lineage, authorized contained apply/rollback against a real root and real-destination exactly-once recovery remain open. Spec 081 adds local delivery-branch evidence for one explicitly approved exact-byte copy of an allowlisted synthetic PDF to a dedicated unsynced test folder. Live storage and NAS remain open. |
+| DOC-03 | Synology filing | Working foundation · partial | [Validate](FEATURE_REVIEW.md#doc) | Logical folder/name proposals, manual review and non-executable approval/withdrawal reuse original-linked invoice history. Offline email lineage is added by spec 058; spec 069 adds execution against a synthetic destination only; live-source lineage, authorized contained apply/rollback against a real root and real-destination exactly-once recovery remain open. Merged Spec 081 ([PR #100](https://github.com/LYF-FC/local-assistant-core/pull/100)) adds one explicitly approved exact-byte copy of an allowlisted synthetic PDF to a dedicated unsynced test folder. Live storage and NAS remain open. |
 | OPS-09 | Infrastructure dashboard | Working foundation · partial | [Consolidate](FEATURE_REVIEW.md#ops) | Authenticated API/database transaction reachability, configured-versus-unknown states, runtime package inventory and bounded own technical job statuses exist. Actual worker/NAS/capacity/backup/certificate/model/remote-hardware observation, independent alerting and full host/MVP acceptance remain open. [Boundary](OPERATIONS_OVERVIEW.md). |
 | OPS-10 | Periodic operational audit | Planned / not evidenced | [Consolidate](FEATURE_REVIEW.md#ops) | No claim of full delivery; verify exact code and acceptance before promotion. |
 | FIN-06 | Goal and assumption register | Working foundation · partial | [Keep](FEATURE_REVIEW.md#fin) | Typed owner-private dated goals/assumptions/plans/sources, acknowledgement/reset, history/export/forget, recovery and ephemeral owner UI exist. Full goal/progress modelling, reconciled imports and later financial/MVP/host acceptance remain open. [UI boundary](FINANCIAL_UI.md). |
