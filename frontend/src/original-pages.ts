@@ -115,6 +115,9 @@ export async function renderOriginalPages(
       data: bytes.slice(),
       worker,
       isEvalSupported: false,
+      // v6 resolves its JavaScript image codec fallbacks here. Keep WebAssembly disabled under the shipped CSP.
+      useWasm: false,
+      wasmUrl: new URL("/pdf-codecs/", globalThis.location?.origin ?? "http://localhost").href,
       enableXfa: false,
       // disableFontFace stays at its default: with it the non-embedded standard fonts of a text PDF are not drawn at all
       // (observed: a blank page) unless the standard font files are bundled too; that alternative is an open follow-up.
