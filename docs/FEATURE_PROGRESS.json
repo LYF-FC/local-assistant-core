@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "snapshot": {
-    "date": "2026-11-14",
-    "main_sha": "47b949e61c96a2e3c2fd883e1784a2856946146c",
-    "merged_through_pr": 40,
-    "register_rows_sha256": "cd92551c1ec0c0dcd340ac18e3fb56e520dfcb18e848d30e575e1019f3ea51ec",
+    "date": "2026-12-04",
+    "main_sha": "6d8a567c5c5aa716a11f6b897538be5b09d245e8",
+    "merged_through_pr": 93,
+    "register_rows_sha256": "f93ab394e3a299e7b4bdc25a1a95b23a320012690eb97fdb0f51d47dd732f58f",
     "ci_evidence": {
-      "run_id": 43647391844,
+      "run_id": 47281305172,
       "event": "push",
       "branch": "main",
-      "head_sha": "47b949e61c96a2e3c2fd883e1784a2856946146c",
+      "head_sha": "6d8a567c5c5aa716a11f6b897538be5b09d245e8",
       "conclusion": "success",
-      "note": "Hosted CI run for the push to main at the snapshot revision, which is the last merged delivery (the merge of PR #40) and not necessarily the current tip of main (verified main was 395d458 when this snapshot was prepared, with documentation-only commits after the snapshot revision and identical backend, scripts and workflow trees): run 43647391844, attempt 3, all six jobs succeeded, including the postgres job's synthetic logical backup and isolated restore step; the outcome of attempts 1 and 2 is not characterised here. The PR-head run 43643717067 (implementation head b48798875c8a8891b53a7c6dac4697d7641a0fd6) passed all six jobs; the later PR head d5f8b0abb6b648a345fbccb7e8579f4b371f8228 differs from it only in specs/074-recovery-set-manifest/tasks.md. Documentation-only pushes after the snapshot (run 43651904631 at 5b5a301 and run 43652211367 at 395d458) passed only the scope and aggregate ci jobs; backend, frontend, containers and postgres were skipped (not passed), so they are not test evidence, and no full-coverage run exists at the verified current main. The previous snapshot (4a7e624, PR #37) recorded run 43624054196, attempt 1, all six jobs. A passing pull-request-head run does not establish merge-commit CI. Recorded as CI evidence only: it is not reviewer-signed verification of any gate and not owner acceptance."
+      "note": "Exact-main push CI passed all six jobs. This refresh reconciles the recorded MVP-01 delivery and its outstanding work; broad feature completion and owner acceptance counts are unchanged."
     }
   },
   "stages": {
@@ -444,6 +444,36 @@
       "title": "PR #40 · Recovery-set manifest verification (synthetic)",
       "description": "A synthetic-only offline command that verifies the integrity and authenticity of a defined backup set against an HMAC-authenticated manifest with independently supplied trust inputs, plus a synthetic PostgreSQL restore drill (no migration); it restores and stages nothing, establishes no backup freshness, clean-host recovery or RPO/RTO, and uses no real key or recovery set. Owner-accepted for the synthetic-only scope only; Gate 11 and MVP-05 are not accepted and no status changes.",
       "path": "pull/40",
+      "baseline": false
+    },
+    {
+      "title": "PR #77 · Mac-local everyday journey",
+      "description": "Bounded synthetic browser journey with a simulated destination, model and calendar. The owner accepted the scoped rehearsal.",
+      "path": "pull/77",
+      "baseline": false
+    },
+    {
+      "title": "PR #84 · Bad-connection day",
+      "description": "Bounded synthetic outage journey with honest stale states and manual fallback. The owner accepted the scoped rehearsal.",
+      "path": "pull/84",
+      "baseline": false
+    },
+    {
+      "title": "PR #99 · Paper-invoice follow-up",
+      "description": "Merged synthetic import and review corrections. Whole-journey verification remains open.",
+      "path": "pull/99",
+      "baseline": false
+    },
+    {
+      "title": "PR #100 · Spec 081 local test-folder filing",
+      "description": "Merged explicit consent, exact-byte copy and receipt in a dedicated local test folder. The earlier pilot acceptance remains scoped to its own rehearsal.",
+      "path": "pull/100",
+      "baseline": false
+    },
+    {
+      "title": "PR #93 · Same-origin PDF.js viewer",
+      "description": "Merged PDF.js 6.5.438 compatibility changes. Exact-main CI passed all six jobs.",
+      "path": "pull/93",
       "baseline": false
     }
   ],
