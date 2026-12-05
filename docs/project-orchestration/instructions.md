@@ -66,6 +66,23 @@ The standing roster is six durable responsibilities. They need not be six simult
 
 **Boundary:** Does not create duplicate roadmaps, trackers, status logs, or parallel authorities; does not broaden scope or silently rewrite owner decisions.
 
+### Hermes operating assignments
+
+Hermes Desktop shows the work and evidence. Hermes Agent with local Muse Glimmer handles day-to-day intake and handoffs on the Mini. A1 retains technical direction, independent verification, authorization of publication and merge, and escalation of product decisions to the owner.
+
+| Role | Runtime and responsibility |
+|---|---|
+| A1 — Project Orchestrator | ChatGPT, with a Hermes liaison. Reserve frontier work for release decisions and evidence review. |
+| A2 — Journey Architect | Muse Glimmer. Design the smallest complete user journey and its user-facing criteria. |
+| A3 — Lead Engineer | Claude leads complex implementation and integration. Muse Glimmer writes bounded proposals through the supervised local co-developer boundary. |
+| A4 — Independent Reviewer | Separate reviewer session from the implementer. Use local read-only review first, with ChatGPT reserved for release-blocking findings and final review when needed. |
+| A5 — E2E Validation Architect | Independent Claude session plus a deterministic local runner. Own test design, disposable stack and exact-revision validation evidence. |
+| A6 — Governance & Documentation Auditor | Separate Muse Glimmer session. Reconcile status with existing source records and check the dashboard. |
+| A7 — UI/UX specialist | Dedicated Claude session as needed, reporting to A4. Assess desktop/mobile usability and accessibility. |
+| Resource Steward | A separate Muse Glimmer profile records supported provider usage observations and flags budget or access blockers. It has no provider credentials and cannot spend credits, buy resets or change accounts. |
+
+The runner receives approved tasks and wakes on job-arrival or completion events. Test permissions and access under the actual runner identity before unattended work. Show commands, revision, dirty state, skipped cases, receipts and actionable blockers. A model reply or process exit alone does not establish verification. Use isolated synthetic environments and the repository's existing authority, privacy and acceptance boundaries. Do not copy private documents, credential stores or environment secrets into profiles. Provider quotas must carry their source and timestamp. Preserve an unknown value when a supported source supplies none, and do not probe accounts on a timer.
+
 ## 3. Additional specialist categories and creation rules
 
 The standing roles are supplemented by two optional categories:
