@@ -11,6 +11,7 @@ cd "$ROOT"
 
 PROJECT="local-assistant-core-mvp01-owner"
 DATABASE="butler_test_mvp01_owner"
+FIXTURE_MODE="owner"
 HTTP_PORT=18081
 HTTPS_PORT=18444
 SUBNET="172.29.243.0/28"
@@ -47,8 +48,30 @@ compose() {
   local files="-f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml -f infra/core/mvp01-owner.override.yml -f infra/core/pdf-ingestion.override.yml"
   # The isolation overlay goes LAST and only in isolated mode. The paths contain no spaces.
   [ "$ISOLATED" = 0 ] || files="$files -f infra/core/mvp01-isolated.override.yml"
-  # shellcheck disable=SC2086
-  docker compose --env-file "$ENV_FILE" -p "$PROJECT" --profile reminders $files "$@"
+  if [ "$ISOLATED" = 0 ]; then
+    # shellcheck disable=SC2086
+    docker compose --env-file "$ENV_FILE" -p "$PROJECT" --profile reminders $files "$@"
+    return
+  fi
+  # Exported variables would override the isolated env file during interpolation. The subshell confines the cleanup
+  # to this Compose process; a synthetic password survives only when this call forwards it with a bare '-e NAME'.
+  (
+    keep=" "
+    previous=""
+    for arg in "$@"; do
+      if [ "$previous" = -e ]; then
+        case "$arg" in BUTLER_MVP01_OWNER_PASSWORD|BUTLER_MVP01_PEER_PASSWORD) keep="$keep$arg " ;; esac
+      fi
+      previous="$arg"
+    done
+    for name in $(compgen -e); do
+      case "$name" in
+        BUTLER_*|COMPOSE_*) case "$keep" in *" $name "*) ;; *) unset "$name" ;; esac ;;
+      esac
+    done
+    # shellcheck disable=SC2086
+    docker compose --env-file "$ENV_FILE" -p "$PROJECT" --profile reminders $files "$@"
+  )
 }
 
 # Isolated synthetic copy beside the owner stack, entered when either variable is set; both must then be valid.
@@ -59,21 +82,15 @@ isolated_setup() {
     1:start:|1:status:|2:restart:--kill|2:outage:on|2:outage:off) ;;
     *) die "isolated mode supports only: start | status | restart --kill | outage on|off (reset and every other command are refused)" ;;
   esac
-  local file="${BUTLER_MVP01_ISOLATED_ENV_FILE:-}" project="${BUTLER_MVP01_ISOLATED_PROJECT:-}" name
+  local file="${BUTLER_MVP01_ISOLATED_ENV_FILE:-}" project="${BUTLER_MVP01_ISOLATED_PROJECT:-}"
   [ -n "$file" ] && [ -n "$project" ] || die "isolated mode needs both BUTLER_MVP01_ISOLATED_ENV_FILE and BUTLER_MVP01_ISOLATED_PROJECT"
   [[ "$project" =~ ^local-assistant-core-mvp01-iso-[a-z0-9][a-z0-9-]{0,19}$ ]] || die "isolated project must be local-assistant-core-mvp01-iso-<suffix>"
   command -v python3 >/dev/null 2>&1 || die "python3 is required on the host"
   ROOT="$(pwd -P)"
   # Prints the resolved state directory; never prints a value from the file.
   STATE="$(python3 -B scripts/mvp01-isolated-preflight.py --check-env "$file")" || die "isolated env file was refused"
-  # Exported variables would override the env file during interpolation.
-  for name in $(compgen -e); do
-    case "$name" in
-      BUTLER_MVP01_ISOLATED_*|BUTLER_MVP01_OWNER_PASSWORD) ;;
-      BUTLER_*|COMPOSE_*) unset "$name" ;;
-    esac
-  done
   ISOLATED=1
+  FIXTURE_MODE="isolated"
   PROJECT="$project"
   ENV_FILE="$STATE/iso.env"
   DATABASE="$(env_value BUTLER_POSTGRES_DB)"
@@ -309,7 +326,7 @@ prompt_password() {
 
 seed_fixture() {
   local state
-  state="$(compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD migrate python - check < scripts/mvp01-owner-fixtures.py | tail -n 1)"
+  state="$(compose run --rm -T -e "BUTLER_MVP01_FIXTURE_MODE=$FIXTURE_MODE" -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD migrate python - check < scripts/mvp01-owner-fixtures.py | tail -n 1)"
   case "$state" in
     "owner=exists peer=exists agenda_tasks=2 calendar_sources=1") say "fixture: already seeded (idempotent)"; return 0 ;;
   esac
@@ -317,7 +334,7 @@ seed_fixture() {
   prompt_password
   BUTLER_MVP01_PEER_PASSWORD="$(secret)"
   export BUTLER_MVP01_PEER_PASSWORD
-  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD -e BUTLER_MVP01_PEER_PASSWORD migrate python - provision < scripts/mvp01-owner-fixtures.py
+  compose run --rm -T -e "BUTLER_MVP01_FIXTURE_MODE=$FIXTURE_MODE" -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD -e BUTLER_MVP01_PEER_PASSWORD migrate python - provision < scripts/mvp01-owner-fixtures.py
   BUTLER_MVP01_OWNER_PASSWORD="$BUTLER_MVP01_OWNER_PASSWORD" BUTLER_MVP01_PEER_PASSWORD="$BUTLER_MVP01_PEER_PASSWORD" \
     python3 scripts/mvp01-owner-seed.py "$ORIGIN" "$CA_FILE"
   unset BUTLER_MVP01_OWNER_PASSWORD BUTLER_MVP01_PEER_PASSWORD
@@ -471,8 +488,8 @@ cmd_status() {
   compose ps --format 'table {{.Service}}\t{{.Status}}' || true
   say "fixture     : ${EML} sha256 $(shasum -a 256 "$EML" 2>/dev/null | cut -d' ' -f1) (expected ${EXPECTED_SHA})"
   [ -f "$CA_FILE" ] && say "public CA   : ${CA_FILE} $(openssl x509 -in "$CA_FILE" -noout -fingerprint -sha256 | sed 's/^.*=//')"
-  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - identity < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
-  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - check < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
+  compose run --rm -T -e "BUTLER_MVP01_FIXTURE_MODE=$FIXTURE_MODE" -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - identity < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
+  compose run --rm -T -e "BUTLER_MVP01_FIXTURE_MODE=$FIXTURE_MODE" -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - check < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
   say "ledger      : $(compose exec -T filing_worker python -m app.synthetic_ledger status 2>/dev/null || echo unavailable)"
   local model_state
   model_state="$(compose ps --status running --services 2>/dev/null | grep -c '^synthetic_answer_model$' || true)"
@@ -480,7 +497,7 @@ cmd_status() {
   local pdf_state
   pdf_state="$(compose ps --status running --services 2>/dev/null | grep -c '^pdf_worker$' || true)"
   if [ -f "$PDF_STOPPED_FLAG" ]; then say "pdf worker  : STOPPED by you (flag kept across start/rebuild/restart). PDF extraction and OCR report 'unavailable'; the original is kept. 'pdf-worker start' repairs it. $([ "$pdf_state" = 0 ] || echo 'NOTE: it is running although the flag is set.')"; else say "pdf worker  : $([ "$pdf_state" = 0 ] && echo 'NOT RUNNING (unexpected; run restart)' || echo 'running') (real Poppler/Tesseract on synthetic bytes; default Docker seccomp plus an in-process guard, not verified confinement)"; fi
-  say "calendar    : $(compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - calendar < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || echo unavailable)"
+  say "calendar    : $(compose run --rm -T -e "BUTLER_MVP01_FIXTURE_MODE=$FIXTURE_MODE" -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - calendar < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || echo unavailable)"
 }
 
 cmd_outage() {

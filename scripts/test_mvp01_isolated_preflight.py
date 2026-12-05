@@ -231,30 +231,145 @@ class IsolatedWrapperTests(unittest.TestCase):
         runs = [c for c in self.calls() if " run --rm " in c]
         self.assertTrue(runs)
         for call in runs:
-            self.assertIn("-e BUTLER_MVP01_EXPECTED_DATABASE=butler_test_mvp01_iso ", call)
+            self.assertIn("-e BUTLER_MVP01_FIXTURE_MODE=isolated -e BUTLER_MVP01_EXPECTED_DATABASE=butler_test_mvp01_iso ", call)
+
+    AMBIENT = {"BUTLER_ENV": "production", "BUTLER_POSTGRES_DB": "butler", "BUTLER_HTTPS_PORT": "18444",
+               "BUTLER_MVP01_FIXTURE_MODE": "owner", "BUTLER_MVP01_EXPECTED_DATABASE": "butler",
+               "BUTLER_MVP01_PEER_PASSWORD": "ambient-peer", "COMPOSE_FILE": "ambient.yml",
+               "COMPOSE_PROJECT_NAME": OWNER}
+
+    def seeded_environments(self, runner, run_output):
+        curl = self.tmp / "bin" / "curl"
+        curl.write_text("#!/bin/sh\nexit 0\n")
+        curl.chmod(0o700)
+        log = self.tmp / "env.log"
+        result = runner("start", **self.AMBIENT, BUTLER_MVP01_OWNER_PASSWORD="synthetic-owner-password",
+                        FAKE_ENV_LOG=str(log), FAKE_UP_FAILS="0", FAKE_RUN_OUT=run_output)
+        self.assertTrue(log.exists(), result.stderr)
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+    def test_isolated_cleanup_is_confined_to_compose_and_isolated_configuration_wins(self):
+        self.require_free_candidate_ports()
+        seen = self.seeded_environments(self.run_isolated, "owner=missing")
+        compose = [item for item in seen if item["args"][0] == "compose"]
+        for item in compose:
+            forwarded = {name for flag, name in zip(item["args"], item["args"][1:]) if flag == "-e" and "=" not in name}
+            self.assertEqual(set(item["env"]), forwarded, item["args"])
+        self.assertTrue(any("up" in item["args"] for item in compose))
+        provision = [item for item in compose if "provision" in item["args"]]
+        self.assertEqual(len(provision), 1)
+        self.assertEqual(provision[0]["env"]["BUTLER_MVP01_OWNER_PASSWORD"], "synthetic-owner-password")
+        self.assertNotEqual(provision[0]["env"]["BUTLER_MVP01_PEER_PASSWORD"], "ambient-peer")
+        self.assertIn("BUTLER_MVP01_FIXTURE_MODE=isolated", provision[0]["args"])
+        self.assertIn("BUTLER_MVP01_EXPECTED_DATABASE=butler_test_mvp01_iso", provision[0]["args"])
+        # The wrapper's own environment is untouched: its non-Compose Docker calls still inherit it.
+        outer = [item for item in seen if item["args"][:2] == ["network", "ls"]]
+        self.assertTrue(outer)
+        for key, value in self.AMBIENT.items():
+            self.assertEqual(outer[0]["env"].get(key), value)
+
+    def test_owner_path_does_not_scrub_and_passes_owner_mode_explicitly(self):
+        # 'status' probes no port, so this runs even while a real owner rehearsal is up. Docker is the fake one.
+        self.base.config(self)
+        log = self.tmp / "env.log"
+        result = self.run_script("status", extra={**self.AMBIENT, "FAKE_ENV_LOG": str(log), "FAKE_RUNNING": "caddy"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = [json.loads(line) for line in log.read_text().splitlines()]
+        compose = [item for item in seen if item["args"][0] == "compose"]
+        self.assertTrue(compose)
+        for item in compose:
+            for key, value in self.AMBIENT.items():
+                self.assertEqual(item["env"].get(key), value, item["args"])
+        runs = [item["args"] for item in compose if "run" in item["args"]]
+        self.assertTrue(runs)
+        for args in runs:
+            self.assertIn("BUTLER_MVP01_FIXTURE_MODE=owner", args)
+            self.assertIn("BUTLER_MVP01_EXPECTED_DATABASE=butler_test_mvp01_owner", args)
 
 
 class FixtureGuardTests(unittest.TestCase):
-    def guard(self, expected, configured, actual):
+    OWNER_DB = "butler_test_mvp01_owner"
+    ISO_DB = "butler_test_mvp01_iso"
+
+    def guard(self, mode, expected, configured, actual=None, env="test", relation_owner=True):
         db = mock.MagicMock()
-        db.scalar.side_effect = [True, actual, None, None]
+        db.scalar.side_effect = [relation_owner, actual or configured, None, None]
         names = ("sqlalchemy", "app", "app.config", "app.db", "app.manage", "app.models")
         modules = {name: mock.MagicMock() for name in names}
-        modules["app.config"].settings = mock.Mock(env="test", postgres_db=configured)
+        modules["app.config"].settings = mock.Mock(env=env, postgres_db=configured)
         modules["app.db"].SessionLocal.begin.return_value.__enter__.return_value = db
         modules["app.db"].SessionLocal.begin.return_value.__exit__.return_value = False
-        with mock.patch.dict(sys.modules, modules), \
-                mock.patch.dict(os.environ, {"BUTLER_MVP01_EXPECTED_DATABASE": expected}), \
+        with mock.patch.dict(sys.modules, modules), mock.patch.dict(os.environ), \
                 mock.patch.object(sys, "argv", ["-", "check"]), contextlib.redirect_stdout(io.StringIO()):
+            for key, value in (("BUTLER_MVP01_FIXTURE_MODE", mode), ("BUTLER_MVP01_EXPECTED_DATABASE", expected)):
+                os.environ.pop(key, None)
+                if value is not None:
+                    os.environ[key] = value
             runpy.run_path(str(REPO / "scripts" / "mvp01-owner-fixtures.py"))
 
-    def test_exact_disposable_database_only(self):
-        name = "butler_test_mvp01_iso"
-        self.guard(name, name, name)
-        for case in ((name, "butler_test_other", name), (name, name, "butler_test_other"), ("butler",) * 3,
-                     ("",) * 3, ("butler_test_mvp01_owner_x",) * 3):
-            with self.assertRaises(RuntimeError, msg=case):
-                self.guard(*case)
+    def refused(self, *args, **kwargs):
+        with self.assertRaises(RuntimeError, msg=(args, kwargs)):
+            self.guard(*args, **kwargs)
+
+    def test_default_accepts_only_the_owner_database(self):
+        self.guard(None, None, self.OWNER_DB)
+        self.refused(None, None, self.ISO_DB)
+
+    def test_a_leaked_expectation_authorizes_nothing(self):
+        self.refused(None, self.ISO_DB, self.ISO_DB)
+        self.guard(None, self.ISO_DB, self.OWNER_DB)
+
+    def test_explicit_valid_pairs(self):
+        self.guard("owner", self.OWNER_DB, self.OWNER_DB)
+        self.guard("isolated", self.ISO_DB, self.ISO_DB)
+
+    def test_mismatched_incomplete_or_owner_like_pairs_are_refused(self):
+        for mode, name in (("owner", self.ISO_DB), ("isolated", self.OWNER_DB), ("isolated", self.OWNER_DB + "_x"),
+                           ("isolated", "butler"), ("isolated", ""), ("isolated", None), ("owner", None),
+                           ("", self.OWNER_DB), ("ISOLATED", self.ISO_DB)):
+            self.refused(mode, name, name or self.OWNER_DB)
+        self.refused("isolated", self.ISO_DB, "butler_test_other")
+        self.refused("isolated", self.ISO_DB, self.OWNER_DB)
+
+    def test_environment_live_database_and_relation_owner_are_still_checked(self):
+        for case in ({"actual": "butler_test_other"}, {"env": "production"}, {"relation_owner": False}):
+            self.refused("isolated", self.ISO_DB, self.ISO_DB, **case)
+            self.refused(None, None, self.OWNER_DB, **case)
+
+
+check_spec = importlib.util.spec_from_file_location("owner_check", REPO / "scripts" / "mvp01-owner-check.py")
+owner_check = importlib.util.module_from_spec(check_spec)
+check_spec.loader.exec_module(owner_check)
+
+
+class ReminderPreferenceTests(unittest.TestCase):
+    NIGHT = {"enabled": True, "revision": 3, "quiet_start": 1320, "quiet_end": 420}
+    ISOLATED = "https://localhost:28444"
+
+    def saves(self, flag, origin, prefs):
+        session = mock.Mock()
+        session.call.side_effect = [(200, prefs), (200, {})]
+        with mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("BUTLER_MVP01_ISOLATED_CHECK", None)
+            if flag is not None:
+                os.environ["BUTLER_MVP01_ISOLATED_CHECK"] = flag
+            owner_check.ensure_reminders(session, origin)
+        return [call.args[1] for call in session.call.call_args_list if call.args[0].endswith("/save")]
+
+    def test_owner_mode_keeps_existing_quiet_hours(self):
+        for flag, origin in ((None, "https://localhost:18444"), (None, self.ISOLATED), ("0", self.ISOLATED),
+                             ("true", self.ISOLATED), ("1 ", self.ISOLATED), ("1", "https://localhost:18444"),
+                             ("1", "http://localhost:28444"), ("1", "https://example.invalid:28444"),
+                             ("1", "https://localhost:28444.example.invalid"), ("1", "https://localhost:443")):
+            self.assertEqual(self.saves(flag, origin, self.NIGHT), [], (flag, origin))
+
+    def test_owner_mode_still_enables_disabled_reminders(self):
+        self.assertEqual(len(self.saves(None, "https://localhost:18444", {"enabled": False})), 1)
+
+    def test_isolated_mode_removes_quiet_hours_only_when_needed(self):
+        saved = self.saves("1", self.ISOLATED, self.NIGHT)
+        self.assertEqual([(s["quiet_start"], s["quiet_end"], s["expected_revision"]) for s in saved], [(0, 0, 3)])
+        self.assertEqual(self.saves("1", self.ISOLATED, {**self.NIGHT, "quiet_start": 0, "quiet_end": 0}), [])
 
 
 if __name__ == "__main__":

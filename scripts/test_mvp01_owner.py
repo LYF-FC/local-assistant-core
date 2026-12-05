@@ -22,6 +22,12 @@ import json, os, sys
 with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 a = sys.argv[1:]
+if os.environ.get("FAKE_ENV_LOG"):
+    with open(os.environ["FAKE_ENV_LOG"], "a") as log:
+        seen = {k: v for k, v in os.environ.items() if k.startswith(("BUTLER_", "COMPOSE_"))}
+        log.write(json.dumps({"args": a, "env": seen}) + "\\n")
+    if a[:1] == ["compose"] and "cp" in a:
+        open(a[-1], "w").close()
 if a[:1] == ["info"]:
     sys.exit(0)
 if a[:2] == ["network", "ls"]:
