@@ -33,6 +33,8 @@ elif a[:2] == ["volume", "ls"]:
 elif a[:1] == ["ps"]:
     print(os.environ.get("FAKE_CONTAINERS", ""))
 elif a[:1] == ["compose"]:
+    if "config" in a:
+        print(os.environ.get("FAKE_CONFIG", ""))
     if "run" in a and os.environ.get("FAKE_RUN_OUT"):
         print(os.environ["FAKE_RUN_OUT"])
     if "stop" in a and os.environ.get("FAKE_STOP_FAILS") == "1":

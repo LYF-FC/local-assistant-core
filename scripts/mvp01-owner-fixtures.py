@@ -6,6 +6,7 @@ non-secret lines. Actions: check | provision | identity.
 """
 
 import os
+import re
 import sys
 
 from sqlalchemy import func, select, text
@@ -15,10 +16,15 @@ from app.db import SessionLocal
 from app.manage import provision, replace_password
 from app.models import CalendarSource, ManualTask, User
 
-DATABASE = "butler_test_mvp01_owner"
+OWNER_DATABASE = "butler_test_mvp01_owner"
+# The wrapper names the expected database on every run; without it only the owner rehearsal database is accepted.
+DATABASE = os.environ.get("BUTLER_MVP01_EXPECTED_DATABASE", OWNER_DATABASE)
+DISPOSABLE = DATABASE == OWNER_DATABASE or (
+    re.fullmatch(r"butler_test_[a-z0-9_]{1,51}", DATABASE) is not None and not DATABASE.startswith(OWNER_DATABASE)
+)
 OWNER, PEER = "mvp01-owner", "mvp01-peer"
 OWNER_SCOPES, PEER_SCOPES = {"household_shared", "member_a_private"}, {"member_b_private"}
-if settings.env != "test" or settings.postgres_db != DATABASE:
+if not DISPOSABLE or settings.env != "test" or settings.postgres_db != DATABASE:
     raise RuntimeError("The MVP-01 rehearsal fixtures require the exact disposable rehearsal database")
 action = sys.argv[1] if len(sys.argv) == 2 else ""
 with SessionLocal.begin() as db:

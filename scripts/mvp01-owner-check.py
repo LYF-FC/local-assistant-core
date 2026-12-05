@@ -112,9 +112,10 @@ def journey(origin, ca, state_file):
     task = next(t for t in tasks["items"] if t["title"] == seed.TASK)
     status, prefs = s.call("/api/v1/reminders/preferences/read", {"scope": SCOPE})
     check("AC5 reminder preferences readable", status == 200, status)
-    if not prefs.get("enabled"):
+    # Reminders are on by default with overnight quiet hours; an equal start and end removes them for this run.
+    if not prefs.get("enabled") or prefs.get("quiet_start") != prefs.get("quiet_end"):
         status, saved = s.call("/api/v1/reminders/preferences/save", {"scope": SCOPE, "expected_revision": prefs.get("revision", 0), "enabled": True, "timezone": ZONE, "quiet_start": 0, "quiet_end": 0, "daily_limit": 5})
-        check("AC5 owner enables in-app reminders (opt-in)", status == 200, json.dumps(saved)[:300])
+        check("AC5 owner enables in-app reminders without quiet hours",status == 200, json.dumps(saved)[:300])
     status, queried = s.call("/api/v1/reminders/query", {"scope": SCOPE, "state": "all"})
     existing = [r for r in queried.get("items", []) if r["reminder"]["task_id"] == task["id"]]
     if not existing:

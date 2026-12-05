@@ -17,16 +17,19 @@ SUBNET="172.29.243.0/28"
 ORIGIN="https://localhost:${HTTPS_PORT}"
 STATE="$ROOT/.local/mvp01-owner"
 ENV_FILE="$STATE/mvp01-owner.env"
-FIXTURES="$STATE/fixtures"
-CA_FILE="$STATE/butler-mvp01-dev-root.crt"
-REV_FILE="$STATE/installed-revision.txt"
+derive_paths() {
+  FIXTURES="$STATE/fixtures"
+  CA_FILE="$STATE/butler-mvp01-dev-root.crt"
+  REV_FILE="$STATE/installed-revision.txt"
+  EML="$FIXTURES/invoice.eml"
+  EML2="$FIXTURES/invoice-002.eml"
+  OUTAGE_FLAG="$STATE/outage.on"
+  PDF_STOPPED_FLAG="$STATE/pdf-worker.stopped"
+}
+derive_paths
 SOURCE_EML="$ROOT/scripts/mvp01-owner-fixtures/invoice.eml"
-EML="$FIXTURES/invoice.eml"
 SOURCE_EML2="$ROOT/scripts/mvp01-owner-fixtures/invoice-002.eml"
-EML2="$FIXTURES/invoice-002.eml"
 EXPECTED_SHA2="bc1865c1b375de7f34054102f95daea067d8c4ef619796dd8fab8b110f28f58c"
-OUTAGE_FLAG="$STATE/outage.on"
-PDF_STOPPED_FLAG="$STATE/pdf-worker.stopped"
 SOURCE_PDF="$ROOT/scripts/mvp01-owner-fixtures/invoice-pdf.eml"
 SOURCE_SCAN="$ROOT/scripts/mvp01-owner-fixtures/invoice-scan.eml"
 SOURCE_PDF_OFFLINE="$ROOT/scripts/mvp01-owner-fixtures/invoice-pdf-offline.eml"
@@ -41,8 +44,72 @@ say() { printf '%s\n' "$*"; }
 die() { printf '\n[mvp01-owner] REFUSED: %s\n' "$*" >&2; exit 1; }
 
 compose() {
-  docker compose --env-file "$ENV_FILE" -p "$PROJECT" --profile reminders \
-    -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml -f infra/core/mvp01-owner.override.yml -f infra/core/pdf-ingestion.override.yml "$@"
+  local files="-f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml -f infra/core/mvp01-owner.override.yml -f infra/core/pdf-ingestion.override.yml"
+  # The isolation overlay goes LAST and only in isolated mode. The paths contain no spaces.
+  [ "$ISOLATED" = 0 ] || files="$files -f infra/core/mvp01-isolated.override.yml"
+  # shellcheck disable=SC2086
+  docker compose --env-file "$ENV_FILE" -p "$PROJECT" --profile reminders $files "$@"
+}
+
+# Isolated synthetic copy beside the owner stack, entered when either variable is set; both must then be valid.
+# It reads a caller-generated env file (never creates, reuses or edits settings); state lives beside that file.
+ISOLATED=0
+isolated_setup() {
+  case "$#:${1:-}:${2:-}" in
+    1:start:|1:status:|2:restart:--kill|2:outage:on|2:outage:off) ;;
+    *) die "isolated mode supports only: start | status | restart --kill | outage on|off (reset and every other command are refused)" ;;
+  esac
+  local file="${BUTLER_MVP01_ISOLATED_ENV_FILE:-}" project="${BUTLER_MVP01_ISOLATED_PROJECT:-}" name
+  [ -n "$file" ] && [ -n "$project" ] || die "isolated mode needs both BUTLER_MVP01_ISOLATED_ENV_FILE and BUTLER_MVP01_ISOLATED_PROJECT"
+  [[ "$project" =~ ^local-assistant-core-mvp01-iso-[a-z0-9][a-z0-9-]{0,19}$ ]] || die "isolated project must be local-assistant-core-mvp01-iso-<suffix>"
+  command -v python3 >/dev/null 2>&1 || die "python3 is required on the host"
+  ROOT="$(pwd -P)"
+  # Prints the resolved state directory; never prints a value from the file.
+  STATE="$(python3 -B scripts/mvp01-isolated-preflight.py --check-env "$file")" || die "isolated env file was refused"
+  # Exported variables would override the env file during interpolation.
+  for name in $(compgen -e); do
+    case "$name" in
+      BUTLER_MVP01_ISOLATED_*|BUTLER_MVP01_OWNER_PASSWORD) ;;
+      BUTLER_*|COMPOSE_*) unset "$name" ;;
+    esac
+  done
+  ISOLATED=1
+  PROJECT="$project"
+  ENV_FILE="$STATE/iso.env"
+  DATABASE="$(env_value BUTLER_POSTGRES_DB)"
+  HTTP_PORT="$(env_value BUTLER_HTTP_PORT)"
+  HTTPS_PORT="$(env_value BUTLER_HTTPS_PORT)"
+  ORIGIN="https://localhost:${HTTPS_PORT}"
+  derive_paths
+  BINDING="$STATE/isolated-binding"
+  if [ "$1" != start ]; then
+    [ -f "$BINDING" ] && [ "$(cat "$BINDING")" = "$(binding_line)" ] || die "this env file and project were not started together by this tool, or the env file changed since"
+    if [ "$1" = restart ]; then
+      [ "$(cat "$REV_FILE" 2>/dev/null || true)" = "$(revision_line)" ] || die "the checkout differs from the installed isolated build"
+    fi
+  fi
+}
+
+binding_line() { printf '%s %s' "$PROJECT" "$(shasum -a 256 "$ENV_FILE" | cut -d' ' -f1)"; }
+
+# Fresh isolated start only: capture Docker inventory and the rendered configuration, then judge them. Fail closed.
+isolated_preflight() {
+  [ ! -e "$BINDING" ] || die "this isolated state was already started; use 'status' or 'restart --kill', or generate fresh values for a new run"
+  local dir ids ok=1
+  dir="$(mktemp -d "$STATE/preflight.XXXXXX")"
+  # shellcheck disable=SC2086
+  { ids="$(docker network ls -q)" && [ -n "$ids" ] &&
+    docker network inspect $ids > "$dir/networks.json" &&
+    docker ps -a --format json > "$dir/containers.json" &&
+    docker volume ls --format json > "$dir/volumes.json" &&
+    compose config --format json > "$dir/config.json" &&
+    python3 -B scripts/mvp01-isolated-preflight.py --project "$PROJECT" --database "$DATABASE" \
+      --http-port "$HTTP_PORT" --https-port "$HTTPS_PORT" --config "$dir/config.json" \
+      --networks "$dir/networks.json" --containers "$dir/containers.json" --volumes "$dir/volumes.json"
+  } || ok=0
+  # The rendered configuration holds the throwaway secrets: it is never kept.
+  rm -rf "$dir"
+  [ "$ok" = 1 ] || die "isolated preflight did not pass; nothing was started, stopped or removed"
 }
 
 need_tools() {
@@ -59,6 +126,11 @@ env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1; }
 
 ensure_config() {
   umask 077
+  if [ "$ISOLATED" = 1 ]; then
+    mkdir -p "$FIXTURES"
+    validate_config
+    return 0
+  fi
   mkdir -p "$STATE" "$FIXTURES"
   chmod 700 "$STATE"
   if [ ! -f "$ENV_FILE" ]; then
@@ -237,7 +309,7 @@ prompt_password() {
 
 seed_fixture() {
   local state
-  state="$(compose run --rm -T -e BUTLER_MVP01_OWNER_PASSWORD migrate python - check < scripts/mvp01-owner-fixtures.py | tail -n 1)"
+  state="$(compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD migrate python - check < scripts/mvp01-owner-fixtures.py | tail -n 1)"
   case "$state" in
     "owner=exists peer=exists agenda_tasks=2 calendar_sources=1") say "fixture: already seeded (idempotent)"; return 0 ;;
   esac
@@ -245,7 +317,7 @@ seed_fixture() {
   prompt_password
   BUTLER_MVP01_PEER_PASSWORD="$(secret)"
   export BUTLER_MVP01_PEER_PASSWORD
-  compose run --rm -T -e BUTLER_MVP01_OWNER_PASSWORD -e BUTLER_MVP01_PEER_PASSWORD migrate python - provision < scripts/mvp01-owner-fixtures.py
+  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" -e BUTLER_MVP01_OWNER_PASSWORD -e BUTLER_MVP01_PEER_PASSWORD migrate python - provision < scripts/mvp01-owner-fixtures.py
   BUTLER_MVP01_OWNER_PASSWORD="$BUTLER_MVP01_OWNER_PASSWORD" BUTLER_MVP01_PEER_PASSWORD="$BUTLER_MVP01_PEER_PASSWORD" \
     python3 scripts/mvp01-owner-seed.py "$ORIGIN" "$CA_FILE"
   unset BUTLER_MVP01_OWNER_PASSWORD BUTLER_MVP01_PEER_PASSWORD
@@ -312,12 +384,19 @@ Stop (keeps data and certificate): bash scripts/mvp01-owner.sh stop     Destruct
 GUIDE
 }
 
+print_isolated_summary() {
+  say "[mvp01-owner] isolated synthetic copy ${PROJECT} (database ${DATABASE}) is up."
+  say "URL: ${ORIGIN}/   public CA: ${CA_FILE}   installed: $(cat "$REV_FILE")"
+  say "No reset or stop is offered in isolated mode. This is not verification or acceptance."
+}
+
 cmd_start() {
   need_tools
   ensure_config
-  preflight
+  if [ "$ISOLATED" = 1 ]; then isolated_preflight; else preflight; fi
   install_fixture
   revision_line > "$REV_FILE"
+  [ "$ISOLATED" = 0 ] || binding_line > "$BINDING"
   say "[mvp01-owner] building and starting ${PROJECT} (images are built from this checkout; rebuild after edits)"
   compose up -d --build --wait --wait-timeout 300
   outage_apply_model
@@ -325,7 +404,7 @@ cmd_start() {
   wait_ca
   verify_tls
   seed_fixture
-  print_guide
+  if [ "$ISOLATED" = 1 ]; then print_isolated_summary; else print_guide; fi
 }
 
 cmd_rebuild() {
@@ -392,8 +471,8 @@ cmd_status() {
   compose ps --format 'table {{.Service}}\t{{.Status}}' || true
   say "fixture     : ${EML} sha256 $(shasum -a 256 "$EML" 2>/dev/null | cut -d' ' -f1) (expected ${EXPECTED_SHA})"
   [ -f "$CA_FILE" ] && say "public CA   : ${CA_FILE} $(openssl x509 -in "$CA_FILE" -noout -fingerprint -sha256 | sed 's/^.*=//')"
-  compose run --rm -T migrate python - identity < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
-  compose run --rm -T migrate python - check < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
+  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - identity < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
+  compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - check < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || true
   say "ledger      : $(compose exec -T filing_worker python -m app.synthetic_ledger status 2>/dev/null || echo unavailable)"
   local model_state
   model_state="$(compose ps --status running --services 2>/dev/null | grep -c '^synthetic_answer_model$' || true)"
@@ -401,7 +480,7 @@ cmd_status() {
   local pdf_state
   pdf_state="$(compose ps --status running --services 2>/dev/null | grep -c '^pdf_worker$' || true)"
   if [ -f "$PDF_STOPPED_FLAG" ]; then say "pdf worker  : STOPPED by you (flag kept across start/rebuild/restart). PDF extraction and OCR report 'unavailable'; the original is kept. 'pdf-worker start' repairs it. $([ "$pdf_state" = 0 ] || echo 'NOTE: it is running although the flag is set.')"; else say "pdf worker  : $([ "$pdf_state" = 0 ] && echo 'NOT RUNNING (unexpected; run restart)' || echo 'running') (real Poppler/Tesseract on synthetic bytes; default Docker seccomp plus an in-process guard, not verified confinement)"; fi
-  say "calendar    : $(compose run --rm -T migrate python - calendar < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || echo unavailable)"
+  say "calendar    : $(compose run --rm -T -e "BUTLER_MVP01_EXPECTED_DATABASE=$DATABASE" migrate python - calendar < scripts/mvp01-owner-fixtures.py 2>/dev/null | tail -n 1 || echo unavailable)"
 }
 
 cmd_outage() {
@@ -511,6 +590,10 @@ cmd_reset() {
   rm -rf "$STATE"
   say "[mvp01-owner] reset complete. Remove the old CA fingerprint from your keychain yourself if you imported it."
 }
+
+if [ -n "${BUTLER_MVP01_ISOLATED_ENV_FILE+x}" ] || [ -n "${BUTLER_MVP01_ISOLATED_PROJECT+x}" ]; then
+  isolated_setup "$@"
+fi
 
 case "${1:-}" in
   start) cmd_start ;;
