@@ -116,4 +116,20 @@ Fixtures (synthetic, generated deterministically by `scripts/mvp01-owner-fixture
 
 **Stated limits.** Real Poppler/Tesseract on synthetic bytes; OCR accuracy is not claimed and one scan on one setup was observed. Seccomp: default Docker profile plus an in-process guard, not verified confinement for this stack. Filing is metadata-only; the PDF bytes live in the application database only. Restart evidence is container restart and SIGKILL of the application, workers and the PDF worker; no host reboot. A scan has at most 2 OCR pages; handwriting, photos, several attachments and HTML mail are not supported.
 
+### Duplicate import checklist
+
+Scope: duplicate import of `invoice-pdf.eml` only (fixture SHA-256 `1a9da9a9540a78f1772af19550b5c92038e14c03b7077e0b6eb9fd298e416680`).
+
+- [ ] Confirm the fixture SHA-256 matches the value above before importing.
+- [ ] Record the exact revision under test: `______`
+- [ ] Run `bash scripts/mvp01-owner.sh rebuild`, then `status`. Confirm `pdf worker : running` and record the baseline ledger counts: `______`. Stop if either check is unavailable.
+- [ ] Sign in once.
+- [ ] Documents → *Import forwarded email…* → `invoice-pdf.eml`. Enter `MVP-01 paper invoice (text PDF)` as the document title. Expected: **Attachment imported unreviewed.** Record the outcome: `______`
+- [ ] Import `invoice-pdf.eml` a second time. Expected: **Exact email already imported**. Record the exact wording shown: `______`
+- [ ] In the documents list, count rows titled `MVP-01 paper invoice (text PDF)`. Expected: 1, with the badge **Text extracted**. Record: `______`
+- [ ] Run `status` again. Expected: ledger counts unchanged from baseline, because nothing was filed. Record: `______`
+- [ ] Record any other observation: `______`
+
+**Mismatch rule:** if the first import does not show **Attachment imported unreviewed**, if the second import does not show **Exact email already imported**, if more than one matching document appears, if the badge is not **Text extracted**, or if the ledger counts change, stop here. Do not continue or retry. Report the observed output and the revision recorded above.
+
 The live checker (`scripts/mvp01-owner-check.py paper-journey|paper-verify|paper-worker-down|paper-repaired|paper-peer|paper-hostile-import`) and the browser spec `frontend/e2e/mvp01-paper.spec.ts` are agent evidence only; they run on a disposable copy, not on your stack, and are not your acceptance.
