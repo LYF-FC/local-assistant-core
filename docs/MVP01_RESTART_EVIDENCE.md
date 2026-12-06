@@ -22,7 +22,7 @@ This page is a recording checklist. It is **not** acceptance, not a test result,
   - `invoice-pdf.eml`: `1a9da9a9540a78f1772af19550b5c92038e14c03b7077e0b6eb9fd298e416680`
   - `invoice-scan.eml`: `8847cd9921927af49514285bef440bf0e65b333d3c08088376422a171f3a15af`
 - [ ] Mac kept awake for the whole run.
-- [ ] Sign-in budget: at most 3 on this stack (limit 5 per account per 15 minutes; never cleared). Previous sign-in attempts on this stack, including failed ones, count toward this limit. Log each sign-in: used __ / 3.
+- [ ] Sign-in budget: at most 3 on the rehearsal, including sign-ins for verification. Log each sign-in and stop if it is refused.
 - [ ] PostgreSQL baseline: `docker compose -p local-assistant-core-mvp01-owner ps -q postgres`, then `docker inspect --format '{{.Id}} {{.State.StartedAt}}' <id>`. Record: ____.
 
 ## 2. Fresh disposable start
@@ -45,7 +45,7 @@ This page is a recording checklist. It is **not** acceptance, not a test result,
 | `MVP01-2026-003` (text PDF) | | | | | | | | |
 | `MVP01-2026-004` (scan) | | | | | | | | |
 
-- [ ] Scan: compare the extracted text with the original (**View original pages**). Do not confirm a misread value. Confirm only the fields you have verified in the original. Leave the Total **Unknown**. Record any invoice number or other field you cannot verify in the original as **Unknown**. If a destination is required and no plan can be suggested, use the supported manual destination described in the linked rehearsal guide.
+- [ ] Follow the linked guide’s review and plan steps for each synthetic document. Record the fields shown as Unknown and the plan that was approved. If either plan cannot be approved, record the discrepancy and stop before the restarts.
 - [ ] Plan: approve **the plan only**. Nothing is filed yet.
 - [ ] Request filing with both acknowledgements. Confirm Pending → Filed.
 - [ ] Filing history per filing: `requested` → `attempted` → `filed`. Record the filing ID and history exactly as shown.
