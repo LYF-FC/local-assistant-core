@@ -78,6 +78,19 @@ def check(root: Path = ROOT) -> list[str]:
         errors.append("Caddy must use the fixed trusted app-network address")
     if compose["networks"]["app"].get("ipam", {}).get("config") != [{"subnet": "172.29.243.0/28", "ip_range": "172.29.243.8/29"}]:
         errors.append("Proxy app network must use the isolated reviewed subnet")
+    drafting = yaml.safe_load((root / "infra/core/invoice-drafts.override.yml").read_text())
+    networks, services = drafting["networks"], drafting["services"]
+    relay = services.get("invoice_model_relay", {})
+    if services["api"].get("networks") != ["invoice_model"] or networks.get("invoice_model") != {"internal": True}:
+        errors.append("invoice drafting may add only its internal network to the API")
+    if any("ports" in config or "network_mode" in config for config in services.values()):
+        errors.append("invoice drafting must publish no port and share no network namespace")
+    if relay.get("profiles") != ["invoice-drafts"] or set(relay.get("networks", {})) != {"invoice_model", "invoice_model_host"}:
+        errors.append("invoice model relay must stay opt-in on its two dedicated networks")
+    if not relay.get("read_only") or relay.get("cap_drop") != ["ALL"] or "volumes" in relay:
+        errors.append("invoice model relay: read-only root, dropped capabilities and no volumes required")
+    for name, path in ((n, p) for p in (root / "infra/core").glob("*.yml") for n, c in (yaml.safe_load(p.read_text()).get("services") or {}).items() if n != "invoice_model_relay" and "invoice_model_host" in (c.get("networks") or [])):
+        errors.append(f"{path.name}: {name} must not join the invoice model host network")
     # Scan only source-controlled candidates; runtime environments are intentionally excluded.
     import subprocess
     paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=root, text=True).splitlines()

@@ -96,7 +96,7 @@ def test_labeled_languages(auth_client, text, field, value):
 def test_ambiguity_bounds_and_unsupported_formats(auth_client):
     h = signin(auth_client)
     text = (
-        "Total: 1,234.56\nCurrency: $\nInvoice date: 01/02/26\n"
+        "Total: 1,234\nCurrency: $\nInvoice date: 01/02/26\n"
         + "\n".join(f"Issuer: Synthetic {i}" for i in range(5))
         + "\n"
         + "x" * 257
@@ -314,3 +314,103 @@ def test_duplicate_pages_and_same_number_different_issuer(auth_client):
         decisions=decisions(issuer={"state": "confirmed", "value": "Different Vendor", "line": 1}),
     )
     assert not call(auth_client, h, different, "duplicates").json()["items"]
+
+
+def extracted(text):
+    from types import SimpleNamespace
+
+    source = SimpleNamespace(content_text=text, revision=1, sha256="a" * 64, extraction_json=None)
+    return invoice_fields.prepare(source)["candidates"]
+
+
+@pytest.mark.parametrize(
+    "line,field,value",
+    [
+        ("Seller: Synthetic Vendor", "issuer", "Synthetic Vendor"),
+        ("Invoice #: SYN-7", "invoice_number", "SYN-7"),
+        ("Invoice No.: SYN-7", "invoice_number", "SYN-7"),
+        ("  INVOICE   NUMBER : SYN-7", "invoice_number", "SYN-7"),
+        ("Facture Nº : SYN-7", "invoice_number", "SYN-7"),
+        ("Date of issue: 30 November 2026", "issued_on", "2026-11-30"),
+        ("Issue date: Nov. 3, 2026", "issued_on", "2026-11-03"),
+        ("Date d’émission : 1er décembre 2026", "issued_on", "2026-12-01"),
+        ("Fecha de emisión: 3 de noviembre de 2026", "issued_on", "2026-11-03"),
+        ("Invoice date: 30-Nov-2026", "issued_on", "2026-11-30"),
+        ("Due date: 30/11/2026", "due_on", "2026-11-30"),
+        ("Due date: 11/30/2026", "due_on", "2026-11-30"),
+        ("Due date: 05.05.2026", "due_on", "2026-05-05"),
+        ("Payment due date: 2026/12/04", "due_on", "2026-12-04"),
+        ("Total: €1,234.56", "total", "1234.56"),
+        ("Total TTC : 1 234,56 €", "total", "1234.56"),
+        ("Grand total: EUR 1.234,56", "total", "1234.56"),
+        ("Amount due: $12.00", "total", "12.00"),
+        ("Total due: 1'234.50 CHF", "total", "1234.50"),
+        ("Net à payer: -12,50 €", "total", "-12.50"),
+        ("Total: -£0.00", "total", "0.00"),
+        ("Invoice currency: gbp", "currency", "GBP"),
+    ],
+)
+def test_ordinary_labels_and_formats_keep_the_exact_line(line, field, value):
+    found = extracted("Synthetic heading\n" + line)
+    assert [(c["value"], c["issue"]) for c in found[field]] == [(value, None)]
+    assert found[field][0]["evidence"] == {"line": 2, "quote": line, "pages": []}
+    assert not any(found[other] for other in invoice_fields.FIELDS if other != field)
+
+
+@pytest.mark.parametrize(
+    "line,field",
+    [
+        ("Due date: 01/02/2026", "due_on"),
+        ("Due date: 30/11/26", "due_on"),
+        ("Due date: 30/11-2026", "due_on"),
+        ("Due date: 31 November 2026", "due_on"),
+        ("Due date: 30 Brumaire 2026", "due_on"),
+        ("Due date: upon receipt", "due_on"),
+        ("Total: 1,234", "total"),
+        ("Total: 1,234,56", "total"),
+        ("Total: 1,23.45", "total"),
+        ("Total: 1.234 567,00", "total"),
+        ("Total: 2   150,00", "total"),
+        ("Total: 12.00 / 14.40", "total"),
+        ("Total: €12.00 EUR", "total"),
+        ("Total: -€-12.00", "total"),
+        ("Total: (12.00)", "total"),
+        ("Total: 1,000,000,000.00", "total"),
+        ("Total: 012.00", "total"),
+        ("Total: 12.00 paid", "total"),
+        ("Currency: €", "currency"),
+        ("Invoice number: SYN-7   Date: 2026-11-01", "invoice_number"),
+    ],
+)
+def test_unclear_formats_stay_manual(line, field):
+    assert [(c["value"], c["issue"]) for c in extracted(line)[field]] == [
+        (None, "unsupported_format")
+    ]
+
+
+def test_unlisted_labels_offer_nothing_and_repeated_totals_stay_visible():
+    found = extracted(
+        "From: sender@example.invalid\nDate: 2026-11-01\nSubtotal: 10.00\nTotal HT: 10,00\n"
+        "VAT total: 2.00\nTotal 12.00\nInvoice: SYN-7"
+    )
+    assert not any(found.values())
+    found = extracted("Total: 12.00\nAmount due: 0.00")
+    assert [(c["value"], c["evidence"]["line"]) for c in found["total"]] == [
+        ("12.00", 1),
+        ("0.00", 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"total": {"state": "confirmed", "value": "€123.45", "line": 5}},
+        {"total": {"state": "confirmed", "value": "1,234.56", "line": 5}},
+        {"issued_on": {"state": "confirmed", "value": "30/11/2026", "line": 3}},
+    ],
+)
+def test_human_decisions_keep_the_strict_input_formats(auth_client, change):
+    h = signin(auth_client)
+    doc = source(auth_client, h)
+    p = prepare(auth_client, h, doc)
+    assert call(auth_client, h, doc, "review", p, decisions=decisions(**change)).status_code == 422

@@ -7,6 +7,9 @@ COPY src /app/src
 # Off unless a disposable synthetic build asks for the spec 081 one-screen invoice prototype ("1").
 ARG VITE_BUTLER_INVOICE_PROTOTYPE=""
 ENV VITE_BUTLER_INVOICE_PROTOTYPE=$VITE_BUTLER_INVOICE_PROTOTYPE
+# Off unless that prototype build also asks for spec 082 local drafting ("1"); the API stays disabled by default.
+ARG VITE_BUTLER_INVOICE_LOCAL_DRAFT=""
+ENV VITE_BUTLER_INVOICE_LOCAL_DRAFT=$VITE_BUTLER_INVOICE_LOCAL_DRAFT
 RUN npm run build
 FROM nginx:1.31-alpine
 COPY --from=build /app/dist /usr/share/nginx/html

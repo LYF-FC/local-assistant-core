@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document } from "./documents-api";
-import { completeDecisions, destinationProblem, DraftRejected, parseDraft, proposeDestination, sampleDraft, type DraftRequest } from "./invoice-draft";
+import { completeDecisions, destinationProblem, DraftRejected, draftRefusal, localDraftSetup, parseDraft, proposeDestination, sampleDraft, type DraftRequest } from "./invoice-draft";
 import { fields, type Data } from "./invoices-api";
 
 const id = "11111111-1111-4111-8111-111111111111", sha = "a".repeat(64);
@@ -55,6 +55,29 @@ describe("one-screen prototype drafts", () => {
     expect(proposeDestination({ issuer: { state: "unknown", value: null } }, doc).folder).toBe("invoices/manual");
     expect(destinationProblem({ folder: "invoices/manual", filename: "a.pdf" }, doc)).toBeNull();
     for (const d of [{ folder: "/invoices/x", filename: "a.pdf" }, { folder: "invoices/..", filename: "a.pdf" }, { folder: "invoices/x", filename: "a.txt" }, { folder: "invoices/x", filename: "a..pdf" }]) expect(destinationProblem(d, doc)).toBeTruthy();
+  });
+  it("asks the local endpoint for the exact revisions and refuses authority or unbound suggestions", async () => {
+    const reply = (change: object = {}) => ({ ...answer(), schema_version: 1, scope: "household_shared", status: "drafted", model_invoked: true, execution_allowed: false, ...change });
+    const send = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(reply())));
+    vi.stubGlobal("fetch", send);
+    const setup = localDraftSetup("household_shared", "synthetic-csrf"), signal = new AbortController().signal;
+    const raw = await setup.provider(request, signal);
+    expect(setup.local).toBe(true);
+    expect(send.mock.calls[0][0]).toBe(`/api/v1/invoices/${id}/draft`);
+    expect(JSON.parse(send.mock.calls[0][1].body as string)).toEqual({ scope: "household_shared", expected_document_revision: 2, expected_review_revision: 3 });
+    expect(parseDraft(raw, request, current).total?.value).toBe("12.00");
+    expect(draftRefusal(raw)).toBeNull();
+    for (const [status, refusal] of [["abstained", "abstained"], ["disabled", "disabled"], ["no_candidates", "nothing"], ["unavailable", "model"], ["invalid", "invalid"]]) {
+      send.mockResolvedValueOnce(new Response(JSON.stringify(reply({ status, suggestions: {} }))));
+      expect(draftRefusal(await setup.provider(request, signal))).toBe(refusal);
+    }
+    for (const bad of [{ execution_allowed: true }, { status: "prepared" }, { status: "abstained" }, { suggestions: {} }, { scope: "member_a_private" }, { document_id: sha }]) {
+      send.mockResolvedValueOnce(new Response(JSON.stringify(reply(bad))));
+      await expect(setup.provider(request, signal)).rejects.toThrow("Invalid invoice response");
+    }
+    send.mockResolvedValueOnce(new Response("{}", { status: 409 }));
+    await expect(setup.provider(request, signal)).rejects.toMatchObject({ status: 409 });
+    vi.unstubAllGlobals();
   });
   it("never completes a review with an undecided or ungrounded field", () => {
     const all = Object.fromEntries(fields.map(f => [f, { state: "unknown" as const, value: null, line: null, note: "" }]));
