@@ -23,7 +23,6 @@ This page is a recording checklist. It is **not** acceptance, not a test result,
   - `invoice-scan.eml`: `8847cd9921927af49514285bef440bf0e65b333d3c08088376422a171f3a15af`
 - [ ] Mac kept awake for the whole run.
 - [ ] Sign-in budget: at most 3 on the rehearsal, including sign-ins for verification. Log each sign-in and stop if it is refused.
-- [ ] PostgreSQL baseline: `docker compose -p local-assistant-core-mvp01-owner ps -q postgres`, then `docker inspect --format '{{.Id}} {{.State.StartedAt}}' <id>`. Record: ____.
 
 ## 2. Fresh disposable start
 
@@ -31,6 +30,7 @@ This page is a recording checklist. It is **not** acceptance, not a test result,
 - [ ] If startup reports an existing stack, a fixed subnet or a port conflict: stop and record it. Leave other stacks and their data intact.
 - [ ] `bash scripts/mvp01-owner.sh status` shows `pdf worker : running`.
 - [ ] Compare the CA fingerprint printed by the script with the one you imported. Do not bypass a warning.
+- [ ] Record the running PostgreSQL container ID and start time as the baseline. Run `docker ps --filter label=com.docker.compose.project=local-assistant-core-mvp01-owner --filter label=com.docker.compose.service=postgres --format '{{.ID}}'`. Require exactly one ID. Then run `docker inspect --format '{{.Id}} {{.State.StartedAt}}' <id>`. Record: ____.
 
 ## 3. Baseline (before any restart)
 
