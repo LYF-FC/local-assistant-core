@@ -17,9 +17,11 @@ class Values(Scoped):
     source_reference: str = Field(min_length=1, max_length=512)
     timezone: str = Field(min_length=1, max_length=64)
     local_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-    frequency: Literal["daily", "weekly"]
+    frequency: Literal["daily", "weekly", "monthly"]
     interval: int = Field(strict=True, ge=1, le=4)
     weekdays: list[int] = Field(default_factory=list, max_length=7)
+    month_days: list[int] = Field(default_factory=list, max_length=31)
+    exceptions: list[date] = Field(default_factory=list, max_length=366)
     starts_on: date
     ends_on: date
     remind: bool = Field(strict=True)
@@ -44,12 +46,41 @@ class Values(Scoped):
             raise ValueError("Distinct ISO weekdays required")
         return sorted(value)
 
+    @field_validator("month_days", mode="before")
+    @classmethod
+    def days_of_month(cls, value):
+        if (
+            not isinstance(value, list)
+            or any(type(x) is not int or not 1 <= x <= 31 for x in value)
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError("Distinct days of month required")
+        return sorted(value)
+
+    @field_validator("exceptions", mode="before")
+    @classmethod
+    def excluded(cls, value):
+        if not isinstance(value, list) or len(value) > 366:
+            raise ValueError("Bounded exception date list required")
+        return [date_only(x) for x in value]
+
+    @field_validator("exceptions")
+    @classmethod
+    def distinct_excluded(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Distinct exception dates required")
+        return sorted(value)
+
     @model_validator(mode="after")
     def valid_rule(self):
         if not 0 <= (self.ends_on - self.starts_on).days <= 365:
             raise ValueError("Finite rule of at most 366 days required")
         if (self.frequency == "weekly") != bool(self.weekdays):
             raise ValueError("Weekdays are required only for weekly rules")
+        if (self.frequency == "monthly") != bool(self.month_days):
+            raise ValueError("Month days are required only for monthly rules")
+        if any(not self.starts_on <= day <= self.ends_on for day in self.exceptions):
+            raise ValueError("Exception dates must fall within the rule dates")
         return self
 
 
@@ -108,24 +139,30 @@ def local_instant(day, clock, timezone):
     return min(valid) if valid else None
 
 
+def eligible(values, day):
+    """Match one local date; a month without a selected day has no substitute."""
+    if day in values.exceptions:
+        return False
+    start = values.starts_on
+    if values.frequency == "daily":
+        return (day - start).days % values.interval == 0
+    if values.frequency == "weekly":
+        monday = start - timedelta(days=start.weekday())
+        weeks = (day - monday).days // 7
+        return weeks % values.interval == 0 and day.isoweekday() in values.weekdays
+    months = (day.year - start.year) * 12 + day.month - start.month
+    return months % values.interval == 0 and day.day in values.month_days
+
+
 def resolve(values, now, *, resumed=False):
     z = ZoneInfo(values.timezone)
     today = now.astimezone(z).date()
     if values.starts_on < today and not resumed:
         raise ValueError("Start date must be today or later")
-    monday = values.starts_on - timedelta(days=values.starts_on.weekday())
     plan = []
     for offset in range((values.ends_on - values.starts_on).days + 1):
         day = values.starts_on + timedelta(days=offset)
-        eligible = (
-            offset % values.interval == 0
-            if values.frequency == "daily"
-            else (
-                ((day - monday).days // 7) % values.interval == 0
-                and day.isoweekday() in values.weekdays
-            )
-        )
-        if not eligible or day < today:
+        if day < today or not eligible(values, day):
             continue
         instant = local_instant(day, values.local_time, values.timezone)
         if instant is not None and instant <= now:

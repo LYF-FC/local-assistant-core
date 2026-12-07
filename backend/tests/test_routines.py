@@ -41,6 +41,8 @@ def values(**changes):
         "frequency": "daily",
         "interval": 1,
         "weekdays": [],
+        "month_days": [],
+        "exceptions": [],
         "starts_on": "2026-11-09",
         "ends_on": "2026-11-12",
         "remind": True,
@@ -199,6 +201,25 @@ def test_correction_cancels_previous_reminders_and_local_date_never_duplicates(
         {"scope": "technical_admin"},
         {"title": " "},
         {"starts_on": 0},
+        {"frequency": "yearly"},
+        {"frequency": "monthly"},
+        {"month_days": [1]},
+        {"frequency": "monthly", "month_days": [1], "weekdays": [1]},
+        {"frequency": "weekly", "weekdays": [1], "month_days": [1]},
+        {"frequency": "monthly", "month_days": [0]},
+        {"frequency": "monthly", "month_days": [-1]},
+        {"frequency": "monthly", "month_days": [32]},
+        {"frequency": "monthly", "month_days": [True]},
+        {"frequency": "monthly", "month_days": ["9"]},
+        {"frequency": "monthly", "month_days": [9, 9]},
+        {"exceptions": None},
+        {"exceptions": [0]},
+        {"exceptions": ["2026-11-09T00:00"]},
+        {"exceptions": ["2026-11-31"]},
+        {"exceptions": ["2026-11-08"]},
+        {"exceptions": ["2026-11-13"]},
+        {"exceptions": ["2026-11-10", "2026-11-10"]},
+        {"exceptions": ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12"]},
     ],
 )
 def test_invalid_rules_are_sanitized(auth_client, clock, change):
@@ -370,3 +391,136 @@ def test_future_dst_gap_is_not_reserved_before_a_schedule_correction(
                 .order_by(RoutineOccurrence.local_date)
             )
         ) == ["2026-03-28", "2026-03-29"]
+
+
+def days(now=BASE, **changes):
+    return [p["day"] for p in contract.resolve(contract.Values(**values(**changes)), now)["plan"]]
+
+
+def monthly(month_days, **changes):
+    return {"frequency": "monthly", "month_days": month_days, **changes}
+
+
+def test_monthly_short_months_are_skipped_never_clamped():
+    year = {"starts_on": "2027-01-01", "ends_on": "2027-12-31"}
+    assert days(**monthly([31], **year)) == [
+        f"2027-{month:02}-31" for month in (1, 3, 5, 7, 8, 10, 12)
+    ]
+    assert days(**monthly([30], **year)) == [
+        f"2027-{month:02}-30" for month in range(1, 13) if month != 2
+    ]
+    window = {"starts_on": "2027-02-01", "ends_on": "2027-03-31"}
+    assert days(**monthly([29, 28], **window)) == ["2027-02-28", "2027-03-28", "2027-03-29"]
+    leap = {"starts_on": "2028-02-01", "ends_on": "2028-03-01"}
+    assert days(**monthly([29], **leap)) == ["2028-02-29"]
+    with pytest.raises(ValueError):
+        days(**monthly([30], starts_on="2027-02-01", ends_on="2027-02-28"))
+
+
+def test_monthly_interval_is_anchored_on_the_start_month():
+    rule = monthly([5, 20], interval=3, starts_on="2026-11-10", ends_on="2027-08-31")
+    assert days(**rule) == [
+        "2026-11-20",
+        "2027-02-05",
+        "2027-02-20",
+        "2027-05-05",
+        "2027-05-20",
+        "2027-08-05",
+        "2027-08-20",
+    ]
+    # A later resume keeps the original alignment and drops elapsed dates.
+    resumed = contract.resolve(
+        contract.Values(**values(**rule)), datetime(2027, 3, 1, tzinfo=UTC), resumed=True
+    )
+    assert resumed["plan"][0]["day"] == "2027-05-05"
+
+
+@pytest.mark.parametrize(
+    "rule,expected",
+    [
+        ({}, ["2026-11-09", "2026-11-11", "2026-11-12"]),
+        (
+            {"frequency": "weekly", "weekdays": [1, 2, 3], "ends_on": "2026-11-17"},
+            ["2026-11-09", "2026-11-11", "2026-11-16", "2026-11-17"],
+        ),
+        (
+            {"frequency": "monthly", "month_days": [10, 11], "ends_on": "2026-12-10"},
+            ["2026-11-11", "2026-12-10"],
+        ),
+    ],
+)
+def test_exception_dates_are_removed_from_every_frequency(rule, expected):
+    assert days(**{**rule, "exceptions": ["2026-11-10"]}) == expected
+
+
+def test_rule_lists_are_normalized():
+    rule = contract.Values(
+        **values(**monthly([12, 9], exceptions=["2026-11-11", "2026-11-10"]))
+    ).model_dump(mode="json")
+    assert rule["month_days"] == [9, 12]
+    assert rule["exceptions"] == ["2026-11-10", "2026-11-11"]
+
+
+def test_monthly_generation_latest_only_correction_resume_and_forget(
+    auth_client, auth_store, clock
+):
+    h = signin(auth_client)
+    rule = monthly([9, 31], ends_on="2027-03-31", exceptions=["2026-12-31"])
+    row = create(auth_client, h, **rule).json()
+    assert [p["day"] for p in row["data"]["plan"]][:4] == [
+        "2026-11-09",
+        "2026-12-09",
+        "2027-01-09",
+        "2027-01-31",
+    ]
+    # Worker was down: older monthly slots are missed, only the one within 24h is created.
+    clock[0] = datetime(2027, 1, 9, 10, tzinfo=UTC)
+    assert routine_worker.run_once(auth_store)["generated"] == 1
+    assert routine_worker.run_once(auth_store)["generated"] == 0
+    h = signin(auth_client)
+    row = read(auth_client, h, row)
+    receipts = call(auth_client, h, row, "occurrences").json()["occurrences"]["items"]
+    assert [(r["local_date"], r["outcome"]) for r in receipts] == [
+        ("2026-11-09", "missed"),
+        ("2026-12-09", "missed"),
+        ("2027-01-09", "created"),
+    ]
+    row = call(auth_client, h, row, "action", action="pause").json()
+    row = call(auth_client, h, row, "action", action="resume").json()
+    assert row["data"]["values"]["month_days"] == [9, 31]
+    assert row["data"]["values"]["exceptions"] == ["2026-12-31"]
+    assert row["data"]["plan"][0]["day"] == "2027-01-31"
+    row = call(
+        auth_client,
+        h,
+        row,
+        "correct",
+        **monthly([31], starts_on="2027-01-09", ends_on="2027-03-31", exceptions=["2027-01-31"]),
+    ).json()
+    assert [p["day"] for p in row["data"]["plan"]] == ["2027-03-31"]
+    # More than 24h late is recorded missed, as for daily and weekly rules.
+    clock[0] = datetime(2027, 4, 2, tzinfo=UTC)
+    assert routine_worker.run_once(auth_store)["generated"] == 0
+    h = signin(auth_client)
+    row = read(auth_client, h, row)
+    assert row["state"] == "finished"
+    row = call(auth_client, h, row, "action", action="forget").json()
+    assert row["state"] == "forgotten" and row["data"] is None
+
+
+def test_resume_accepts_plan_saved_before_spec_086(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    row = create(auth_client, h).json()
+    row = call(auth_client, h, row, "action", action="pause").json()
+    with auth_store.begin() as db:
+        stored = db.get(Routine, UUID(row["id"]))
+        old = {
+            k: v for k, v in stored.data["values"].items() if k not in {"month_days", "exceptions"}
+        }
+        stored.data = {**stored.data, "values": old}
+        stored.changes += 1
+        stored.revision += 1
+        row["revision"] = stored.revision
+    resumed = call(auth_client, h, row, "action", action="resume")
+    assert resumed.status_code == 200
+    assert resumed.json()["data"]["values"]["exceptions"] == []
