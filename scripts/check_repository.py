@@ -1,4 +1,5 @@
 """Offline repository invariants. Not a substitute for a full secret scanner."""
+
 import json
 import re
 from pathlib import Path
@@ -13,41 +14,109 @@ LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")
 
 
 class ComposeLoader(yaml.SafeLoader):
-    """SafeLoader that also reads Compose's ``!override`` and ``!reset``. Other tags still raise."""
+    """SafeLoader plus Compose's ``!override`` on a list. Use through ``load_compose``."""
 
 
-def _override(loader, node):
-    # The value replaces the base one: read it with its normal YAML type, so the rules still see it.
-    if isinstance(node, yaml.MappingNode):
-        return loader.construct_mapping(node, deep=True)
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node, deep=True)
-    plain = (node.style is None, node.style is not None)
-    tag = loader.resolve(yaml.ScalarNode, node.value, plain)
-    return loader.construct_object(yaml.ScalarNode(tag, node.value, style=node.style))
+ComposeLoader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node, deep=True))
 
 
-# Compose removes a reset value whatever is written after the tag, so it must not satisfy a rule.
-ComposeLoader.add_constructor("!override", _override)
-ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+def load_compose(text, *, allow_override=True):
+    """Read a Compose file, refusing whatever PyYAML and Compose might read differently.
 
-
-def load_compose(text):
+    No merge key anywhere, and no tag except ``!override`` on a list. The files that carry security
+    rules allow no tag at all. This is checked on the parser events because the loader itself
+    silently ignores a tag on a merged value.
+    """
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        tag = getattr(event, "tag", None)
+        allowed = allow_override and tag == "!override" and isinstance(event, yaml.SequenceStartEvent)
+        merge = isinstance(event, yaml.ScalarEvent) and event.value == "<<"
+        if merge or (tag is not None and not allowed):
+            problem = "merge key" if merge else f"tag {tag}"
+            raise yaml.MarkedYAMLError(problem=f"{problem} is not allowed here", problem_mark=event.start_mark)
     return yaml.load(text, Loader=ComposeLoader)
 
 
+def load_rules(text):
+    return load_compose(text, allow_override=False)
+
+
+# The whole drafting profile is pinned, values and types. Changing anything in it, adding a setting
+# included, fails until the same change is made and reviewed here.
+_DRAFT_PIN = {
+    "BUTLER_INVOICE_DRAFTS_ENABLED": "${BUTLER_INVOICE_DRAFTS_ENABLED:-false}",
+    "BUTLER_INVOICE_DRAFT_MODEL": "${BUTLER_INVOICE_DRAFT_MODEL:-}",
+    "BUTLER_INVOICE_DRAFT_DIGEST": "${BUTLER_INVOICE_DRAFT_DIGEST:-}",
+}
+DRAFTING_PROFILE = {
+    "services": {
+        "api": {
+            "environment": {**_DRAFT_PIN, "BUTLER_INVOICE_DRAFT_URL": "http://invoice-model-relay:11434"},
+            "networks": ["invoice_model"],
+        },
+        "invoice_model_relay": {
+            "profiles": ["invoice-drafts"],
+            "build": {"context": "../../backend", "dockerfile": "Dockerfile"},
+            "restart": "unless-stopped",
+            "command": ["python", "-m", "app.invoice_model_relay"],
+            "environment": _DRAFT_PIN,
+            "extra_hosts": ["host.docker.internal:host-gateway"],
+            "networks": {"invoice_model": {"aliases": ["invoice-model-relay"]}, "invoice_model_host": {}},
+            "read_only": True,
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "pids_limit": 32,
+            "mem_limit": "128m",
+        },
+        "web": {
+            "build": {
+                "args": {
+                    "VITE_BUTLER_INVOICE_PROTOTYPE": "${VITE_BUTLER_INVOICE_PROTOTYPE:-}",
+                    "VITE_BUTLER_INVOICE_LOCAL_DRAFT": "${VITE_BUTLER_INVOICE_LOCAL_DRAFT:-}",
+                }
+            }
+        },
+    },
+    "networks": {"invoice_model": {"internal": True}, "invoice_model_host": {"internal": False}},
+}
+MODEL_NETWORKS = set(DRAFTING_PROFILE["networks"])
+
+
 def drafting_errors(drafting):
+    def canonical(value):  # JSON keeps true, 1 and "true" apart; == does not
+        return json.dumps(value, sort_keys=True, default=repr)
+
+    if canonical(drafting) == canonical(DRAFTING_PROFILE):
+        return []
+    services = drafting.get("services") or {}
+    differs = sorted(
+        str(name)
+        for name in set(services) | set(DRAFTING_PROFILE["services"])
+        if canonical(services.get(name)) != canonical(DRAFTING_PROFILE["services"].get(name))
+    )
+    return [f"invoice drafting profile differs from the reviewed one (services: {differs or 'none; other sections'})"]
+
+
+def scan_errors(name, document):
+    """Rules for every Compose file: only the drafting profile may touch the relay or the model networks."""
     errors = []
-    networks, services = drafting["networks"], drafting["services"]
-    relay = services.get("invoice_model_relay", {})
-    if services["api"].get("networks") != ["invoice_model"] or networks.get("invoice_model") != {"internal": True}:
-        errors.append("invoice drafting may add only its internal network to the API")
-    if any((config or {}).get("ports") or (config or {}).get("network_mode") for config in services.values()):
-        errors.append("invoice drafting must publish no port and share no network namespace")
-    if relay.get("profiles") != ["invoice-drafts"] or set(relay.get("networks") or {}) != {"invoice_model", "invoice_model_host"}:
-        errors.append("invoice model relay must stay opt-in on its two dedicated networks")
-    if relay.get("read_only") is not True or relay.get("cap_drop") != ["ALL"] or "volumes" in relay:
-        errors.append("invoice model relay: read-only root, dropped capabilities and no volumes required")
+    if "include" in document:
+        errors.append(f"{name}: include is not allowed")
+    drafting = name == "invoice-drafts.override.yml"
+    if not drafting and MODEL_NETWORKS & set(document.get("networks") or {}):
+        errors.append(f"{name}: only the drafting profile may declare the model networks")
+    for service, config in (document.get("services") or {}).items():
+        config = config or {}
+        if "extends" in config:
+            errors.append(f"{name}: {service} must not use extends")
+        if drafting:
+            continue
+        if service == "invoice_model_relay":
+            errors.append(f"{name}: only the drafting profile may define the relay")
+        if MODEL_NETWORKS & set(config.get("networks") or []):
+            errors.append(f"{name}: {service} must not join a model network")
+        if config.get("network_mode") not in (None, "none", "service:api"):
+            errors.append(f"{name}: {service} has a network_mode other than none or service:api")
     return errors
 
 
@@ -91,7 +160,7 @@ def check(root: Path = ROOT) -> list[str]:
         document = yaml.safe_load(text)
         if document.get("permissions") != {"contents": "read"}:
             errors.append(f"{path.name}: default token must be read-only")
-    compose = load_compose((root / "infra/core/compose.yml").read_text())
+    compose = load_rules((root / "infra/core/compose.yml").read_text())
     if "ports" in compose["services"]["postgres"]:
         errors.append("database must not publish a host port")
     for port in compose["services"]["caddy"]["ports"]:
@@ -117,10 +186,12 @@ def check(root: Path = ROOT) -> list[str]:
         errors.append("Caddy must use the fixed trusted app-network address")
     if compose["networks"]["app"].get("ipam", {}).get("config") != [{"subnet": "172.29.243.0/28", "ip_range": "172.29.243.8/29"}]:
         errors.append("Proxy app network must use the isolated reviewed subnet")
-    drafting = load_compose((root / "infra/core/invoice-drafts.override.yml").read_text())
+    drafting = load_rules((root / "infra/core/invoice-drafts.override.yml").read_text())
     errors.extend(drafting_errors(drafting))
-    for name, path in ((n, p) for p in (root / "infra/core").glob("*.yml") for n, c in (load_compose(p.read_text()).get("services") or {}).items() if n != "invoice_model_relay" and "invoice_model_host" in ((c or {}).get("networks") or [])):
-        errors.append(f"{path.name}: {name} must not join the invoice model host network")
+    for path in sorted((root / "infra/core").glob("*.y*ml")):
+        strict = path.name in ("compose.yml", "invoice-drafts.override.yml")
+        loader = load_rules if strict else load_compose
+        errors.extend(scan_errors(path.name, loader(path.read_text())))
     # Scan only source-controlled candidates; runtime environments are intentionally excluded.
     import subprocess
     paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=root, text=True).splitlines()
