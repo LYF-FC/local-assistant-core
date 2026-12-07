@@ -21,6 +21,12 @@ The owner asked for an invoice flow usable with real invoices and local AI draft
 - **Interface.** The one-screen prototype uses the local provider only in a build with both `VITE_BUTLER_INVOICE_PROTOTYPE=1` and `VITE_BUTLER_INVOICE_LOCAL_DRAFT=1`; otherwise defaults are unchanged. Suggestions appear on undecided fields, each accepted by the owner. Saving the review and plan, and filing, remain separate manual actions.
 - **Data and migration.** No schema change, stored draft or new export. Nothing leaves the private installation. This adds no real-PDF allowlist entry and activates no installation.
 
+## Extractor version and rollback
+
+- The wider extraction rules and `invoice-labels-v2` are not behind `BUTLER_INVOICE_DRAFTS_ENABLED`: they apply to every installation.
+- Records saved as `invoice-labels-v1` stay readable. Drafting is refused for a current v1 draft until it is saved and reset, or the document is revised.
+- Rolling back to a build that only knows v1 leaves v2 reviews unreadable in the web interface.
+
 ## Implementation and verification sequence
 
 1. Implement and test deterministic candidate dispatch and response grounding. Try the preinstalled model locally on synthetic examples without enabling a service.
