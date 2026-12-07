@@ -454,5 +454,56 @@ class OwnerScriptTests(unittest.TestCase):
         self.assertFalse(any("exec" in c for c in self.calls()))
 
 
+class DraftCheckerHelperTests(unittest.TestCase):
+    """Spec 083 pure helpers; no server, Docker or model."""
+
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("owner_check", REPO / "scripts" / "mvp01-owner-check.py")
+        self.checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.checker)
+        self.document = {"id": "d", "scope": "member_a_private", "revision": 2, "sha256": "s", "content_text": "Issuer: Synthetic\nTotal: 83.60"}
+        candidate = {"value": "83.60", "evidence": {"line": 2, "quote": "Total: 83.60"}}
+        self.receipt = {"review_revision": 1, "review": {"data": {"candidates": {"total": [candidate]}}}}
+
+    def answer(self, status="drafted", **changes):
+        suggestions = {"total": {"value": "83.60", "line": 2, "quote": "Total: 83.60"}} if status == "drafted" else {}
+        return {"schema_version": 1, "document_id": "d", "scope": "member_a_private", "source_revision": 2, "source_sha256": "s", "review_revision": 1, "execution_allowed": False, "status": status, "model_invoked": status != "disabled", "suggestions": suggestions, **changes}
+
+    def problems(self, answer):
+        return self.checker.draft_problems(answer, self.document, self.receipt)
+
+    def test_only_a_drafted_state_counts_as_a_draft(self):
+        expected = {"drafted": "DRAFTED", "disabled": "BLOCKED", "unavailable": "BLOCKED", "abstained": "NO-DRAFT", "invalid": "NO-DRAFT", "no_candidates": None, None: None}
+        self.assertEqual({s: self.checker.draft_outcome(s) for s in expected}, expected)
+
+    def test_every_returned_state_is_accepted_when_bound(self):
+        for status in ("drafted", "disabled", "unavailable", "abstained", "invalid"):
+            self.assertEqual(self.problems(self.answer(status)), [], status)
+
+    def test_wrong_binding_or_execution_authority_is_reported(self):
+        for key, value in (("document_id", "x"), ("scope", "household_shared"), ("source_revision", 1), ("source_sha256", "x"), ("review_revision", 2), ("execution_allowed", True)):
+            self.assertIn(key, self.problems(self.answer(**{key: value})))
+
+    def test_suggestions_must_be_butlers_own_evidence_and_only_on_drafted(self):
+        for value, line, quote in (("99.00", 2, "Total: 83.60"), ("83.60", 1, "Total: 83.60"), ("83.60", 2, "Total: 99.00"), ("83.60", None, "Total: 83.60")):
+            item = {"value": value, "line": line, "quote": quote}
+            self.assertIn("suggestion:total", self.problems(self.answer(suggestions={"total": item})))
+        self.assertIn("suggestion:issuer", self.problems(self.answer(suggestions={"issuer": {"value": "x", "line": 1, "quote": "x"}})))
+        self.assertIn("suggestions", self.problems(self.answer("unavailable", suggestions=self.answer()["suggestions"])))
+        self.assertIn("suggestions", self.problems(self.answer(suggestions={})))
+        self.assertIn("model_invoked", self.problems(self.answer("disabled", model_invoked=True)))
+
+    def test_the_fixture_shows_exactly_the_manual_decisions_on_their_lines(self):
+        import email
+
+        message = email.message_from_bytes(self.checker.DRAFT_EML.read_bytes())
+        attachment = next(p for p in message.walk() if p.get_filename())
+        lines = attachment.get_payload(decode=True).decode().splitlines()
+        for field, value in self.checker.DRAFT_VALUES.items():
+            self.assertTrue(lines[self.checker.DRAFT_LINES[field] - 1].endswith(f": {value}"), field)
+
+
 if __name__ == "__main__":
     unittest.main()

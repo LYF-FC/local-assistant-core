@@ -133,3 +133,15 @@ Scope: duplicate import of `invoice-pdf.eml` only (fixture SHA-256 `1a9da9a9540a
 **Mismatch rule:** if the first import does not show **Attachment imported unreviewed**, if the second import does not show **Exact email already imported**, if more than one matching document appears, if the badge is not **Text extracted**, or if the ledger counts change, stop here. Do not continue or retry. Report the observed output and the revision recorded above.
 
 The live checker (`scripts/mvp01-owner-check.py paper-journey|paper-verify|paper-worker-down|paper-repaired|paper-peer|paper-hostile-import`) and the browser spec `frontend/e2e/mvp01-paper.spec.ts` are agent evidence only; they run on a disposable copy, not on your stack, and are not your acceptance.
+
+## Local invoice drafting evidence (spec 083)
+
+Agent evidence on a disposable stack, synthetic only. Contract and limits: [spec 083](../specs/083-mvp01-draft-rehearsal-evidence/spec.md). With `BUTLER_MVP01_OWNER_PASSWORD` set, using the origin `https://localhost:18444` and the exported CA:
+
+1. Note the ledger effects count in `status`.
+2. `python3 scripts/mvp01-owner-check.py draft-journey <origin> <ca> <state-file>` (needs a stack where this invoice was not yet reviewed).
+3. `bash scripts/mvp01-owner.sh restart`, then `restart --kill`.
+4. `python3 scripts/mvp01-owner-check.py draft-verify <origin> <ca> <state-file> <effects-before> <effects-now>`.
+5. `draft-peer` with the same three arguments also needs `BUTLER_MVP01_PEER_PASSWORD` (as for the `peer` mode, this means replacing the synthetic peer's password).
+
+Exit code 3 from `draft-journey` means drafting was **BLOCKED** or produced **NO-DRAFT** while the manual steps passed. This rehearsal stack does not compose the drafting profile, so expect `BLOCKED` (`disabled`) here.

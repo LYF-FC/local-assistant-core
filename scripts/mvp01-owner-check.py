@@ -5,6 +5,8 @@ Standard library only; real HTTPS API with the exported public CA (no certificat
   journey  <origin> <ca> <state-file>   drive AC1-AC7, AC10 (owner-side refusals), AC11 once (idempotent where possible)
   verify   <origin> <ca> <state-file>   after a restart: same records, review, lineage, history
   outage-journey / outage-end / peer    spec 077: bad-connection day (outage already ON / after OFF / live peer negatives)
+  draft-journey / draft-verify / draft-peer
+                                        spec 083: local invoice drafting (spec 082); exit 3 = no draft evidenced, rest passed
 The synthetic owner password comes from BUTLER_MVP01_OWNER_PASSWORD only; nothing secret is printed.
 """
 
@@ -517,9 +519,191 @@ def paper_peer(origin, ca, state_file):
     print("paper-peer complete")
 
 
-COMMANDS = {"journey": journey, "verify": verify, "outage-journey": outage_journey, "outage-end": outage_end, "peer": peer, "paper-journey": paper_journey, "paper-verify": paper_verify, "paper-worker-down": paper_worker_down, "paper-repaired": paper_repaired, "paper-peer": paper_peer, "paper-hostile-import": paper_hostile_import}
+# ---------------------------------------------------------------- spec 083: local invoice drafting (spec 082)
+DRAFT_EML = FIX / "invoice-draft.eml"
+DRAFT_TITLE = "MVP-01 drafting rehearsal invoice"
+DRAFT_SCOPE = "member_a_private"  # keeps the spec 076/077 household answers (one cited total) unchanged
+# The owner's manual decisions, read from the synthetic fixture. They never come from a draft.
+DRAFT_VALUES = {"issuer": "Synthetic Rehearsal Vendor", "invoice_number": "MVP01-2026-083", "issued_on": "2026-11-25", "due_on": "2027-01-15", "total": "83.60", "currency": "EUR"}
+DRAFT_LINES = {"issuer": 1, "invoice_number": 2, "issued_on": 3, "due_on": 4, "total": 5, "currency": 6}
+DRAFT_OUTCOMES = {"drafted": "DRAFTED", "disabled": "BLOCKED", "unavailable": "BLOCKED", "abstained": "NO-DRAFT", "invalid": "NO-DRAFT"}
+NO_DRAFT_EXIT = 3
+
+
+def draft_outcome(status):
+    """What a spec 082 status proves here; None is a failure (including no_candidates for this fixture)."""
+    return DRAFT_OUTCOMES.get(status)
+
+
+def draft_problems(answer, document, receipt):
+    """Binding and grounding faults in a draft response. Judges states and Butler's own evidence, never model choices."""
+    wanted = {"schema_version": 1, "document_id": document["id"], "scope": document["scope"], "source_revision": document["revision"], "source_sha256": document["sha256"], "review_revision": receipt["review_revision"], "execution_allowed": False}
+    problems = [key for key, value in wanted.items() if answer.get(key) != value]
+    status, suggestions = answer.get("status"), answer.get("suggestions")
+    if draft_outcome(status) is None:
+        problems.append("status")
+    if not isinstance(suggestions, dict) or bool(suggestions) != (status == "drafted"):
+        return [*problems, "suggestions"]
+    invoked = answer.get("model_invoked")
+    if (status == "disabled" and invoked is not False) or (status == "drafted" and invoked is not True):
+        problems.append("model_invoked")
+    lines = document["content_text"].split("\n")
+    candidates = receipt["review"]["data"]["candidates"]
+    for name, item in suggestions.items():
+        saved = [(c["value"], c["evidence"]["line"], c["evidence"]["quote"]) for c in candidates.get(name, [])]
+        offered = (item.get("value"), item.get("line"), item.get("quote"))
+        # Short-circuit: the line is used as an index only once it equals Butler's saved candidate.
+        if saved != [offered] or lines[offered[1] - 1 : offered[1]] != [offered[2]]:
+            problems.append(f"suggestion:{name}")
+    return problems
+
+
+def draft_mail(s, title):
+    raw = DRAFT_EML.read_bytes()
+    return s.call("/api/v1/email-intake", {"scope": DRAFT_SCOPE, "title": title, "message_base64": base64.b64encode(raw).decode()})
+
+
+def invoice_read(s, document_id):
+    status, receipt = s.call(f"/api/v1/invoices/{document_id}/read", {"scope": DRAFT_SCOPE})
+    check("invoice review read", status == 200, status)
+    return receipt
+
+
+def draft_filings(s, document_id):
+    status, data = s.call("/api/v1/filing/query", {"scope": DRAFT_SCOPE, "state": "all", "document_id": document_id})
+    check("filing query (drafting scope)", status == 200, status)
+    return data["items"]
+
+
+def filing_history(s, filing_id):
+    status, data = s.call("/api/v1/filing/history", {"scope": DRAFT_SCOPE, "execution_id": filing_id})
+    check("filing history readable", status == 200, status)
+    return [e["operation"] for e in data["items"]]
+
+
+def draft_replays(s, state, label):
+    """Repeating the import and the filing consent returns the existing records and adds none."""
+    document_id = state["document_id"]
+    before = (invoice_read(s, document_id), draft_filings(s, document_id), filing_history(s, state["filing_id"]))
+    status, again = draft_mail(s, "A replay must not rename")
+    doc = again.get("document") or {}
+    check(f"{label} repeated import is a replay of the same document", status == 200 and again["status"] == "replayed" and doc["id"] == document_id and doc["title"] == DRAFT_TITLE and doc["revision"] == state["document_revision"], status)
+    status, filed = s.call("/api/v1/filing/request", state["request"])
+    check(f"{label} repeated filing consent is a replay of the same filing", status == 200 and filed["replayed"] and filed["filing"]["id"] == state["filing_id"], status)
+    after = (invoice_read(s, document_id), draft_filings(s, document_id), filing_history(s, state["filing_id"]))
+    check(f"{label} the replays wrote nothing to the review, filing or history", before == after and len(after[1]) == 1 and after[2] == ["requested", "attempted", "filed"], after[2])
+
+
+def draft_journey(origin, ca, state_file):
+    """Spec 083: import, review source, prepare, local draft, manual decision, consent, filed once, replay."""
+    s = login(origin, ca)
+    status, me = s.get("/api/v1/auth/me")
+    check("D1 signed in as the synthetic owner", status == 200 and DRAFT_SCOPE in me.get("scopes", []), status)
+    first = draft_mail(s, DRAFT_TITLE)
+    second = draft_mail(s, "A replay must not rename")
+    check("D2 invoice mail imported once, then replayed", first[0] in (200, 201) and second[0] == 200 and second[1]["status"] == "replayed" and first[1]["document"]["id"] == second[1]["document"]["id"], (first[0], second[0]))
+    doc = second[1]["document"]
+    receipt = invoice_read(s, doc["id"])
+    if receipt["status"] not in ("missing", "draft"):
+        raise SystemExit(f"This invoice is already '{receipt['status']}': draft-journey needs a fresh one. Use a fresh disposable stack, or draft-verify with the earlier state file.")
+    if not doc.get("reviewed"):
+        status, doc = s.call(f"/api/v1/documents/{doc['id']}/correct", {"scope": DRAFT_SCOPE, "expected_revision": doc["revision"], "title": doc["title"], "source_reference": doc["source_reference"], "reviewed": True})
+        check("D3 source reviewed by the owner", status == 200, status)
+    status, doc = s.call(f"/api/v1/documents/{doc['id']}/read", {"scope": DRAFT_SCOPE})
+    check("D3 current reviewed source read", status == 200 and doc["reviewed"] is True, status)
+    status, receipt = s.call(f"/api/v1/invoices/{doc['id']}/prepare", {"scope": DRAFT_SCOPE, "expected_document_revision": doc["revision"], "expected_review_revision": receipt["review_revision"]})
+    check("D3 candidates prepared as an undecided draft review", status == 200 and receipt["status"] == "draft" and receipt["review"]["data"]["decisions"] is None, status)
+    check("D3 the review is bound to the signed-in owner", receipt["review"]["owner_id"] == me["id"])
+    body = {"scope": DRAFT_SCOPE, "expected_document_revision": doc["revision"], "expected_review_revision": receipt["review_revision"]}
+    status, _ = s.call(f"/api/v1/invoices/{doc['id']}/draft", {**body, "expected_document_revision": doc["revision"] + 1})
+    check("D4 a draft request for a stale source revision is refused", status == 409, status)
+    status, answer = s.call(f"/api/v1/invoices/{doc['id']}/draft", body)
+    check("D4 the draft route answered (a withheld or refused request is not a draft)", status == 200, status)
+    outcome = draft_outcome(answer.get("status"))
+    check("D4 the draft state is one this fixture can produce", outcome, answer.get("status"))
+    problems = draft_problems(answer, doc, receipt)
+    check("D4 response is bound to this source and review, grants no execution, and quotes only Butler's evidence", not problems, problems)
+    if outcome == "DRAFTED":
+        print(f"PASS D4 local draft produced ({len(answer['suggestions'])} suggested fields; the model's choice is not judged)")
+    else:
+        print(f"{outcome} D4 no local draft (state '{answer['status']}'); nothing was substituted, the manual path is checked next")
+    check("D5 asking for a draft changed no review and started no filing", invoice_read(s, doc["id"]) == receipt and draft_filings(s, doc["id"]) == [])
+    decisions = {f: {"state": "confirmed", "value": v, "line": DRAFT_LINES[f], "note": ""} for f, v in DRAFT_VALUES.items()}
+    status, receipt = s.call(f"/api/v1/invoices/{doc['id']}/review", {**body, "attest_original": True, "decisions": decisions})
+    check("D6 manual review decision saved", status == 200 and receipt["status"] == "reviewed", status)
+    status, _ = s.call(f"/api/v1/invoices/{doc['id']}/draft", {**body, "expected_review_revision": receipt["review_revision"]})
+    check("D6 a decided review accepts no further draft", status == 409, status)
+    status, receipt = s.call(f"/api/v1/invoices/{doc['id']}/plan", {**body, "expected_review_revision": receipt["review_revision"]})
+    check("D7 filing plan proposed", status == 200, status)
+    status, receipt = s.call(f"/api/v1/invoices/{doc['id']}/approve_plan", {**body, "expected_review_revision": receipt["review_revision"], "acknowledge_plan_only": True, "acknowledge_duplicate_limits": True})
+    check("D7 plan approved without execution authority", status == 200 and receipt["review"]["data"]["filing_plan"]["execution_authorized"] is False, status)
+    check("D7 plan approval alone started nothing", draft_filings(s, doc["id"]) == [])
+    request = {**body, "document_id": doc["id"], "expected_review_revision": receipt["review_revision"], "acknowledge_synthetic_destination": True, "acknowledge_exact_plan": True}
+    status, _ = s.call("/api/v1/filing/request", {k: v for k, v in request.items() if k != "acknowledge_exact_plan"})
+    check("D8 filing without the exact-plan consent is refused and starts nothing", status == 422 and draft_filings(s, doc["id"]) == [], status)
+    status, created = s.call("/api/v1/filing/request", request)
+    check("D8 explicit consent records one request", status == 201 and created["filing"]["state"] == "pending", status)
+    done = wait(lambda: next((f for f in draft_filings(s, doc["id"]) if f["state"] in ("filed", "failed", "unknown")), None), 90, 3)
+    check("D9 filed exactly once, for the owner and this source revision", done and done["state"] == "filed" and done["attempts"] == 1 and done["owner_id"] == me["id"] and done["source_revision"] == doc["revision"], done and done["state"])
+    state = {"document_id": doc["id"], "document_revision": doc["revision"], "review_revision": receipt["review_revision"], "filing_id": done["id"], "filing_revision": done["revision"], "path": receipt["review"]["data"]["filing_plan"]["relative_path"], "request": request, "draft_status": answer["status"]}
+    Path(state_file).write_text(json.dumps(state, indent=1))
+    draft_replays(s, state, "D10")
+    if outcome != "DRAFTED":
+        print(f"draft-journey INCOMPLETE: drafting {outcome} (state '{answer['status']}'); every other step passed and state was written")
+        raise SystemExit(NO_DRAFT_EXIT)
+    print(f"draft-journey complete; state written ({len(results)} checks passed)")
+
+
+def draft_verify(origin, ca, state_file, effects_before=None, effects_after=None):
+    """After a restart. Ledger counts come from `status`: before draft-journey, and now."""
+    state = json.loads(Path(state_file).read_text())
+    s = login(origin, ca)
+    status, doc = s.call(f"/api/v1/documents/{state['document_id']}/read", {"scope": DRAFT_SCOPE})
+    check("D11 same document, title and revision after restart", status == 200 and doc["title"] == DRAFT_TITLE and doc["revision"] == state["document_revision"], status)
+    receipt = invoice_read(s, state["document_id"])
+    data = (receipt.get("review") or {}).get("data") or {}
+    values = {f: d["value"] for f, d in (data.get("decisions") or {}).items()}
+    check("D11 same manual decision and approved plan", receipt["status"] == "reviewed" and receipt["review_revision"] == state["review_revision"] and values == DRAFT_VALUES and data["filing_plan"]["relative_path"] == state["path"], receipt["status"])
+    items = draft_filings(s, state["document_id"])
+    check("D11 exactly one filing, still Filed and unchanged", len(items) == 1 and items[0]["id"] == state["filing_id"] and items[0]["state"] == "filed" and items[0]["revision"] == state["filing_revision"], len(items))
+    draft_replays(s, state, "D12")
+    if effects_before is not None and effects_after is not None:
+        check("D12 the ledger gained exactly one effect", int(effects_after) == int(effects_before) + 1, (effects_before, effects_after))
+    else:
+        print("NOTE the ledger +1-effect check was not run: pass the `status` effects counts (before draft-journey, now)")
+    if draft_outcome(state["draft_status"]) != "DRAFTED":
+        print(f"NOTE the earlier journey produced no draft (state '{state['draft_status']}'); this verify does not change that")
+    print("draft-verify complete")
+
+
+def draft_peer(origin, ca, state_file):
+    """Cross-user negatives (one peer sign-in). Needs BUTLER_MVP01_PEER_PASSWORD for this one command."""
+    state = json.loads(Path(state_file).read_text())
+    p = seed.Session(origin, ca)
+    p.login("mvp01-peer", os.environ["BUTLER_MVP01_PEER_PASSWORD"])
+    status, me = p.get("/api/v1/auth/me")
+    check("D13 the peer is a different user with only its own private scope", status == 200 and me.get("scopes") == ["member_b_private"], status)
+    document_id = state["document_id"]
+    revisions = {"expected_document_revision": state["document_revision"], "expected_review_revision": state["review_revision"]}
+    for scope in (DRAFT_SCOPE, "household_shared", "member_b_private"):
+        for name, path, body in (
+            ("draft", f"/api/v1/invoices/{document_id}/draft", revisions),
+            ("review read", f"/api/v1/invoices/{document_id}/read", {}),
+            ("document read", f"/api/v1/documents/{document_id}/read", {}),
+            ("filing history", "/api/v1/filing/history", {"execution_id": state["filing_id"]}),
+            ("filing request", "/api/v1/filing/request", {**revisions, "document_id": document_id, "acknowledge_synthetic_destination": True, "acknowledge_exact_plan": True}),
+        ):
+            code, _ = p.call(path, {"scope": scope, **body})
+            check(f"D13 peer {name} in {scope} is refused", code in (403, 404), code)
+    status, mine = p.call("/api/v1/filing/query", {"scope": "member_b_private", "state": "all", "document_id": None, "after": None})
+    check("D13 the peer's own filing list shows nothing of the owner", status == 200 and not any(i in json.dumps(mine) for i in (document_id, state["filing_id"])), status)
+    print("NOTE a second user inside the SAME scope (owner_denied) needs a third fixture user; PostgreSQL tests cover it.")
+    print("draft-peer complete")
+
+
+COMMANDS = {"journey": journey, "verify": verify, "outage-journey": outage_journey, "outage-end": outage_end, "peer": peer, "paper-journey": paper_journey, "paper-verify": paper_verify, "paper-worker-down": paper_worker_down, "paper-repaired": paper_repaired, "paper-peer": paper_peer, "paper-hostile-import": paper_hostile_import, "draft-journey": draft_journey, "draft-verify": draft_verify, "draft-peer": draft_peer}
 
 if __name__ == "__main__":
     if len(sys.argv) < 5 or sys.argv[1] not in COMMANDS:
-        raise SystemExit("usage: mvp01-owner-check.py journey|verify|outage-journey|outage-end|peer|paper-journey|paper-verify|paper-worker-down|paper-repaired|paper-peer <origin> <ca> <state-file> [effects-before effects-after for outage-end]")
+        raise SystemExit("usage: mvp01-owner-check.py journey|verify|outage-journey|outage-end|peer|paper-journey|paper-verify|paper-worker-down|paper-repaired|paper-peer|draft-journey|draft-verify|draft-peer <origin> <ca> <state-file> [effects-before effects-after for outage-end, paper-verify, draft-verify]")
     COMMANDS[sys.argv[1]](*sys.argv[2:])
