@@ -19,6 +19,7 @@ from app.models import (
     FilingExecution,
     JobOutbox,
     NotificationDelivery,
+    RecoveryObservation,
     ReminderPreferences,
     TaskReminder,
 )
@@ -86,6 +87,25 @@ WORK_EXCLUDES = (
 
 
 class WorkStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+# Spec 084: recorded backup/restore observations. Closed categories only. The age bounds are fixed
+# engineering bounds for this view, not a backup freshness, retention or recovery policy.
+RECOVERY_FRESH = timedelta(hours=48)
+RECOVERY_RECENT = timedelta(days=30)
+RECOVERY_CLOCK_SKEW = timedelta(seconds=5)
+RECOVERY_NOT_OBSERVED = (
+    "worker_heartbeat",
+    "nas_headroom",
+    "certificate_validity",
+    "remote_hardware",
+    "independent_alerting",
+)
+
+
+class RecoveryStatusRead(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     scope: Literal["technical_admin"]
 
@@ -383,4 +403,76 @@ def work_status(db, token, csrf, body):
     }
     # Metadata stays empty: no queue state is persisted, so no cross-member signal is kept.
     identity.audit(db, "operations.work_status", "success", user=user, scope="technical_admin")
+    return identity.Result(200, payload)
+
+
+def observe_recovery(db, checked):
+    """Bounded categories from recorded observations as of ``checked``.
+
+    Only a backup recorded with outcome ``recorded`` counts towards backup age; a failed or
+    quarantined one never makes it fresh. The latest restore is reported whatever its outcome.
+    Rows dated beyond the clock-skew tolerance after ``checked`` are ignored.
+    """
+    table = RecoveryObservation
+    not_future = table.recorded_at <= checked + RECOVERY_CLOCK_SKEW
+    backup = (not_future, table.kind == "backup_recorded", table.outcome == "recorded")
+
+    def any_row(*where):
+        return db.scalar(select(select(table.id).where(*where).exists()))
+
+    if any_row(*backup, table.recorded_at >= checked - RECOVERY_FRESH):
+        backup_age = "fresh"
+    else:
+        backup_age = "stale" if any_row(*backup) else "none_observed"
+    latest = db.execute(
+        select(
+            table.outcome,
+            (table.recorded_at >= checked - RECOVERY_FRESH).label("within_48h"),
+            (table.recorded_at >= checked - RECOVERY_RECENT).label("within_30d"),
+        )
+        .where(not_future, table.kind == "restore_recorded")
+        .order_by(table.recorded_at.desc(), table.id.desc())
+        .limit(1)
+    ).first()
+    if latest is None:
+        return backup_age, {"state": "none_observed", "outcome": None, "age": None}
+    age = "within_48h" if latest.within_48h else "within_30d" if latest.within_30d else "older"
+    return backup_age, {"state": "recorded", "outcome": latest.outcome, "age": age}
+
+
+def recovery_status(db, token, csrf, body):
+    """Recorded backup-age and last-restore categories for a technical administrator (spec 084).
+
+    It reports what was recorded, never that a backup exists, is intact or can be restored.
+    """
+    current = authority(
+        db, token, csrf, body.scope, event_prefix="operations", scope_lock="installation"
+    )
+    if isinstance(current, identity.Result):
+        return current
+    user, _ = current
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": WORK_LOCK_TIMEOUT})
+        db.execute(
+            text("SELECT set_config('statement_timeout', :v, true)"),
+            {"v": WORK_STATEMENT_TIMEOUT},
+        )
+    checked = identity.now_utc()
+    backup_age, last_restore = observe_recovery(db, checked)
+    now = identity.now_utc()
+    if identity.resolve(db, token, refresh_session=True) is None or now >= checked + timedelta(
+        seconds=60
+    ):
+        return identity.denied(db, 401, "operations.session_denied", user=user)
+    payload = {
+        "schema_version": 1,
+        "scope": "technical_admin",
+        "actor_id": str(user.id),
+        "checked_at": stamp(checked),
+        "valid_until": stamp(checked + timedelta(seconds=60)),
+        "backup_age": backup_age,
+        "last_restore": last_restore,
+        "not_observed": list(RECOVERY_NOT_OBSERVED),
+    }
+    identity.audit(db, "operations.recovery_status", "success", user=user, scope="technical_admin")
     return identity.Result(200, payload)

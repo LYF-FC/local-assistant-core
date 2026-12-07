@@ -1533,6 +1533,7 @@ ADMIN_ROUTES = (
     ("/api/v1/operations/read", {"scope": "technical_admin"}),
     ("/api/v1/operations/audit-summary", {"scope": "technical_admin", "window": "24h"}),
     ("/api/v1/operations/work-status", {"scope": "technical_admin"}),
+    ("/api/v1/operations/recovery-status", {"scope": "technical_admin"}),
 )
 
 

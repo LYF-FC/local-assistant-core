@@ -146,3 +146,39 @@ export async function readWorkStatus(session: Session, signal: AbortSignal): Pro
   if (!response.ok) throw new OperationsError(response.status);
   return parseWorkStatus(await response.json(), session);
 }
+
+// Spec 084: categories from recorded backup/restore observations only. Never ids, times, paths,
+// payloads or key material; not proof that a backup exists or can be restored.
+export const backupAges = ["none_observed", "fresh", "stale"] as const;
+export const restoreOutcomes = ["recorded", "failed", "quarantined"] as const;
+export const restoreAges = ["within_48h", "within_30d", "older"] as const;
+export const recoveryNotObserved = ["worker_heartbeat", "nas_headroom", "certificate_validity", "remote_hardware", "independent_alerting"] as const;
+export type RecoveryStatus = {
+  schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string;
+  backup_age: typeof backupAges[number];
+  last_restore: { state: "none_observed"; outcome: null; age: null } | { state: "recorded"; outcome: typeof restoreOutcomes[number]; age: typeof restoreAges[number] };
+  not_observed: typeof recoveryNotObserved;
+};
+export function parseRecoveryStatus(value: unknown, session: Session): RecoveryStatus {
+  const v = obj(value);
+  exact(v, ["schema_version", "scope", "actor_id", "checked_at", "valid_until", "backup_age", "last_restore", "not_observed"]);
+  if (v.schema_version !== 1 || v.scope !== "technical_admin" || v.actor_id !== session.user.id || !session.user.scopes.includes("technical_admin")) fail();
+  const checked_at = stamp(v.checked_at), valid_until = stamp(v.valid_until);
+  const checked = Date.parse(checked_at), until = Date.parse(valid_until);
+  if (checked > Date.now() + 5000 || until <= Date.now() || until !== checked + 60000) fail();
+  const backup_age = choice(v.backup_age, backupAges);
+  const r = obj(v.last_restore); exact(r, ["state", "outcome", "age"]);
+  let last_restore: RecoveryStatus["last_restore"];
+  if (r.state === "recorded") last_restore = { state: "recorded", outcome: choice(r.outcome, restoreOutcomes), age: choice(r.age, restoreAges) };
+  else if (r.state === "none_observed" && r.outcome === null && r.age === null) last_restore = { state: "none_observed", outcome: null, age: null };
+  else return fail();
+  const unobserved = array(v.not_observed, recoveryNotObserved.length);
+  if (unobserved.length !== recoveryNotObserved.length || unobserved.some((item, i) => item !== recoveryNotObserved[i])) fail();
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, backup_age, last_restore, not_observed: recoveryNotObserved };
+}
+export async function readRecoveryStatus(session: Session, signal: AbortSignal): Promise<RecoveryStatus> {
+  if (!session.user.scopes.includes("technical_admin")) throw new OperationsError(403);
+  const response = await fetch("/api/v1/operations/recovery-status", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify({ scope: "technical_admin" }) });
+  if (!response.ok) throw new OperationsError(response.status);
+  return parseRecoveryStatus(await response.json(), session);
+}

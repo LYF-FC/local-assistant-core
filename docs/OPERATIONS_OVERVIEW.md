@@ -8,7 +8,7 @@ A successful authenticated API request and its database transaction were reachab
 
 The software inventory shows the declared API build, running Python version and installed FastAPI/SQLAlchemy/psycopg/Pydantic package metadata. Missing or unsupported metadata is unknown. Installed versions are distinct from latest available, supported stable and approved versions; no approval, license, advisory, compatibility or exception assessment is inferred. Full RND-01 catalogue, model/container/database/host inventory and dated official-source scouting remain required.
 
-Worker heartbeat, storage/NAS headroom, backup age, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
+Worker heartbeat, storage/NAS headroom, backup integrity, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. Recorded backup age and last restore are reported only by the separate **Recovery observation** view below. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
 
 ## Bounded private job sample
 
@@ -39,6 +39,17 @@ A technical administrator can choose **Load work status**. Nothing loads with th
 - **Request and audit:** protected POST `/api/v1/operations/work-status`, strict `{scope:"technical_admin"}`, the same HTTPS/Origin/session/CSRF/grant/installation-lock path as the overview; lock and statement timeouts (2 s, 5 s). One metadata-only `operations.work_status` event is committed before release (classified as an operations read by migration 0038); any failure, including the audit write, withholds the whole response. Existing SELECT grants only: no new grant or `SECURITY DEFINER` function.
 - **Client:** explicit load, strict parsing (exact keys, fixed queue order, closed states, exact not-observed and excluded lists, 60-second validity); clears on hidden tab, expiry, session or grant change and failure; late responses are discarded; no browser persistence.
 - **What it cannot show:** worker liveness or health, why work is waiting, capacity, backups or restore. Synthetic evidence only; no real-host verification.
+
+## Recovery observation (spec 084; branch engineering, synthetic-only)
+
+A technical administrator can choose **Load recovery observation**. Nothing loads with the overview and nothing polls. See [spec 084](../specs/084-recovery-observation/spec.md).
+
+- **Source:** the append-only table `recovery_observations` (migration 0041): kind, outcome and database-clock time only. The runtime role can only SELECT it, and this change adds no way for the application to record anything. Until a separately authorized recorder exists, rows come only from synthetic test fixtures.
+- **Backup age:** `none_observed`, `fresh` (newest backup with outcome `recorded` is at most 48 hours old) or `stale`. Failed or quarantined backups never count.
+- **Last restore:** `none_observed`, or `recorded` with the latest restore's outcome (`recorded`, `failed`, `quarantined`) and age (`within_48h`, `within_30d`, `older`). Rows dated more than 5 seconds in the future are ignored.
+- **Not observed:** worker heartbeat, NAS headroom, certificate validity, remote hardware and independent alerting.
+- **Request, audit and client:** protected POST `/api/v1/operations/recovery-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.recovery_status` event (an operations read in the audit summary) is committed before release; failure withholds the response. Strict parsing, 60-second validity, cleared on hidden tab or session change, nothing persisted.
+- **What it cannot show:** that a backup exists, is intact or can be restored. The 48-hour and 30-day bounds are engineering bounds, not a freshness, retention or recovery policy. No gate or register status changes.
 
 ## Privacy and failure
 
