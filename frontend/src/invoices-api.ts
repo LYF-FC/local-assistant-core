@@ -5,7 +5,9 @@ export type Evidence={line:number;quote:string;pages:number[]};
 export type Decision={state:"confirmed"|"unknown";value:string|null;line:number|null;note:string};
 export type Decisions=Record<FieldName,Decision>;
 export type FilingPlan={schema_version:1;policy:"invoice-filing-v1";state:"proposed"|"approved"|"withdrawn";source_revision:number;source_sha256:string;based_on_review_revision:number;manual:boolean;folder:string;filename:string;relative_path:string;execution_authorized:false;approved_revision:number|null};
-export type Data={filing_plan?:FilingPlan|null;extractor:"invoice-labels-v1";source:{revision:number;sha256:string;text_sha256:string;ocr_uncertain:boolean};truncated:boolean;candidates:Record<FieldName,{raw:string;value:string|null;issue:"unsupported_format"|null;evidence:Evidence}[]>;decisions:Record<FieldName,{state:"confirmed"|"unknown";value:string|null;note:string;evidence:Evidence|null}>|null};
+export const extractors=["invoice-labels-v1","invoice-labels-v2"] as const;
+export type Extractor=typeof extractors[number];
+export type Data={filing_plan?:FilingPlan|null;extractor:Extractor;source:{revision:number;sha256:string;text_sha256:string;ocr_uncertain:boolean};truncated:boolean;candidates:Record<FieldName,{raw:string;value:string|null;issue:"unsupported_format"|null;evidence:Evidence}[]>;decisions:Record<FieldName,{state:"confirmed"|"unknown";value:string|null;note:string;evidence:Evidence|null}>|null};
 export type Saved={document_id:string;owner_id:string;scope:Document["scope"];state:"draft"|"reviewed"|"forgotten";revision:number;source_revision:number;data:Data|null;created_at:string;updated_at:string};
 export type Receipt={schema_version:1;document_id:string;scope:Document["scope"];current_document_revision:number;status:"missing"|"draft"|"reviewed"|"stale"|"source_unreviewed"|"forgotten";review_revision:number|null;can_edit:boolean;review:Saved|null};
 export type Duplicates={items:{document:Document;reason:"identical_original"|"same_reviewed_issuer_number"}[];next_cursor:string|null;notice:string};
@@ -30,14 +32,14 @@ export function parseSaved(v:unknown,doc:Document,historical=false):Saved{
  if(!obj(v)||v.document_id!==doc.id||v.owner_id!==doc.owner_id||v.scope!==doc.scope||!["draft","reviewed","forgotten"].includes(v.state as string)||!int(v.revision,101)||!int(v.source_revision)||!date(v.created_at)||!date(v.updated_at))invalid();
  let data:Data|null=null;
  if(v.state!=="forgotten"){
-  const d=v.data;if(!obj(d)||d.extractor!=="invoice-labels-v1"||!obj(d.source)||d.source.revision!==v.source_revision||!hash(d.source.sha256)||!hash(d.source.text_sha256)||typeof d.source.ocr_uncertain!=="boolean"||typeof d.truncated!=="boolean"||!obj(d.candidates))invalid();
+  const d=v.data;if(!obj(d)||!extractors.includes(d.extractor as Extractor)||!obj(d.source)||d.source.revision!==v.source_revision||!hash(d.source.sha256)||!hash(d.source.text_sha256)||typeof d.source.ocr_uncertain!=="boolean"||typeof d.truncated!=="boolean"||!obj(d.candidates))invalid();
   if(!historical&&(v.source_revision!==doc.revision||d.source.sha256!==doc.sha256||d.source.text_sha256!==(doc.text_sha256??doc.sha256)||!doc.reviewed))invalid();
   const candidates={} as Data["candidates"];
   for(const f of fields){const a=d.candidates[f];if(!Array.isArray(a)||a.length>3)invalid();candidates[f]=a.map(c=>{if(!obj(c)||!text(c.raw,256)||!(c.value===null||text(c.value,160))||!(c.issue===null||c.issue==="unsupported_format")||(c.issue===null?c.value===null:c.value!==null))invalid();return {raw:c.raw,value:c.value as string|null,issue:c.issue as "unsupported_format"|null,evidence:evidence(c.evidence,doc,historical)};});}
   let decisions:Data["decisions"]=null;
   if(v.state==="reviewed"){if(!obj(d.decisions))invalid();decisions={} as NonNullable<Data["decisions"]>;for(const f of fields){const c=d.decisions[f];if(!obj(c)||!["confirmed","unknown"].includes(c.state as string)||!text(c.note,160)||(c.state==="unknown"?(c.value!==null||c.evidence!==null):!text(c.value,160)||!c.value.trim()))invalid();decisions[f]={state:c.state as "confirmed"|"unknown",value:c.value as string|null,note:c.note,evidence:c.evidence===null?null:evidence(c.evidence,doc,historical)};}}else if(d.decisions!==null)invalid();
   const filing_plan=parseFilingPlan(d.filing_plan,v.revision,v.source_revision,d.source.sha256);if(v.state!=="reviewed"&&filing_plan!==null)invalid();if(!historical&&filing_plan&&!filing_plan.filename.endsWith(doc.filename?.toLowerCase().endsWith(".pdf")?".pdf":".txt"))invalid();
-  data={filing_plan,extractor:"invoice-labels-v1",source:{revision:v.source_revision,sha256:d.source.sha256,text_sha256:d.source.text_sha256,ocr_uncertain:d.source.ocr_uncertain},candidates,decisions,truncated:d.truncated};
+  data={filing_plan,extractor:d.extractor as Extractor,source:{revision:v.source_revision,sha256:d.source.sha256,text_sha256:d.source.text_sha256,ocr_uncertain:d.source.ocr_uncertain},candidates,decisions,truncated:d.truncated};
  }else if(v.data!==null)invalid();
  return {document_id:doc.id,owner_id:doc.owner_id,scope:doc.scope,state:v.state as Saved["state"],revision:v.revision,source_revision:v.source_revision,data,created_at:v.created_at,updated_at:v.updated_at};
 }

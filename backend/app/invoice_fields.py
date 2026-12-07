@@ -19,6 +19,8 @@ LIMITS = {
     "currency": 3,
 }
 CURRENCIES = {"EUR", "USD", "GBP", "CHF", "CAD"}
+# Bump when the extraction rules change; clients keep reading records saved under older versions.
+EXTRACTOR = "invoice-labels-v2"
 # Whole labels only: subtotals, tax lines, a bare "date" and mail headers stay unlisted.
 LABELS = {
     "issuer": (
@@ -235,7 +237,7 @@ def prepare(source):
             {"raw": raw, "value": value, "issue": issue, "evidence": evidence(source, number)}
         )
     return {
-        "extractor": "invoice-labels-v1",
+        "extractor": EXTRACTOR,
         "source": {
             "revision": source.revision,
             "sha256": source.sha256,

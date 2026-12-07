@@ -458,3 +458,15 @@ Accepted runtime: base `c85acd3974a08e5bcf252bf76fc9402e4c9200f7` with the local
 The owner's A3 assignment carries forward the approved local invoice-drafting flow and directs closing the Compose-to-local-Ollama gap in the bounded opt-in profile, if every existing privacy boundary holds: default off, no added general API egress, no cloud inference, no inbound publication, a digest-pinned local model and only the permitted local model calls, preferring a constrained route to a general-purpose bridge. Provenance: that assignment, recorded by the Claude A3 session.
 
 Implementation choice made under that direction: an opt-in relay for those calls only, described in the [spec 082 contract](specs/082-mvp01-local-invoice-drafting/spec.md). Its container needs a non-internal network and so has network-level egress, limited by its code and not by the network. This residual is disclosed for review; no separate owner acceptance of it is recorded. Synthetic data only. No real invoice, production access, publication, commit, push or merge is authorized, and review, human verification and acceptance remain separate.
+
+## 7 December 2026 — Carry spec 082 forward with its known limits, drafting off by default
+
+On 6 December 2026 the owner approved in chat opening spec 082 as a draft pull request (PR #110). This supersedes the 4 December entry only where it says no commit or push is authorized.
+
+On 7 December 2026 the owner stated in chat, “Yes, accept and finish, but comment the PR to explicit the limits. So I can review it again later with ChatGPT.” The accepted limits, with `BUTLER_INVOICE_DRAFTS_ENABLED` off by default, are:
+
+- the local model did not reliably draft from synthetic text with several fields; manual review remains the path;
+- the opt-in relay container has network-level egress, limited by its code and not by the network;
+- the 12 second model deadline is close to the observed model timing and may report `unavailable` on a loaded host.
+
+This lets the draft proceed to further review. It is not acceptance of an MVP gate, of a deployment or of real data, and it does not mark the pull request ready or authorize a merge.
