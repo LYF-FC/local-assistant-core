@@ -12,6 +12,26 @@ MASTER = "PROJECT_MASTER.md"
 LINK = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)")
 
 
+class ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Compose merge tags such as ``!override`` and ``!reset``."""
+
+
+def _plain_value(loader, _suffix, node):
+    # Keep the tagged value so the rules below still inspect it; no objects are constructed.
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+ComposeLoader.add_multi_constructor("!", _plain_value)
+
+
+def load_compose(text):
+    return yaml.load(text, Loader=ComposeLoader)
+
+
 def check_master(root: Path) -> list[str]:
     """High-value, reliable checks of the authoritative master against its inputs."""
     from build_feature_overview import ID
@@ -52,7 +72,7 @@ def check(root: Path = ROOT) -> list[str]:
         document = yaml.safe_load(text)
         if document.get("permissions") != {"contents": "read"}:
             errors.append(f"{path.name}: default token must be read-only")
-    compose = yaml.safe_load((root / "infra/core/compose.yml").read_text())
+    compose = load_compose((root / "infra/core/compose.yml").read_text())
     if "ports" in compose["services"]["postgres"]:
         errors.append("database must not publish a host port")
     for port in compose["services"]["caddy"]["ports"]:
@@ -78,7 +98,7 @@ def check(root: Path = ROOT) -> list[str]:
         errors.append("Caddy must use the fixed trusted app-network address")
     if compose["networks"]["app"].get("ipam", {}).get("config") != [{"subnet": "172.29.243.0/28", "ip_range": "172.29.243.8/29"}]:
         errors.append("Proxy app network must use the isolated reviewed subnet")
-    drafting = yaml.safe_load((root / "infra/core/invoice-drafts.override.yml").read_text())
+    drafting = load_compose((root / "infra/core/invoice-drafts.override.yml").read_text())
     networks, services = drafting["networks"], drafting["services"]
     relay = services.get("invoice_model_relay", {})
     if services["api"].get("networks") != ["invoice_model"] or networks.get("invoice_model") != {"internal": True}:
@@ -89,7 +109,7 @@ def check(root: Path = ROOT) -> list[str]:
         errors.append("invoice model relay must stay opt-in on its two dedicated networks")
     if not relay.get("read_only") or relay.get("cap_drop") != ["ALL"] or "volumes" in relay:
         errors.append("invoice model relay: read-only root, dropped capabilities and no volumes required")
-    for name, path in ((n, p) for p in (root / "infra/core").glob("*.yml") for n, c in (yaml.safe_load(p.read_text()).get("services") or {}).items() if n != "invoice_model_relay" and "invoice_model_host" in (c.get("networks") or [])):
+    for name, path in ((n, p) for p in (root / "infra/core").glob("*.yml") for n, c in (load_compose(p.read_text()).get("services") or {}).items() if n != "invoice_model_relay" and "invoice_model_host" in (c.get("networks") or [])):
         errors.append(f"{path.name}: {name} must not join the invoice model host network")
     # Scan only source-controlled candidates; runtime environments are intentionally excluded.
     import subprocess

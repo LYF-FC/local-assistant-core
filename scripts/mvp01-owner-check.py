@@ -8,6 +8,7 @@ Standard library only; real HTTPS API with the exported public CA (no certificat
   draft-journey / draft-verify / draft-peer
                                         spec 083: local invoice drafting (spec 082); exit 3 = no draft evidenced, rest passed
 The synthetic owner password comes from BUTLER_MVP01_OWNER_PASSWORD only; nothing secret is printed.
+BUTLER_MVP01_ISOLATED_CHECK=1 with an isolated https://localhost:<port> origin also removes quiet hours for the run.
 """
 
 import base64
@@ -15,6 +16,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -27,6 +29,8 @@ spec.loader.exec_module(seed)
 SCOPE, DAY, ZONE = "household_shared", seed.DAY, seed.ZONE
 EML = HERE / "mvp01-owner-fixtures" / "invoice.eml"
 results = []
+# Owner and default-stack ports (as in mvp01-isolated-preflight.py): never an isolated rehearsal origin.
+RESERVED_PORTS = {8080, 8443, 18081, 18444, 11434}
 QUESTION = "What is the total amount?"
 
 
@@ -61,6 +65,24 @@ def filings(session, document_id):
     status, data = session.call("/api/v1/filing/query", {"scope": SCOPE, "state": "all", "document_id": document_id})
     check("filing query", status == 200, status)
     return data["items"]
+
+
+def isolated_check(origin):
+    """True only for the exact flag together with a loopback HTTPS origin on an unreserved, unprivileged port."""
+    match = re.fullmatch(r"https://localhost:([1-9][0-9]{3,4})", origin)
+    return (os.environ.get("BUTLER_MVP01_ISOLATED_CHECK") == "1" and match is not None
+            and 1024 <= int(match[1]) <= 65535 and int(match[1]) not in RESERVED_PORTS)
+
+
+def ensure_reminders(s, origin):
+    status, prefs = s.call("/api/v1/reminders/preferences/read", {"scope": SCOPE})
+    check("AC5 reminder preferences readable", status == 200, status)
+    isolated = isolated_check(origin)
+    # Owner runs keep existing quiet hours. An isolated run removes them (equal start and end) so a night run delivers.
+    if not prefs.get("enabled") or (isolated and prefs.get("quiet_start") != prefs.get("quiet_end")):
+        status, saved = s.call("/api/v1/reminders/preferences/save", {"scope": SCOPE, "expected_revision": prefs.get("revision", 0), "enabled": True, "timezone": ZONE, "quiet_start": 0, "quiet_end": 0, "daily_limit": 5})
+        label = "AC5 isolated run enables in-app reminders without quiet hours" if isolated else "AC5 owner enables in-app reminders (opt-in)"
+        check(label, status == 200, json.dumps(saved)[:300])
 
 
 def journey(origin, ca, state_file):
@@ -112,11 +134,7 @@ def journey(origin, ca, state_file):
     check("AC11 model unavailable is explicit and no answer is invented", status == 200 and down.get("status") == "unavailable" and "123.45" not in json.dumps(down.get("passages", [])), json.dumps(down)[:300])
     # AC5: in-app reminder scheduled by the owner and delivered by the restricted worker.
     task = next(t for t in tasks["items"] if t["title"] == seed.TASK)
-    status, prefs = s.call("/api/v1/reminders/preferences/read", {"scope": SCOPE})
-    check("AC5 reminder preferences readable", status == 200, status)
-    if not prefs.get("enabled"):
-        status, saved = s.call("/api/v1/reminders/preferences/save", {"scope": SCOPE, "expected_revision": prefs.get("revision", 0), "enabled": True, "timezone": ZONE, "quiet_start": 0, "quiet_end": 0, "daily_limit": 5})
-        check("AC5 owner enables in-app reminders (opt-in)", status == 200, json.dumps(saved)[:300])
+    ensure_reminders(s, origin)
     status, queried = s.call("/api/v1/reminders/query", {"scope": SCOPE, "state": "all"})
     existing = [r for r in queried.get("items", []) if r["reminder"]["task_id"] == task["id"]]
     if not existing:
