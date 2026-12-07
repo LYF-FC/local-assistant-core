@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -414,3 +415,13 @@ def test_human_decisions_keep_the_strict_input_formats(auth_client, change):
     doc = source(auth_client, h)
     p = prepare(auth_client, h, doc)
     assert call(auth_client, h, doc, "review", p, decisions=decisions(**change)).status_code == 422
+
+
+def test_prepared_data_carries_the_current_extractor_version():
+    source = SimpleNamespace(
+        content_text="Issuer: Synthetic Vendor",
+        revision=1,
+        sha256="a" * 64,
+        extraction_json=None,
+    )
+    assert invoice_fields.prepare(source)["extractor"] == "invoice-labels-v2"
