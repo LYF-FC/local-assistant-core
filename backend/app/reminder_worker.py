@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity
+from app import identity, worker_heartbeats
 from app import queue_eligibility as eligible
 from app import task_reminders as reminders
 from app.config import settings
@@ -228,6 +228,8 @@ def main():
     if settings.env == "test" and not settings.postgres_db.startswith("butler_test"):
         raise RuntimeError("Disposable test database required")
     while True:
+        if args.loop:
+            worker_heartbeats.beat("reminder_worker")
         try:
             result = run_once()
         except SQLAlchemyError:

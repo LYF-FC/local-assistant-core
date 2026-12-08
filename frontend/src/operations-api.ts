@@ -152,7 +152,7 @@ export async function readWorkStatus(session: Session, signal: AbortSignal): Pro
 export const backupAges = ["none_observed", "fresh", "stale"] as const;
 export const restoreOutcomes = ["succeeded", "failed", "quarantined"] as const;
 export const restoreAges = ["within_48h", "within_30d", "older"] as const;
-export const recoveryNotObserved = ["worker_heartbeat", "nas_headroom", "certificate_validity", "remote_hardware", "independent_alerting"] as const;
+export const recoveryNotObserved = ["nas_headroom", "certificate_validity", "remote_hardware", "independent_alerting"] as const;
 export type RecoveryStatus = {
   schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string;
   backup_age: typeof backupAges[number];
@@ -181,4 +181,62 @@ export async function readRecoveryStatus(session: Session, signal: AbortSignal):
   const response = await fetch("/api/v1/operations/recovery-status", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify({ scope: "technical_admin" }) });
   if (!response.ok) throw new OperationsError(response.status);
   return parseRecoveryStatus(await response.json(), session);
+}
+
+// Spec 095: latest recorded heartbeat per resident worker. A record shows a loop iteration, never
+// that work succeeds; the bound is an engineering bound, not an alerting policy.
+export const observedWorkers = ["routine_worker", "reminder_worker", "notification_worker", "filing_worker", "calendar_worker"] as const;
+export const unobservedWorkers = ["worker", "work_capture_worker", "work_confirmation_worker", "work_notes_worker"] as const;
+export const WORKER_ALIVE_SECONDS = 360;
+export const WORKER_SKEW_SECONDS = 5;
+export type WorkerRow = { key: typeof observedWorkers[number] } & (
+  { state: "never_observed"; last_heartbeat_at: null; age_seconds: null }
+  | { state: "alive"; last_heartbeat_at: string; age_seconds: number }
+  | { state: "stale"; last_heartbeat_at: string; age_seconds: number | null });
+export type WorkerStatus = {
+  schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string;
+  alive_within_seconds: typeof WORKER_ALIVE_SECONDS; clock_skew_seconds: typeof WORKER_SKEW_SECONDS;
+  workers: WorkerRow[]; not_observed: typeof unobservedWorkers;
+};
+export function parseWorkerStatus(value: unknown, session: Session): WorkerStatus {
+  const v = obj(value);
+  exact(v, ["schema_version", "scope", "actor_id", "checked_at", "valid_until", "alive_within_seconds", "clock_skew_seconds", "workers", "not_observed"]);
+  if (v.schema_version !== 1 || v.scope !== "technical_admin" || v.actor_id !== session.user.id || !session.user.scopes.includes("technical_admin")) fail();
+  if (v.alive_within_seconds !== WORKER_ALIVE_SECONDS || v.clock_skew_seconds !== WORKER_SKEW_SECONDS) fail();
+  const checked_at = stamp(v.checked_at), valid_until = stamp(v.valid_until);
+  const checked = Date.parse(checked_at), until = Date.parse(valid_until);
+  if (checked > Date.now() + 5000 || until <= Date.now() || until !== checked + 60000) fail();
+  const rows = array(v.workers, observedWorkers.length);
+  if (rows.length !== observedWorkers.length) fail();
+  const workers = rows.map((item, i): WorkerRow => {
+    const r = obj(item); exact(r, ["key", "state", "last_heartbeat_at", "age_seconds"]);
+    const key = choice(r.key, observedWorkers), state = choice(r.state, ["alive", "stale", "never_observed"] as const);
+    if (key !== observedWorkers[i]) fail();
+    if (state === "never_observed") {
+      if (r.last_heartbeat_at !== null || r.age_seconds !== null) fail();
+      return { key, state, last_heartbeat_at: null, age_seconds: null };
+    }
+    const last_heartbeat_at = stamp(r.last_heartbeat_at), age = r.age_seconds;
+    if (age === null) {
+      // Only a record ahead of the check time by more than the tolerance has no age.
+      if (state !== "stale" || Date.parse(last_heartbeat_at) < checked + WORKER_SKEW_SECONDS * 1000) fail();
+      return { key, state: "stale", last_heartbeat_at, age_seconds: null };
+    }
+    if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) return fail();
+    if (state === "alive") {
+      if (age > WORKER_ALIVE_SECONDS) fail();
+      return { key, state, last_heartbeat_at, age_seconds: age };
+    }
+    if (age < WORKER_ALIVE_SECONDS) fail();
+    return { key, state, last_heartbeat_at, age_seconds: age };
+  });
+  const unobserved = array(v.not_observed, unobservedWorkers.length);
+  if (unobserved.length !== unobservedWorkers.length || unobserved.some((item, i) => item !== unobservedWorkers[i])) fail();
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, alive_within_seconds: WORKER_ALIVE_SECONDS, clock_skew_seconds: WORKER_SKEW_SECONDS, workers, not_observed: unobservedWorkers };
+}
+export async function readWorkerStatus(session: Session, signal: AbortSignal): Promise<WorkerStatus> {
+  if (!session.user.scopes.includes("technical_admin")) throw new OperationsError(403);
+  const response = await fetch("/api/v1/operations/worker-status", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify({ scope: "technical_admin" }) });
+  if (!response.ok) throw new OperationsError(response.status);
+  return parseWorkerStatus(await response.json(), session);
 }

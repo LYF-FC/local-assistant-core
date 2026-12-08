@@ -9,7 +9,7 @@ Synthetic-only Gate 10 subset. Approval: [DECISIONS.md](../../DECISIONS.md), "Re
 - `backup_age`: `none_observed`, `fresh` (newest successful backup at most 48 h old) or `stale`. Only outcome `succeeded` counts.
 - `last_restore`: `state` (`none_observed`, `recorded`), `outcome`, `age` (`within_48h`, `within_30d`, `older`); the latest restore row of any outcome. Outcome and age are null when nothing is recorded.
 - Rows dated more than 5 s after the check time are ignored.
-- Not observed: worker heartbeat, NAS headroom, certificate validity, remote hardware, independent alerting.
+- Not observed: worker heartbeat, NAS headroom, certificate validity, remote hardware, independent alerting. (Amended by [spec 095](../095-worker-heartbeat/spec.md): worker heartbeat has its own view and left this list.)
 - One metadata-free `operations.recovery_status` event is committed before release, classified `operations_read`; failure withholds the response.
 
 ## Limits

@@ -5,7 +5,7 @@ import { OperationsError, readRecoveryStatus, recoveryNotObserved, type Recovery
 const backupCopy = { none_observed: "No successful backup has been recorded. This does not show whether a backup exists.", fresh: "A successful backup was recorded within the last 48 hours.", stale: "The newest recorded successful backup is more than 48 hours old." } as const;
 const ageCopy = { within_48h: "within the last 48 hours", within_30d: "more than 48 hours and at most 30 days ago", older: "more than 30 days ago" } as const;
 const restoreCopy = { succeeded: "A successful restore was recorded", failed: "A failed restore was recorded", quarantined: "A quarantined restore was recorded" } as const;
-const unobservedLabels: Record<typeof recoveryNotObserved[number], string> = { worker_heartbeat: "Worker heartbeat", nas_headroom: "NAS headroom", certificate_validity: "Certificate validity", remote_hardware: "Remote hardware", independent_alerting: "Independent alerting" };
+const unobservedLabels: Record<typeof recoveryNotObserved[number], string> = { nas_headroom: "NAS headroom", certificate_validity: "Certificate validity", remote_hardware: "Remote hardware", independent_alerting: "Independent alerting" };
 const IDLE = "Load recovery observation to see recorded backup age and last restore.";
 const EXPIRED = "Recovery observation expired. Load it again explicitly.";
 export default function RecoveryStatusSection({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {

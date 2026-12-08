@@ -1414,3 +1414,21 @@ class RecoveryObservation(Base):
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class WorkerHeartbeat(Base):
+    """Spec 095: latest heartbeat per resident worker; one row per catalogue name."""
+
+    __tablename__ = "worker_heartbeats"
+    __table_args__ = (
+        CheckConstraint(
+            "worker IN ('routine_worker','reminder_worker','notification_worker',"
+            "'filing_worker','calendar_worker')",
+            name="ck_worker_heartbeat_worker",
+        ),
+    )
+
+    worker: Mapped[str] = mapped_column(Text, primary_key=True)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

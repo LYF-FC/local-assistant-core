@@ -169,6 +169,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 095: workers overwrite their own latest heartbeat; nothing deletes rows.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.worker_heartbeats TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 084: recorded recovery observations are read-only to the application.
         cursor.execute(
             sql.SQL("GRANT SELECT ON public.recovery_observations TO {}").format(

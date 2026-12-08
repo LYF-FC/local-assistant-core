@@ -8,7 +8,7 @@ from uuid import uuid5
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity, routines
+from app import identity, routines, worker_heartbeats
 from app import manual_tasks as tasks
 from app import routine_contracts as contract
 from app import task_reminders as reminders
@@ -229,6 +229,8 @@ def main():
             "Routine worker requires restricted development/disposable-test credentials"
         )
     while True:
+        if args.loop:
+            worker_heartbeats.beat("routine_worker")
         try:
             result = run_once()
         except SQLAlchemyError:
