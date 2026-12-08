@@ -12,6 +12,7 @@ import errno
 import socket
 from contextlib import contextmanager
 from datetime import date, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,6 +22,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from test_calendar_sync import series_item
 from test_calendar_sync_postgres import api_source, pg  # noqa: F401
+from test_calendars import create as create_calendar
 from test_document_answers import ask, enabled, reviewed
 from test_filing import body
 from test_filing_fence_postgres import due, snap
@@ -138,7 +140,7 @@ def briefing(client, h, **extra):
         "/api/v1/calendars/briefing",
         headers=h,
         json={
-            "scope": "household_shared",
+            "scope": "member_a_private",
             "day": date(2026, 3, 15).isoformat(),
             "timezone": "Europe/Paris",
             **extra,
@@ -146,6 +148,19 @@ def briefing(client, h, **extra):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def private_source(pg):  # noqa: F811
+    """A source in a scope only this test's user sees: the briefing reads at most 25 per scope."""
+    with pg.admin.begin() as db:
+        set_scope(db, db.get(User, pg.user), "member_a_private", True)
+    made = create_calendar(pg.client, pg.headers, scope="member_a_private")
+    assert made.status_code in {200, 201}, made.text
+    source = UUID(made.json()["id"])
+    chosen = SimpleNamespace(scope="member_a_private", provider_ref="household")
+    with pg.maker.begin() as db:
+        assert sync.declare(db, pg.token, pg.headers["X-CSRF-Token"], source, chosen).status == 200
+    return source
 
 
 # ------------------------------------------------------------------ S1: inference stopped
@@ -172,8 +187,18 @@ def test_s1_the_document_answer_is_unavailable_with_excerpts_and_nothing_fabrica
 ):
     client, h, _, admin, uid = scenario
     question = reviewed_unique_source(client, h)
+    # Control: the same adapter really opens a connection to the configured address.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        enabled(monkeypatch)
+        port = listener.getsockname()[1]
+        monkeypatch.setattr(settings, "ollama_url", f"http://127.0.0.1:{port}")
+        assert ask(client, h, question=question).json()["status"] == "unavailable"
+        listener.accept()[0].close()  # times out if nothing ever connected
     stop_answer_service(monkeypatch)
-    response = ask(client, h, question=question)  # real adapter, real child process, refused socket
+    response = ask(client, h, question=question)  # same adapter, now nothing listens
     assert response.status_code == 200, response.text
     value = response.json()
     assert value["status"] == "unavailable" and value["passages"] == []
@@ -207,7 +232,7 @@ def test_s1_operational_status_still_answers_but_does_not_notice_the_stopped_mod
 
 # ------------------------------------------------------------------ S2: stale data, queued work
 def test_s2_an_offline_calendar_keeps_last_known_events_and_says_unavailable_in_version_2(pg):  # noqa: F811
-    _row, source = api_source(pg)
+    source = private_source(pg)
     pg.writer.append([series_item()])
     assert pg.sync(source)["outcome"] == "ok"
     synced = pg.state(source)
@@ -233,7 +258,8 @@ def test_s2_an_offline_calendar_keeps_last_known_events_and_says_unavailable_in_
     (first,) = [c for c in briefing(pg.client, pg.headers)["calendars"] if c["id"] == str(source)]
     assert first["stale"] is False and "source_state" not in first
     # FINDING F3: the operations observer does not look at calendar sync at all.
-    assert "calendar_sync" in operations.WORK_NOT_OBSERVED
+    work = operations_post(pg.client, pg.headers, pg.admin, pg.user, "work-status")
+    assert "calendar_sync" in work["not_observed"]
 
 
 def test_s2_filing_waits_as_pending_then_as_unknown_and_is_never_rewritten_blindly(
@@ -253,7 +279,7 @@ def test_s2_filing_waits_as_pending_then_as_unknown_and_is_never_rewritten_blind
     destination = OutageDestination()
     destination.offline = True
     assert filing_worker.process(maker, row, destination) == "unknown"
-    for _ in range(calendar_codes.RETRY_ATTEMPTS_MAX + 1):
+    for _ in range(filing.MAX_ATTEMPTS + 1):
         due(admin, row)
         assert filing_worker.process(maker, row, destination) == "unknown"
     held = snap(admin, row)
@@ -313,7 +339,10 @@ def test_s3_the_pilot_folder_maps_no_space_to_bounded_retries_then_failed(
     identifier = created.json()["filing"]["id"]
     maker = sessionmaker(bind=runtime_engine, expire_on_commit=False)
 
+    staged = []
+
     def no_space(self, efd, proof, data):
+        staged.append(proof)
         raise OSError(errno.ENOSPC, "synthetic capacity exhausted")
 
     monkeypatch.setattr(folder_destination.FolderDestination, "stage", no_space)
@@ -326,6 +355,7 @@ def test_s3_the_pilot_folder_maps_no_space_to_bounded_retries_then_failed(
             assert waiting["state"] == "pending" and waiting["reason"] == "transient_error"
             due(admin, next_row(admin, identifier))
     assert outcomes == ["retried", "retried", "failed"]
+    assert len(staged) == filing.MAX_ATTEMPTS  # the injected error was reached every time
     final = state_of(admin, identifier)
     assert final["state"] == "failed" and final["reason"] == "attempts_exhausted"
     assert not (folder / path).exists()
