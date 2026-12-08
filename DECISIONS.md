@@ -452,3 +452,21 @@ The owner directed the project to finish one useful feature before expanding sco
 The owner stated, “I accept the Spec 081 synthetic local-folder pilot on the Mac mini based on the walkthrough.” This decision accepts the bounded synthetic pilot in disposable Mac mini Docker with one dedicated unsynced test folder. The Codex-operated walkthrough imported the published fixture twice with one document, approved the plan with zero file effects, filed once by separate exact request, opened the exact matching PDF from Finder, and replayed the request with no duplicate. A5's independent logical-restore drill is separate engineering evidence.
 
 Accepted runtime: base `c85acd3974a08e5bcf252bf76fc9402e4c9200f7` with the local Spec 081 source pinned by the 38-file review manifest SHA-256 `d383d629042c2cc683cffd6ea67eadd24aa88b7a6fe3cd6082106d811515908d` before this documentation change. The owner accepted on agent evidence. Personal walkthrough, integration and formal exact-`main` reviewer verification remain pending. Gate 7, full MVP-01, live invoices, NAS, production use and physical snapshot recovery remain outside this decision. See the [project status](PROJECT_MASTER.md#first-usable-feature--synthetic-invoice-folder-pilot-1-december-2026).
+
+## 4 December 2026 — Carry the local invoice drafting flow forward with a bounded model route (spec 082)
+
+The owner's A3 assignment carries forward the approved local invoice-drafting flow and directs closing the Compose-to-local-Ollama gap in the bounded opt-in profile, if every existing privacy boundary holds: default off, no added general API egress, no cloud inference, no inbound publication, a digest-pinned local model and only the permitted local model calls, preferring a constrained route to a general-purpose bridge. Provenance: that assignment, recorded by the Claude A3 session.
+
+Implementation choice made under that direction: an opt-in relay for those calls only, described in the [spec 082 contract](specs/082-mvp01-local-invoice-drafting/spec.md). Its container needs a non-internal network and so has network-level egress, limited by its code and not by the network. This residual is disclosed for review; no separate owner acceptance of it is recorded. Synthetic data only. No real invoice, production access, publication, commit, push or merge is authorized, and review, human verification and acceptance remain separate.
+
+## 7 December 2026 — Carry spec 082 forward with its known limits, drafting off by default
+
+On 6 December 2026 the owner approved in chat opening spec 082 as a draft pull request (PR #110). This supersedes the 4 December entry only where it says no commit or push is authorized.
+
+On 7 December 2026 the owner stated in chat, “Yes, accept and finish, but comment the PR to explicit the limits. So I can review it again later with ChatGPT.” The accepted limits, with `BUTLER_INVOICE_DRAFTS_ENABLED` off by default, are:
+
+- the local model did not reliably draft from synthetic text with several fields; manual review remains the path;
+- the opt-in relay container has network-level egress, limited by its code and not by the network;
+- the 12 second model deadline is close to the observed model timing and may report `unavailable` on a loaded host.
+
+This lets the draft proceed to further review. It is not acceptance of an MVP gate, of a deployment or of real data, and it does not mark the pull request ready or authorize a merge.

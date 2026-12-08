@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Session } from "./api";
 import { documentScopes, DocumentError, original, type Document } from "./documents-api";
 import * as api from "./invoices-api";
-import { completeDecisions, destinationProblem, DraftRejected, parseDraft, proposeDestination, sampleDraftSetup, type Destination, type DraftRequest, type DraftSetup, type Suggestion, type Suggestions } from "./invoice-draft";
+import { completeDecisions, destinationProblem, DraftRejected, draftRefusal, localDraftSetup, parseDraft, proposeDestination, sampleDraftSetup, type Destination, type DraftRequest, type DraftSetup, type Suggestion, type Suggestions } from "./invoice-draft";
 import FilingExecutionPanel from "./FilingExecutionPanel";
 import OriginalPages from "./OriginalPages";
 
@@ -28,22 +28,28 @@ function single(data: api.Data, f: api.FieldName): Suggestion | null {
   const usable = data.candidates[f].filter(c => c.value !== null);
   return usable.length === 1 && data.candidates[f].length === 1 ? { value: usable[0].value!, line: usable[0].evidence.line, quote: usable[0].evidence.quote } : null;
 }
-type DraftState = "off" | "waiting" | "applied" | "stale" | "invalid" | "failed" | "timeout" | "stopped" | "unavailable";
-const draftText: Record<DraftState, string> = {
-  off: "No sample draft was requested: every field already has a saved decision, or this view is read-only.",
-  waiting: "A sample background draft is on its way. Do not wait for it: every field can be decided now.",
-  applied: "The sample draft arrived. Its suggestions appear only on fields you had not decided; nothing was confirmed for you.",
-  stale: "A sample draft arrived for an earlier source or review and was discarded.",
-  invalid: "The sample draft was not valid against the source and was discarded. Continue manually.",
-  failed: "No sample draft could be produced. Continue manually.",
-  timeout: "No sample draft arrived in time. Continue manually.",
+type DraftState = "off" | "waiting" | "applied" | "stale" | "invalid" | "failed" | "timeout" | "stopped" | "unavailable" | "abstained" | "disabled" | "nothing" | "model";
+const draftText = (kind: "sample" | "local model"): Record<DraftState, string> => ({
+  off: `No ${kind} draft was requested: every field already has a saved decision, or this view is read-only.`,
+  waiting: `A ${kind} background draft is on its way. Do not wait for it: every field can be decided now.`,
+  applied: `The ${kind} draft arrived. Its suggestions appear only on fields you had not decided; nothing was confirmed for you.`,
+  stale: `A ${kind} draft arrived for an earlier source or review and was discarded.`,
+  invalid: `The ${kind} draft was not valid against the source and was discarded. Continue manually.`,
+  failed: `No ${kind} draft could be produced. Continue manually.`,
+  timeout: `No ${kind} draft arrived in time. Continue manually.`,
   stopped: "Continuing manually. A later draft will be ignored.",
-  unavailable: "The sample draft could not be checked against your current access and was discarded. Continue manually.",
-};
+  unavailable: `The ${kind} draft could not be checked against your current access and was discarded. Continue manually.`,
+  abstained: "The local model abstained. Continue manually.",
+  disabled: "Local drafting is not enabled for this installation. Continue manually.",
+  nothing: "Nothing was sent to a model: no field had one clear candidate in a complete scan. Continue manually.",
+  model: "The local model was busy, unavailable or too slow. Continue manually.",
+});
 const WITHDRAWN = "Access to this invoice is no longer available. Its content was removed from this view and nothing from a draft was applied. If Butler was opened again in another tab, this tab's sign-in may be out of date: reload the page.";
 const denied = (e: unknown) => (e instanceof api.InvoiceError || e instanceof DocumentError) && [401, 403, 404, 410].includes(e.status);
 
-export default function InvoiceOneScreen({ document: doc, session, onUnauthorized, onWithdrawn, draft = sampleDraftSetup }: { document: Document; session: Session; onUnauthorized: () => void; onWithdrawn: (message: string) => void; draft?: DraftSetup }) {
+export default function InvoiceOneScreen({ document: doc, session, onUnauthorized, onWithdrawn, draft: supplied, localDraft = false }: { document: Document; session: Session; onUnauthorized: () => void; onWithdrawn: (message: string) => void; draft?: DraftSetup; localDraft?: boolean }) {
+  const draft = supplied ?? (localDraft ? localDraftSetup(doc.scope, session.csrfToken) : sampleDraftSetup);
+  const draftName = draft.local ? "Local draft" : "Sample draft";
   const [receipt, setReceipt] = useState<api.Receipt | null>(null), [form, setForm] = useState<Form>(undecided), [drafted, setDrafted] = useState<Suggestions>({});
   const [draftState, setDraftState] = useState<DraftState>("off"), [custom, setCustom] = useState<Destination | null>(null), [dirty, setDirty] = useState(false);
   const [attest, setAttest] = useState(false), [planOnly, setPlanOnly] = useState(false), [busy, setBusy] = useState(true), [error, setError] = useState(""), [done, setDone] = useState(""), [sourceGone, setSourceGone] = useState(false);
@@ -70,10 +76,25 @@ export default function InvoiceOneScreen({ document: doc, session, onUnauthorize
     const request: DraftRequest = { document_id: doc.id, source_revision: doc.revision, source_sha256: data.source.sha256, review_revision: r.review_revision, candidates: data.candidates };
     let timer = setTimeout(() => { control.abort(); setDraftState("timeout"); }, draft.timeoutMs);
     try {
-      const raw = await draft.provider(request, control.signal).catch(() => { if (!control.signal.aborted) setDraftState("failed"); control.abort(); });
+      let raw: unknown;
+      try { raw = await draft.provider(request, control.signal); }
+      catch (e) {
+        if (control.signal.aborted) return;
+        const status = e instanceof api.InvoiceError ? e.status : 0;
+        if ([401, 403, 404].includes(status)) { withdraw(e); return; }
+        if (status !== 409 && status !== 410) { setDraftState("failed"); return; }
+        // Refused as stale or forgotten: the read tells whether the review, the source or access itself is gone.
+        clearTimeout(timer);
+        timer = setTimeout(() => { control.abort(); setDraftState("unavailable"); }, draft.timeoutMs);
+        await api.action(doc, "read", null, session.csrfToken, control.signal);
+        if (!control.signal.aborted) setDraftState("stale");
+        return;
+      }
       if (control.signal.aborted) return;
       clearTimeout(timer);
       parseDraft(raw, request, { document: doc, reviewRevision: latest.current?.review_revision ?? null });
+      const refusal = draftRefusal(raw);
+      if (refusal) { setDraftState(refusal); return; }
       // Current access and revisions are asked again before anything from the draft is shown, within its own deadline.
       timer = setTimeout(() => { control.abort(); setDraftState("unavailable"); }, draft.timeoutMs);
       const now = await api.action(doc, "read", null, session.csrfToken, control.signal);
@@ -228,14 +249,14 @@ export default function InvoiceOneScreen({ document: doc, session, onUnauthorize
       <details open={line !== null || undefined}><summary>Source text (evidence lines)</summary>
         <ol className="evidence-lines">{lines.map((text, i) => <li key={i} data-line={i + 1} tabIndex={-1} aria-current={line?.number === i + 1 ? "true" : undefined}>{text || " "}{line?.number === i + 1 && <> <button onClick={() => back(line.field)}>Back to {labels[line.field]}</button></>}</li>)}</ol>
       </details>
-      <p role="status">{draftText[draftState]}</p>
-      <p className="hint">Sample drafts come from no model: they replay labelled candidates after a delay.</p>
+      <p role="status">{draftText(draft.local ? "local model" : "sample")[draftState]}</p>
+      <p className="hint">{draft.local ? "A local model draft only points at lines Butler already extracted. It confirms nothing; saving the plan and filing stay separate steps of yours." : "Sample drafts come from no model: they replay labelled candidates after a delay."}</p>
       {draftState === "waiting" && <button onClick={stopDraft}>Continue without the draft</button>}
       {editable && <div className="memory-actions"><button disabled={busy || !acceptable.length} onClick={acceptShown}>Use all {acceptable.length} single suggestions</button><button disabled={busy || !missing.length} onClick={rest}>Mark all undecided fields Unknown</button></div>}
       {api.fields.map(f => {
         const d = form[f], suggestions: [string, Suggestion][] = d ? [] : [
           ...data.candidates[f].filter(c => c.value !== null).map(c => ["Extracted", { value: c.value!, line: c.evidence.line, quote: c.evidence.quote }] as [string, Suggestion]),
-          ...(drafted[f] ? [["Sample draft", drafted[f]!] as [string, Suggestion]] : [])];
+          ...(drafted[f] ? [[draftName, drafted[f]!] as [string, Suggestion]] : [])];
         return <fieldset key={f} disabled={!editable || busy} className="one-screen-field"><legend>{labels[f]}</legend>
           <p><strong>{!d ? "Not decided" : d.state === "unknown" ? "Unknown (your decision; not zero, not unpaid)" : "Confirmed by you"}</strong></p>
           <label>{labels[f]}<input data-field={f} aria-label={`${labels[f]} confirmed value`} maxLength={160} value={d?.state === "confirmed" ? d.value ?? "" : ""} placeholder={d?.state === "unknown" ? "Unknown" : ""} onChange={e => decide(f, { state: "confirmed", value: e.target.value, line: d?.line ?? null, note: d?.note ?? "" })} /></label>

@@ -2,10 +2,12 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app import identity, invoice_draft
 from app import invoice_review as invoices
-from app.auth_routes import get_db
+from app.auth_routes import get_db, run
 from app.document_routes import execute
 from app.manual_tasks import Scoped
 
@@ -31,6 +33,42 @@ def prepare(
         request,
         lambda token, csrf: invoices.operate(db, token, csrf, identifier, body, "prepare"),
     )
+
+
+@router.post("/{identifier}/draft")
+def draft(
+    identifier: UUID,
+    body: invoice_draft.Draft,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
+    plan = None
+
+    def prepared():
+        nonlocal plan
+        outcome, plan = invoice_draft.prepare(db, token, csrf, identifier, body)
+        return outcome
+
+    result = run(db, request, prepared, unsafe=True)
+    if result.status == 200 and plan is not None:
+        gate = run(
+            db,
+            request,
+            lambda: invoice_draft.authorize_dispatch(db, token, csrf, body, plan),
+            unsafe=True,
+        )
+        if gate.status != 200:
+            result = gate
+        else:
+            outcome = invoice_draft.infer(plan)
+            result = run(
+                db,
+                request,
+                lambda: invoice_draft.release(db, token, csrf, body, plan, outcome),
+                unsafe=True,
+            )
+    return JSONResponse(result.payload, status_code=result.status)
 
 
 @router.post("/{identifier}/review")
