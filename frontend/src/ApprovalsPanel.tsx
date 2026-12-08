@@ -109,7 +109,7 @@ export default function ApprovalsPanel({ session, onUnauthorized, target }: { se
     <h2>Approvals</h2>
     <p>Review and decide synthetic <code>validation.noop</code> requests for one granted scope. A decision records state only; no action is executed. This screen cannot consume an approval: only its requester can, outside this screen.</p>
     {!scopes.length ? <p>No supported record scope is currently granted.</p> : <>
-      <div className="overview-selection"><label>Approval scope<select value={scope} disabled={busy} onChange={event => { clear("Scope changed. Load to read current requests."); setScope(event.target.value as TaskScope); }}>{scopes.map(value => <option key={value} value={value}>{taskScopes[value]}</option>)}</select></label></div>
+      <div className="overview-selection"><label>Approval scope<select aria-label="Approval scope" value={scope} disabled={busy} onChange={event => { clear("Scope changed. Load to read current requests."); setScope(event.target.value as TaskScope); }}>{scopes.map(value => <option key={value} value={value}>{taskScopes[value]}</option>)}</select></label></div>
       <div className="memory-actions"><button disabled={busy} onClick={() => void load()}>Load pending approvals</button></div>
     </>}
     <p role="status">{message}</p>
