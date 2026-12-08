@@ -1,0 +1,25 @@
+From: billing@vendor.example.invalid
+To: household@example.invalid
+Subject: Synthetic MVP-01 drafting rehearsal invoice MVP01-2026-083
+Date: Wed, 25 Nov 2026 09:00:00 +0000
+Message-ID: <mvp01-draft-083@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============0830830830830830830=="
+
+--===============0830830830830830830==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Synthetic forwarded invoice for the local drafting rehearsal. No real data.
+
+--===============0830830830830830830==
+Content-Type: text/plain
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="invoice-MVP01-2026-083.txt"
+MIME-Version: 1.0
+
+SXNzdWVyOiBTeW50aGV0aWMgUmVoZWFyc2FsIFZlbmRvcgpJbnZvaWNlIG51bWJlcjogTVZQMDEt
+MjAyNi0wODMKSW52b2ljZSBkYXRlOiAyMDI2LTExLTI1CkR1ZSBkYXRlOiAyMDI3LTAxLTE1ClRv
+dGFsOiA4My42MApDdXJyZW5jeTogRVVSCg==
+
+--===============0830830830830830830==--
