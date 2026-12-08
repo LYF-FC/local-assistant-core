@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import tempfile
+import time
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -175,6 +176,12 @@ def deliver_notification(maker, reminder_id, when):
 
 def due_time():
     return identity.now_utc() + timedelta(seconds=1)
+
+
+def wait_until(when):
+    """Return once the application clock has reached ``when``; at once if it already has."""
+    while (remaining := (when - identity.now_utc()).total_seconds()) > 0:
+        time.sleep(remaining)
 
 
 # ------------------------------------------------------------------------------------------- jobs

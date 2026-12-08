@@ -1536,6 +1536,7 @@ class Notifications(Adapter):
             "owner_id": reminder["owner_id"],
             "reminder_id": reminder["id"],
             "task_id": task["id"],
+            "due": when,
         }
 
     def rec_from(self, row, scope, label):
@@ -1553,6 +1554,9 @@ class Notifications(Adapter):
         )
 
     def forget(self, caller, rec):
+        # Delivery was seeded under a clock frozen at the due time, which may still be ahead, and
+        # PostgreSQL refuses to move a reminder's updated_at backwards: let the real clock pass it.
+        fixtures.wait_until(rec.row["due"])
         task = caller.post(f"/api/v1/tasks/{rec.row['task_id']}/read", {"scope": rec.scope})
         assert task.status_code == 200, task.text[:200]
         done = caller.post(
