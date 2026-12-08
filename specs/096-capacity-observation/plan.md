@@ -19,4 +19,4 @@ Spec 084/095 observer shape, additive, no new dependency.
 - [x] Negative paths listed: denial, strict request, audit failure, probe/write failure, range, skew, least privilege.
 - [x] Hotspot files and migration-number collision noted.
 
-`PROJECT_MASTER.md` and the feature records are not edited: the approved scope reserves them, although `AGENTS.md` normally asks for a gate-entry update with delivered behaviour.
+The gate entry and register rows are updated in the documentation step, as `AGENTS.md` requires.

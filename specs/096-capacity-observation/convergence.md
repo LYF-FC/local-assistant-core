@@ -21,4 +21,4 @@ Branch engineering on `codex/muse-spec096-durable`, based on `1d9dc03`. Syntheti
 - No probe or writer exists, so a deployment shows `not_observed`. Choosing and activating one is an owner/host step.
 - Latest sample only: OPS-10 trends need recorded history, and reports and alerting are not started.
 - Revision 0042 collides with unmerged specs 093 and 095 (094 uses 0043). Whichever merges later must renumber and re-chain, including the audit read-event list (or it drops the sibling's event), the head assertions and `test-db-restore.sh`.
-- No `PROJECT_MASTER.md`, decision or register edit.
+- The gate entry and register rows are updated in the documentation step; no decision record is edited.
