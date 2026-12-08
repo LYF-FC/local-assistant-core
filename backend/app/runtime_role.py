@@ -169,6 +169,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 084: recorded recovery observations are read-only to the application.
+        cursor.execute(
+            sql.SQL("GRANT SELECT ON public.recovery_observations TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         cursor.execute(
             sql.SQL(
                 "GRANT SELECT, INSERT ON public.routine_revisions, public.routine_occurrences TO {}"

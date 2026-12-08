@@ -31,6 +31,31 @@ Application source is built into the images: **rebuild after every edit**. Sourc
 
 Single stack only: the fixed subnet and proxy-trust address cannot be shared. If another environment holds it (for example the default development stack `local-assistant-core-dev`/`butler-poc`), `start` names the conflicting network and refuses without stopping anything; stop that environment yourself first. Project names and ports alone do not isolate concurrent stacks, and the proxy allowlist is never loosened.
 
+### Isolated synthetic copy beside the owner stack (this wrapper not yet run against Docker)
+
+A second, separately named project for automated rehearsal. Without the two variables below the script behaves as described above; setting either one requires both to be valid.
+
+```bash
+BUTLER_MVP01_ISOLATED_ENV_FILE=<absolute path to a generated iso.env> \
+BUTLER_MVP01_ISOLATED_PROJECT=local-assistant-core-mvp01-iso-<suffix> \
+  bash scripts/mvp01-owner.sh start    # or: status | restart --kill | outage on | outage off
+```
+
+Every other command, including `reset`, is refused, and no teardown is provided. For each new run the caller generates a new directory (mode 0700, outside the checkout or under the git-ignored `.local/`, not owner state) holding `iso.env` (mode 0600) with exactly these keys as plain `KEY=value` lines, all values fresh and none copied from earlier settings:
+
+- `BUTLER_ENV=test`, `BUTLER_SPEECH_ENABLED=false`
+- `BUTLER_POSTGRES_DB`: a new disposable `butler_test_…` name not starting with the owner database name
+- `BUTLER_POSTGRES_USER=butler`, `BUTLER_POSTGRES_PASSWORD`, `BUTLER_RUNTIME_PASSWORD` (different random values, 24+ characters)
+- `BUTLER_HTTP_PORT`, `BUTLER_HTTPS_PORT` (unused, unreserved) and `BUTLER_AUTH_ORIGIN=https://localhost:<HTTPS port>`
+- `BUTLER_MVP01_MARKER=synthetic-rehearsal-<random>`
+- `BUTLER_ISOLATED_SUBNET` (unused private /28), `BUTLER_ISOLATED_IP_RANGE` (its upper /29), `BUTLER_ISOLATED_PROXY_IP` (its `.2` address)
+
+`start` needs `BUTLER_MVP01_OWNER_PASSWORD` (a fresh synthetic one) or an interactive terminal. State, including the public CA `butler-mvp01-dev-root.crt`, is written beside the env file. Other exported `BUTLER_*` and `COMPOSE_*` variables are removed from the isolated Compose process only (a synthetic password reaches just the fixture runs that name it); owner mode and the wrapper's own environment are not changed. A start is fresh only: it captures Docker networks, containers, volumes and the rendered configuration (with `infra/core/mvp01-isolated.override.yml` last), runs `scripts/mvp01-isolated-preflight.py` and stops on any finding or failed capture; the rendered configuration is then deleted. A failed start is not retried in the same directory. `status`, `restart --kill` and `outage` require the same env file and project as that start; `restart --kill` also requires an unchanged checkout. Each fixture run is told a mode (`BUTLER_MVP01_FIXTURE_MODE` = `owner` or `isolated`) and the expected database (`BUTLER_MVP01_EXPECTED_DATABASE`) and refuses unless settings and the live connection match. Without a mode only the owner database is accepted; an expected name alone authorizes nothing.
+
+When running the live checker against an isolated copy, `BUTLER_MVP01_ISOLATED_CHECK=1` for that command, with the copy's `https://localhost:<HTTPS port>` origin, removes the synthetic user's quiet hours so that a night run can deliver. Otherwise, and always on the owner origin (port 18444), existing quiet hours are left alone.
+
+The preflight judges a point-in-time capture and does not check memory or disk headroom. Tests use a fake `docker`. None of this is a test of a real stack or acceptance; rehearsal acceptance criteria (spec 076) are not executed by adding this tooling.
+
 ## Mounts (host source → container destination, purpose, mode)
 
 | Source | Destination | Purpose | Mode |
@@ -116,4 +141,32 @@ Fixtures (synthetic, generated deterministically by `scripts/mvp01-owner-fixture
 
 **Stated limits.** Real Poppler/Tesseract on synthetic bytes; OCR accuracy is not claimed and one scan on one setup was observed. Seccomp: default Docker profile plus an in-process guard, not verified confinement for this stack. Filing is metadata-only; the PDF bytes live in the application database only. Restart evidence is container restart and SIGKILL of the application, workers and the PDF worker; no host reboot. A scan has at most 2 OCR pages; handwriting, photos, several attachments and HTML mail are not supported.
 
+### Duplicate import checklist
+
+Scope: duplicate import of `invoice-pdf.eml` only (fixture SHA-256 `1a9da9a9540a78f1772af19550b5c92038e14c03b7077e0b6eb9fd298e416680`).
+
+- [ ] Confirm the fixture SHA-256 matches the value above before importing.
+- [ ] Record the exact revision under test: `______`
+- [ ] Run `bash scripts/mvp01-owner.sh rebuild`, then `status`. Confirm `pdf worker : running` and record the baseline ledger counts: `______`. Stop if either check is unavailable.
+- [ ] Sign in once.
+- [ ] Documents → *Import forwarded email…* → `invoice-pdf.eml`. Enter `MVP-01 paper invoice (text PDF)` as the document title. Expected: **Attachment imported unreviewed.** Record the outcome: `______`
+- [ ] Import `invoice-pdf.eml` a second time. Expected: **Exact email already imported**. Record the exact wording shown: `______`
+- [ ] In the documents list, count rows titled `MVP-01 paper invoice (text PDF)`. Expected: 1, with the badge **Text extracted**. Record: `______`
+- [ ] Run `status` again. Expected: ledger counts unchanged from baseline, because nothing was filed. Record: `______`
+- [ ] Record any other observation: `______`
+
+**Mismatch rule:** if the first import does not show **Attachment imported unreviewed**, if the second import does not show **Exact email already imported**, if more than one matching document appears, if the badge is not **Text extracted**, or if the ledger counts change, stop here. Do not continue or retry. Report the observed output and the revision recorded above.
+
 The live checker (`scripts/mvp01-owner-check.py paper-journey|paper-verify|paper-worker-down|paper-repaired|paper-peer|paper-hostile-import`) and the browser spec `frontend/e2e/mvp01-paper.spec.ts` are agent evidence only; they run on a disposable copy, not on your stack, and are not your acceptance.
+
+## Local invoice drafting evidence (spec 083)
+
+Agent evidence on a disposable stack, synthetic only. Contract and limits: [spec 083](../specs/083-mvp01-draft-rehearsal-evidence/spec.md). With `BUTLER_MVP01_OWNER_PASSWORD` set, using the origin `https://localhost:18444` and the exported CA:
+
+1. Note the ledger effects count in `status`.
+2. `python3 scripts/mvp01-owner-check.py draft-journey <origin> <ca> <state-file>` (needs a stack where this invoice was not yet reviewed).
+3. `bash scripts/mvp01-owner.sh restart`, then `restart --kill`.
+4. `python3 scripts/mvp01-owner-check.py draft-verify <origin> <ca> <state-file> <effects-before> <effects-now>`.
+5. `draft-peer` with the same three arguments also needs `BUTLER_MVP01_PEER_PASSWORD` (as for the `peer` mode, this means replacing the synthetic peer's password).
+
+Exit code 3 from `draft-journey` means drafting was **BLOCKED** or produced **NO-DRAFT** while the manual steps passed. This rehearsal stack does not compose the drafting profile, so expect `BLOCKED` (`disabled`) here.
