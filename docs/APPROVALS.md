@@ -22,6 +22,26 @@ All routes require an active HTTPS session. Unsafe methods also require exact Or
 
 Mismatch/stale/invalid transition returns 409; missing identity 401; scope/CSRF/owner denial 403; malformed input 422. Database or audit/commit failure releases no success response or state change. Audit records state transitions and binding metadata, not duplicate raw payloads or tokens.
 
+## Approvals screen (spec 088, frontend only)
+
+**Approvals** in the records workspace works on one granted record scope (household or a member's private scope) at a time. It uses the routes above and adds no route, permission or migration.
+
+It can:
+
+- list pending, unexpired requests with status and expiry, one page per **Load more approvals** click;
+- open one request (from the list or from an Attention inbox card) to show its payload, `payload_hash`, `policy_version` and expiry;
+- approve or reject a pending request, and cancel a pending or just-approved request you made, each after a separate confirmation that echoes the shown binding values.
+
+It cannot:
+
+- consume an approval (requester-only, deliberately outside this screen), create a request, or handle any action type other than `validation.noop`;
+- list resolved requests, so an approved request can be cancelled here only while its result is still open;
+- execute anything. A decision records state only.
+
+A confirmed result shows the status the server returned. A 409 (expired, already resolved, or binding mismatch) is reported as refused, the request is read once more, and decision controls stay withdrawn until you open it again. Denied or missing access (401/403/404/410) clears the screen. Any other failure or malformed response after a decision is reported as an unknown outcome and is not retried. A payload containing an integer the browser cannot show exactly cannot be approved here. Content stays in memory and clears when the tab is hidden or the scope changes. There is no time limit: it stays until one of these clearing events or a later request replaces or clears it, so a withdrawn grant is noticed only then.
+
+Evidence is synthetic: unit tests mock the API, and `frontend/e2e/approvals.spec.ts` (gated by `BUTLER_APPROVALS_BROWSER_TESTS=1`) runs on its own disposable stack in the CI containers job. This is not host or owner acceptance.
+
 ## Database boundary
 
 Migration 0003 adds binding fields, approval state guards, and audit guards rejecting normal UPDATE/DELETE/TRUNCATE. The API connects as butler_runtime, not a table owner/superuser. It can append audit, perform identity/session/rate operations and update approval states; it cannot administer users/scopes, read audit wholesale, disable guards or run DDL.

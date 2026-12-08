@@ -17,9 +17,9 @@ Choose **Attention inbox** in the records workspace, pick one granted scope and 
 
 Each source is read separately. The sections are not one consistent snapshot, and each shows its own read time. First pages are read, and the view never shows a total count. When more records exist the message is specific to the section: pending approvals can be paged inside the inbox with **Load more approvals** (explicit, one page per click, same cursor contract, one audit event per page, never extending the 60-second view lifetime); filing and notification sections say that no screen in this release lists those records, so the rest cannot be viewed; documents, reminders and tasks name the existing view that lists them. "More records exist" is never presented as "more records can be opened".
 
-## Pending approvals are evidence only
+## Pending approvals are evidence only in the inbox
 
-The list returns only: id, scope, action type, status, requested and expiry time, and a `requested_by_you` flag. It never returns the sealed payload, payload hash, policy version, requester or approver identity. `requested_by_you` is a label; it implies no self-approval restriction. There is no approvals detail screen and no Open control. The inbox sends no request to approval GET, decide, cancel or consume.
+The list returns only: id, scope, action type, status, requested and expiry time, and a `requested_by_you` flag. It never returns the sealed payload, payload hash, policy version, requester or approver identity. `requested_by_you` is a label; it implies no self-approval restriction. Since spec 088 each card has **Open in Approvals**, which passes only the scope and request id to the [Approvals screen](APPROVALS.md#approvals-screen-spec-088-frontend-only); that screen rereads the request under current authorization. The inbox itself sends no request to approval GET, decide, cancel or consume.
 
 Each list request (every page) writes one metadata-only audit event `approval.query` carrying the returned count. The audit schema has no event-name restriction; a test pins the name. If the audit write fails, the page is withheld (503, no payload) and the client shows the approvals source as unavailable, not empty. The list writes no approval row and applies no lazy expiry.
 
@@ -38,4 +38,4 @@ Shared records stay read-only for non-owners; private records must belong to the
 
 ## Boundaries
 
-In-app records only. No live provider, external delivery or infrastructure health is checked. The only API change is the read-only `task_id` field on the notification query response. No new grant, migration, worker or approvals screen was added, and no search was broadened (the existing scoped search remains the search entry). Gate 2's criterion is unchanged; Gate 2 stays open, CORE-08 and UI-01 stay partial, and no status counts changed. Private-host and mobile-device acceptance, real providers and owner acceptance remain separate and unperformed.
+In-app records only. No live provider, external delivery or infrastructure health is checked. The only API change is the read-only `task_id` field on the notification query response. Spec 071 added no new grant, migration, worker or approvals screen (the screen came later, in spec 088), and no search was broadened (the existing scoped search remains the search entry). Gate 2's criterion is unchanged; Gate 2 stays open, CORE-08 and UI-01 stay partial, and no status counts changed. Private-host and mobile-device acceptance, real providers and owner acceptance remain separate and unperformed.
