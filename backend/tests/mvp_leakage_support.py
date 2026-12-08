@@ -556,7 +556,7 @@ class Finance(Adapter):
 
 class Routines(Adapter):
     name = "routines"
-    mutations = ("correct", "pause", "forget")
+    mutations = ("correct", "pause", "forget", "delegate")
     extra_by_id = ("occurrences",)
 
     def occurrences(self, caller, rec):
@@ -605,6 +605,8 @@ class Routines(Adapter):
         if name == "correct":
             body = self.values(rec.scope, "hijack", title="Synthetic hijacked title")
             return self._post(caller, rec, "correct", **body, expected_revision=revision)
+        if name == "delegate":
+            return self._post(caller, rec, "delegate", delegate_id=rec.row["owner_id"])
         action = "pause" if name == "pause" else "forget"
         return self._post(caller, rec, "action", expected_revision=revision, action=action)
 

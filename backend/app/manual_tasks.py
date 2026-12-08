@@ -9,7 +9,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from sqlalchemy import or_, select, text, update
 
 from app import identity
-from app.models import AuthSession, ManualTask, ManualTaskRevision, User
+from app.models import AuthSession, ManualTask, ManualTaskRevision, User, UserScope
+from app.models import Scope as ScopeRecord
 
 Scope = Literal["household_shared", "member_a_private", "member_b_private"]
 Status = Literal["open", "done", "cancelled"]
@@ -58,6 +59,10 @@ class Transition(Expected):
 
 class Delegate(Scoped):
     assignee_id: UUID
+
+
+class RoutineDelegate(Scoped):
+    delegate_id: UUID
 
 
 class History(Scoped):
@@ -229,6 +234,42 @@ def eligible_recipient(db, identifier, scope):
             )
         )
     return scope in identity.memberships(db, recipient)
+
+
+def recipients(db, token, csrf, body):
+    """Names offered by the delegation screen. Delegation itself rechecks eligibility."""
+    current = authority(db, token, csrf, body.scope)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    rows = []
+    # Same rule as eligible_recipient: only shared work can name another member.
+    if body.scope == "household_shared":
+        rows = db.execute(
+            select(User.id, User.display_name)
+            .join(UserScope, UserScope.user_id == User.id)
+            .join(ScopeRecord, ScopeRecord.id == UserScope.scope_id)
+            .where(ScopeRecord.key == body.scope, User.is_active, User.id != user.id)
+            .order_by(User.display_name, User.id)
+            .limit(50)
+        ).all()
+    session.last_seen_at = identity.now_utc()
+    identity.audit(
+        db,
+        "tasks.recipients",
+        "success",
+        user=user,
+        scope=body.scope,
+        metadata={"returned": len(rows)},
+    )
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "scope": body.scope,
+            "items": [{"id": str(r.id), "display_name": r.display_name} for r in rows],
+        },
+    )
 
 
 def create(db, token, csrf, body):

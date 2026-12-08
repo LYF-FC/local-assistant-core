@@ -1,6 +1,6 @@
 # Recurring routines — spec 055
 
-Recurring routines add finite daily/weekly task creation to the manual agenda and creator-private in-app reminders. They use structured state and an optional local worker, with no model, external messaging, calendar write or real integration. This is a bounded ORG-03/CORE-11/REM-01 foundation; monthly/holiday/exception rules, delegated recipients, calendar coupling and external notification acceptance remain open.
+Recurring routines add finite daily/weekly task creation to the manual agenda and creator-private in-app reminders. They use structured state and an optional local worker, with no model, external messaging, calendar write or real integration. This is a bounded ORG-03/CORE-11/REM-01 foundation; monthly/holiday/exception rules, reminder recipients other than the creator, calendar coupling and external notification acceptance remain open.
 
 ## Preview, authorize and use
 
@@ -31,6 +31,14 @@ Quota bounds are 10 routine identities/creator including forgotten tombstones, 1
 **Forget routine and generated tasks** atomically stops creation, scrubs its current/all historical payloads and every generated task/current historical payload, and cancels active linked reminders. Minimal identity/date/outcome/task-reference and scheduling/audit receipts remain; they contain no copied title/details/source text. Closing or forgetting one generated task independently does not stop the routine's other future dates. Old exports/backups/provider originals cannot be recalled.
 
 History is creator-only, five revisions/page. Occurrences show 25 local dates/page and current authorized task status. Download requires explicit unmanaged-copy acknowledgement and freshly reauthorizes a five-revision history page plus the first 25 occurrences/current tasks, with cursors. The API export also accepts `after_date` to select another occurrence page. This is a live bounded download, not an entire collection or globally coherent backup. Forgotten history remains scrubbed.
+
+## Delegation (spec 094, branch implementation)
+
+The creator of an active **shared** routine can delegate it to another active shared member (**Choose delegate…**, or `POST /api/v1/routines/{id}/delegate` with `scope` and `delegate_id`). Tasks generated from then on are assigned to that member, who may mark them done or cancel them as described in [manual tasks](MANUAL_TASKS_AGENDA.md). The creator still owns the routine and the tasks; reminders stay private to the creator. Tasks that already exist keep their assignee. Private routines cannot be delegated. Naming yourself clears the delegate.
+
+Delegation does not expire. A delegate who is later deactivated or loses the scope can no longer act, yet new tasks are still assigned to them until the creator changes it. A paused, blocked or finished routine keeps its delegate and refuses delegation changes; resume it first. Each change adds a routine revision and counts toward the 100 human changes; each accepted request writes one `routines.delegate` audit event. Forgetting a routine clears the delegate.
+
+The screen lists eligible members through `POST /api/v1/tasks/recipients`, which returns only the id and display name of up to 50 other active shared members to a current shared member. Migration `0043_routine_delegation` is required; downgrading it drops routine delegations, while already generated tasks keep their assignee. See [spec 094](../specs/094-routine-delegation/spec.md).
 
 ## Worker and recovery boundary
 

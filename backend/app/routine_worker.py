@@ -121,7 +121,8 @@ def process(db, candidate):
                 details=values["details"],
                 source_reference=f"Routine {row.id} · revision {row.revision}",
                 status="open",
-                assignee_id=user.id,
+                # Delegation lasts until the owner changes it; there is no automatic fallback.
+                assignee_id=row.delegate_id or user.id,
                 due_at=due,
                 created_at=now,
                 updated_at=now,

@@ -1,0 +1,18 @@
+# Convergence
+
+Analyze/converge against the approved scope, 8 December 2026.
+
+Matches: migration 0043 chained from 0042 (0042 added no index, so none added); delegate route and rules; worker assignment; screen controls; unit, client and register updates.
+
+Differences from the scope text:
+
+- Added `POST /api/v1/tasks/recipients` (see spec.md).
+- A routine delegation change counts toward the human-change limit.
+- `PROJECT_MASTER.md` gained one branch-evidence line, as `AGENTS.md` requires; no status claim changed.
+
+Evidence in the implementation session:
+
+- `make frontend policy`: passed (928 frontend tests, build, policy).
+- Backend lint and format: passed. `test_routine_delegation.py`, routines, schema-head and leakage tests: passed.
+- Full non-integration backend suite: not green here. Tests in `test_recovery*` and one `test_calendar_fetch` test fail or error. This diff does not touch their code; they were not re-run on an unmodified base.
+- Not run: PostgreSQL integration tests (including the new one and the 0043 round trip), restore drill, browser tests, a live walkthrough.

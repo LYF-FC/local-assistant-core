@@ -3,7 +3,7 @@ import * as api from "./routines-api";
 const id="11111111-1111-4111-8111-111111111111",owner="22222222-2222-4222-8222-222222222222";
 const values:api.Values={scope:"household_shared",title:"Synthetic routine",details:"<script>inert source</script>",source_reference:"Synthetic source",timezone:"UTC",local_time:"09:00",frequency:"daily",interval:1,weekdays:[],starts_on:"2026-11-09",ends_on:"2026-11-10",remind:true};
 const data={values,plan:[{day:"2026-11-09",due_at:"2026-11-09T09:00:00+00:00"},{day:"2026-11-10",due_at:"2026-11-10T09:00:00+00:00"}]};
-const row={id,owner_id:owner,scope:"household_shared",state:"active",revision:1,changes:0,position:0,next_at:data.plan[0].due_at,data,created_at:"2026-11-09T08:00:00Z",updated_at:"2026-11-09T08:00:00Z",can_edit:true};
+const row={id,owner_id:owner,delegate_id:null,scope:"household_shared",state:"active",revision:1,changes:0,position:0,next_at:data.plan[0].due_at,data,created_at:"2026-11-09T08:00:00Z",updated_at:"2026-11-09T08:00:00Z",can_edit:true};
 const preview=()=>({schema_version:1,scope:"household_shared",data,checked_at:new Date().toISOString(),valid_until:new Date(Date.now()+55000).toISOString()});
 afterEach(()=>vi.unstubAllGlobals());
 it("checks finite plan/cursor and preserves inert template text",()=>{expect(api.parseRoutine(row,"household_shared").data?.values.details).toContain("<script>");expect(api.parsePreview(preview(),values).data.plan).toHaveLength(2);});
@@ -12,3 +12,9 @@ it.each(["expired","long","different_values","other_scope"])("rejects %s preview
 it("sends explicit bounded intent as one protected no-store POST",async()=>{const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify(row)));vi.stubGlobal("fetch",fetch);const signal=new AbortController().signal;await api.save(values,null,"synthetic",signal);expect(fetch).toHaveBeenCalledWith("/api/v1/routines",expect.objectContaining({method:"POST",cache:"no-store",credentials:"same-origin",redirect:"error",signal,body:JSON.stringify({...values,authorize_future_tasks:true})}));expect(fetch).toHaveBeenCalledTimes(1);});
 it.each([401,403,409,410,422,429,503])("sanitizes %s without retry",async status=>{const fetch=vi.fn().mockResolvedValue(new Response("private details",{status}));vi.stubGlobal("fetch",fetch);await expect(api.save(values,null,"synthetic",new AbortController().signal)).rejects.toBeInstanceOf(api.RoutineError);expect(fetch).toHaveBeenCalledTimes(1);});
 it("accepts terminal scrubbed metadata",()=>{expect(api.parseRoutine({...row,state:"forgotten",revision:3,changes:1,next_at:null,data:null},"household_shared").data).toBeNull();});
+it("delegates a routine with an exact request and rejects a different delegate",async()=>{
+ const member="33333333-3333-4333-8333-333333333333";const current=api.parseRoutine(row,"household_shared");const fetch=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({...row,delegate_id:member,revision:2,changes:1}))).mockResolvedValueOnce(new Response(JSON.stringify(row)));vi.stubGlobal("fetch",fetch);
+ expect((await api.delegateRoutine(current,member,"synthetic",new AbortController().signal)).delegate_id).toBe(member);expect(fetch.mock.calls[0][0]).toBe(`/api/v1/routines/${id}/delegate`);expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:"household_shared",delegate_id:member});
+ await expect(api.delegateRoutine(current,member,"synthetic",new AbortController().signal)).rejects.toThrow("Invalid routine");
+});
+it("requires a delegate field on current routines but not on older revisions",()=>{const {delegate_id:_,...old}=row;expect(()=>api.parseRoutine(old,"household_shared")).toThrow();expect(api.parseRoutine(old,"household_shared",true).delegate_id).toBeNull();});

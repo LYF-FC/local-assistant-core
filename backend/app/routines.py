@@ -32,6 +32,7 @@ def document(row):
         "id": str(row.id),
         "owner_id": str(row.owner_id),
         "scope": row.scope_key,
+        "delegate_id": str(row.delegate_id) if row.delegate_id else None,
         "state": row.state,
         "revision": row.revision,
         "changes": row.changes,
@@ -251,8 +252,33 @@ def occurrence_page(db, row, user, after=None):
     }
 
 
+def delegate(db, token, user, row, body):
+    """Name who is assigned the tasks generated from now on. Existing tasks are unchanged."""
+    if row.state != "active":
+        return identity.denied(db, 409, "routines.invalid_delegation", user=user)
+    target = None if body.delegate_id == row.owner_id else body.delegate_id
+    if target and not tasks.eligible_recipient(db, target, row.scope_key):
+        return identity.denied(db, 409, "routines.recipient_denied", user=user)
+    metadata = {"recipient_id": str(target) if target else None}
+    if row.delegate_id == target:
+        audit(db, user, row, "delegate", metadata=metadata)
+        return identity.Result(200, presented(row, user))
+    if row.changes >= 100 or row.revision >= 997:
+        return identity.denied(db, 429, "routines.change_limit", user=user)
+    row.delegate_id = target
+    row.changes += 1
+    row.revision += 1
+    row.updated_at = identity.now_utc()
+    record(db, user, row, "delegate", metadata=metadata)
+    if identity.resolve(db, token, refresh_session=True) is None:
+        raise SQLAlchemyError("Routine authority expired; delegation rolled back")
+    return identity.Result(200, presented(row, user))
+
+
 def operate(db, token, csrf, identifier, body, operation):
     unsafe = operation in {"correct", "action"}
+    # Delegation takes a shared lock on the actor so two owners naming each other cannot deadlock.
+    locking = unsafe or operation == "delegate"
     current = tasks.authority(
         db, token, csrf, body.scope, exclusive_user=unsafe, event_prefix="routines"
     )
@@ -262,7 +288,7 @@ def operate(db, token, csrf, identifier, body, operation):
     row = db.scalar(
         select(Routine)
         .where(Routine.id == identifier, *visible(user, body.scope))
-        .with_for_update(read=not unsafe)
+        .with_for_update(read=not locking)
         .execution_options(populate_existing=True)
     )
     if identity.resolve(db, token, refresh_session=True) is None:
@@ -312,6 +338,8 @@ def operate(db, token, csrf, identifier, body, operation):
     if row.state == "forgotten":
         audit(db, user, row, "forgotten_read")
         return identity.Result(410, presented(row, user))
+    if operation == "delegate":
+        return delegate(db, token, user, row, body)
     if not unsafe:
         audit(db, user, row, "read")
         return identity.Result(200, presented(row, user))
@@ -351,7 +379,7 @@ def operate(db, token, csrf, identifier, body, operation):
     if action == "forget":
         for task in linked:
             forget_task(db, user, task)
-        row.state, row.data, row.next_at = "forgotten", None, None
+        row.state, row.data, row.next_at, row.delegate_id = "forgotten", None, None, None
     elif action == "pause":
         row.state, row.next_at = "paused", None
     else:

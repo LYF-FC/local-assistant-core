@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createTask, listTasks, parseTask, parseTaskPage, taskAction, TaskError, taskHistory } from "./tasks-api";
+import { createTask, delegateTask, listRecipients, listTasks, parseTask, parseTaskPage, taskAction, TaskError, taskHistory } from "./tasks-api";
 import { filters, page, task } from "./test-support/tasks";
 const signal=()=>new AbortController().signal;
 const response=(v:unknown)=>new Response(JSON.stringify(v));
@@ -34,3 +34,12 @@ it("accepts another member as history actor only for their own completion or can
  expect((await taskHistory(task,0,"synthetic",signal())).items[0].actor_id).toBe(delegate);await expect(taskHistory(task,0,"synthetic",signal())).rejects.toThrow("Invalid task");await expect(taskHistory(task,0,"synthetic",signal())).rejects.toThrow("Invalid task");
 });
 it("propagates aborts with no retry",async()=>{const fetch=vi.fn().mockRejectedValue(new DOMException("Aborted","AbortError"));vi.stubGlobal("fetch",fetch);await expect(listTasks(filters,"synthetic",signal())).rejects.toMatchObject({name:"AbortError"});expect(fetch).toHaveBeenCalledTimes(1);});
+it("delegates with an owner-bound request and rejects a different assignment",async()=>{
+ const member="33333333-3333-4333-8333-333333333333";const fetch=vi.fn().mockResolvedValueOnce(response({...task,assignee_id:member,revision:task.revision+1})).mockResolvedValueOnce(response({...task,assignee_id:null})).mockResolvedValueOnce(response({...task,assignee_id:null}));vi.stubGlobal("fetch",fetch);
+ expect(await delegateTask(task,member,"synthetic",signal())).toMatchObject({assignee_id:member});expect(fetch.mock.calls[0][0]).toBe(`/api/v1/tasks/${task.id}/delegate`);expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:task.scope,assignee_id:member});
+ expect(await delegateTask(task,task.owner_id,"synthetic",signal())).toMatchObject({assignee_id:null});await expect(delegateTask(task,member,"synthetic",signal())).rejects.toThrow("Invalid task");
+});
+it("accepts only a bounded recipient directory for the requested scope",async()=>{
+ const page={schema_version:1,scope:"household_shared",items:[{id:"33333333-3333-4333-8333-333333333333",display_name:"Synthetic member"}]};vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(response(page)).mockResolvedValueOnce(response({...page,scope:"member_a_private"})).mockResolvedValueOnce(response({...page,items:[{id:"bad",display_name:"x"}]})));
+ expect(await listRecipients("household_shared","synthetic",signal())).toHaveLength(1);await expect(listRecipients("household_shared","synthetic",signal())).rejects.toThrow("Invalid task");await expect(listRecipients("household_shared","synthetic",signal())).rejects.toThrow("Invalid task");
+});
