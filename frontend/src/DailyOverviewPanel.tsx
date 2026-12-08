@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import NeedsCandidates from "./NeedsCandidates";
 import type { Session } from "./api";
 import { taskScopes, type TaskScope } from "./tasks-api";
 import { displayTimezone, documentAttention, eventMarks, limitNotes, loadOverview, localDay, OverviewDenied, sourceNote, type Destination, type Overview, type Selection } from "./daily-overview";
@@ -77,6 +78,7 @@ export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: 
           {!briefing.events.length && <p>No occurrences in this bounded response. Check source coverage and freshness.</p>}
           <ul>{briefing.events.map(row => <li key={row.id}><strong>{row.title}</strong> · {row.kind === "timed" ? `${row.start}–${row.end}` : `${row.start_date}–${row.end_date} (end exclusive)`}. Source: {row.source_label}, revision {row.source_revision}. {row.status === "tentative" ? "Tentative. " : ""}{(() => { const state = row.source_state, last = row.stale || (row.availability !== "ready" && row.availability !== "setup_required"), note = state && state !== "available" ? `Source ${state.replace("_", " ")}. ` : ""; return (last ? `Last-known event: ${row.availability}, ${row.stale ? "stale" : "unverified"}. ` : "") + note + (last || note ? "" : "Snapshot only; not a live provider check. "); })()}{row.possible_conflict ? "Possible calendar overlap. " : ""}{eventMarks(row)}</li>)}</ul>
           <h4>Open due tasks shown: {briefing.tasks.length}</h4><ul>{briefing.tasks.map(row => <li key={row.id}>{row.title} · {row.overdue ? "Overdue before this day" : "Due in this day"} · {row.due_at}. {row.assignee_id ? "Assigned to record owner." : "Assignment unknown."}</li>)}</ul>
+          {briefing.needs_candidates && <NeedsCandidates needs={briefing.needs_candidates} />}
           <p>Undated and later tasks are outside this day view. Memory details and job health are not aggregated here.</p>
         </>}
         <div className="memory-actions"><button onClick={() => open({ view: "calendar", selection: data.selection })}>Open calendar and briefing</button><button onClick={() => open({ view: "tasks", scope: data.selection.scope })}>Open scoped task list</button></div>

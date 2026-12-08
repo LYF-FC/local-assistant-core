@@ -26,6 +26,7 @@ function briefingV2(){
  v.calendars[0]={...v.calendars[0],mode:"manual",source_state:"stale",as_of:window.fetched_at,unreadable:0};
  v.events[0]={...v.events[0],source_state:"stale",as_of:window.fetched_at,days:["2026-10-25"],continues:false,recurring:true,exception:"modified",possible_duplicate_of:[dupId]};
  v.limits={sources:{shown:1,truncated:false,omitted_at_least:0},events:{shown:1,truncated:false,omitted_at_least:0},tasks:{shown:0,truncated:false,omitted_at_least:0},memories:{shown:0,truncated:false,omitted_at_least:0},unreadable_items:0};
+ v.needs_candidates={items:[],truncated:false};
  return v;
 }
 const parse2=(v:unknown)=>api.parseBriefing(v,"household_shared","2026-10-25","UTC");

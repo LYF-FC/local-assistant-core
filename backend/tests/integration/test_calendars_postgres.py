@@ -12,6 +12,9 @@ import pytest
 from sqlalchemy import event, or_, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from test_calendars import briefing, call, create, window
+from test_documents import upload
+from test_manual_tasks import create as task
+from test_routines import create as routine
 
 from app import identity
 from app.manage import set_scope
@@ -275,3 +278,27 @@ def test_forged_history_and_tombstone_resurrection_denied(scenario, runtime_engi
                 "data": '{"label":"Synthetic","status":"setup_required","window":null}',
             },
         )
+
+
+def test_runtime_role_composes_needs_candidates_within_one_private_scope(scenario):
+    client, h, _, admin, uid = scenario
+    # A private scope is owner-only, so rows retained from other tests cannot appear.
+    scope = "member_a_private"
+    with admin.begin() as db:
+        set_scope(db, db.get(User, uid), scope, True)
+    due = task(client, h, scope=scope, due_at="2026-10-25T12:00:00+01:00").json()
+    document = upload(client, h, scope=scope).json()
+    starts = (identity.now_utc() + timedelta(days=2)).date().isoformat()
+    ends = (identity.now_utc() + timedelta(days=30)).date().isoformat()
+    routine_row = routine(client, h, scope=scope, starts_on=starts, ends_on=ends).json()
+    task(client, h, due_at="2026-10-25T12:00:00+01:00")  # shared: must not be composed
+    body = briefing(client, h, scope=scope, horizon_days=1).json()
+    codes = [n["code"] for n in body["needs_candidates"]["items"]]
+    assert f"task_due:{due['id']}" in codes
+    assert f"document_review:{document['id']}" in codes
+    assert len([c for c in codes if c.startswith(("task_due", "document_review"))]) == 2
+    later = briefing(client, h, scope=scope, day=ends, horizon_days=1).json()
+    assert f"routine_window_ending:{routine_row['id']}" in [
+        n["code"] for n in later["needs_candidates"]["items"]
+    ]
+    assert "needs_candidates" not in briefing(client, h, scope=scope).json()

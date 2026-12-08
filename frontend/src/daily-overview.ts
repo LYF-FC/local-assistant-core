@@ -1,5 +1,5 @@
 import type { Session } from "./api";
-import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing } from "./calendars-api";
+import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate } from "./calendars-api";
 import { DocumentError, list, type Document, type Page } from "./documents-api";
 import { listReminders, ReminderError, type ReminderPage } from "./reminders-api";
 import { taskScopes, type TaskScope } from "./tasks-api";
@@ -97,6 +97,16 @@ export function limitNotes(briefing: Briefing): string[] {
   }
   if (limits.unreadable_items) notes.push(`${limits.unreadable_items} stored calendar item${limits.unreadable_items === 1 ? "" : "s"} could not be read; the agenda may be incomplete.`);
   return notes;
+}
+export function needText(row: NeedCandidate): string {
+  const rule = {
+    task_due: "An open task is due in this period",
+    routine_window_ending: "A finite routine ends in this period",
+    document_review: "A document is marked as not reviewed",
+    filing_failed: "A filing is recorded as failed",
+    notification_failed: "A notification is recorded as failed",
+  }[row.rule];
+  return `Candidate, not confirmed: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.`;
 }
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];
