@@ -52,6 +52,16 @@ A technical administrator can choose **Load recovery observation**. Nothing load
 - **Operator notes:** a restored database carries the source's observations, so it can show `fresh` or an earlier restore result that says nothing about the restore just performed. After upgrading, rerun `app.runtime_role`, or this view answers 503. Downgrading deletes every recorded observation.
 - **What it cannot show:** that a backup exists, is intact or can be restored. The 48-hour and 30-day bounds are engineering bounds, not a freshness, retention or recovery policy. No gate or register status changes.
 
+## Capacity status (spec 096; branch engineering, synthetic-only)
+
+A technical administrator can choose **Load capacity status**. Nothing loads with the overview and nothing polls. See [spec 096](../specs/096-capacity-observation/spec.md).
+
+- **Source:** the table `capacity_observations` (migration 0042): one row per category (`database_storage`, `disk_headroom`) with a byte count and the database time. No probe ships and nothing in the application records a sample; until a separately authorized writer exists, rows come only from synthetic test fixtures, so every category reads `not_observed`.
+- **States:** `observed` (at most 24 hours old), `stale` or `not_observed`. A time more than 5 seconds ahead of the server is `stale` with no age.
+- **Request and audit:** protected POST `/api/v1/operations/capacity-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.capacity_status` event (an operations read in the audit summary) is committed before release; failure withholds the response.
+- **Operator notes:** after upgrading, rerun `app.runtime_role`, or this view answers 503. A restored database carries the source's rows. Downgrading deletes every recorded sample.
+- **What it cannot show:** a verified measurement of any host, disk or NAS, a trend (only the latest sample is kept) or an alert. The overview's disk and NAS headroom row stays unknown. No gate or register status changes.
+
 ## Privacy and failure
 
 Protected POST `/api/v1/operations/read` requires strict `{scope:"technical_admin"}`, HTTPS, exact Host/Origin, current session, CSRF and current grant. Existing installation membership locking prevents grant changes during the transaction; session authority is revalidated after querying. No schema, migration, DB grant, dependency, fixture, production setting or private-deployment change is introduced.

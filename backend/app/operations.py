@@ -10,11 +10,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select, text
 
-from app import identity
+from app import capacity_observations, identity
 from app import queue_eligibility as eligible
 from app.config import settings
 from app.manual_tasks import authority, stamp
 from app.models import (
+    CapacityObservation,
     DurableJob,
     FilingExecution,
     JobOutbox,
@@ -106,6 +107,17 @@ RECOVERY_NOT_OBSERVED = (
 
 
 class RecoveryStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+# Spec 096: recorded capacity samples. Fixed engineering bounds for this view, not a threshold,
+# sampling or capacity policy.
+CAPACITY_FRESH = timedelta(hours=24)
+CAPACITY_CLOCK_SKEW = timedelta(seconds=5)
+
+
+class CapacityStatusRead(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     scope: Literal["technical_admin"]
 
@@ -475,4 +487,78 @@ def recovery_status(db, token, csrf, body):
         "not_observed": list(RECOVERY_NOT_OBSERVED),
     }
     identity.audit(db, "operations.recovery_status", "success", user=user, scope="technical_admin")
+    return identity.Result(200, payload)
+
+
+def observe_capacity(db, checked):
+    """One entry per catalogue category, from its latest recorded sample as of ``checked``.
+
+    A time further ahead of ``checked`` than the skew tolerance cannot be aged: it is ``stale``
+    with no age, never ``observed``.
+    """
+    table = CapacityObservation
+    latest = {
+        row.category: row
+        for row in db.execute(select(table.category, table.recorded_at, table.value_bytes))
+    }
+    rows = []
+    for key in capacity_observations.CATEGORIES:
+        row = latest.get(key)
+        state, at, value, age = "not_observed", None, None, None
+        if row is not None:
+            at, value = identity.aware(row.recorded_at), row.value_bytes
+            elapsed = checked - at
+            state = "stale"
+            if elapsed >= -CAPACITY_CLOCK_SKEW:
+                elapsed = max(elapsed, timedelta())
+                if elapsed <= CAPACITY_FRESH:
+                    state = "observed"
+                age = int(elapsed.total_seconds())
+        rows.append(
+            {
+                "key": key,
+                "state": state,
+                "recorded_at": None if at is None else stamp(at),
+                "value_bytes": value,
+                "age_seconds": age,
+            }
+        )
+    return rows
+
+
+def capacity_status(db, token, csrf, body):
+    """Recorded capacity samples for a technical administrator (spec 096).
+
+    It reports what was recorded, never a verified measurement of any host or disk.
+    """
+    current = authority(
+        db, token, csrf, body.scope, event_prefix="operations", scope_lock="installation"
+    )
+    if isinstance(current, identity.Result):
+        return current
+    user, _ = current
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": WORK_LOCK_TIMEOUT})
+        db.execute(
+            text("SELECT set_config('statement_timeout', :v, true)"),
+            {"v": WORK_STATEMENT_TIMEOUT},
+        )
+    checked = identity.now_utc()
+    categories = observe_capacity(db, checked)
+    now = identity.now_utc()
+    if identity.resolve(db, token, refresh_session=True) is None or now >= checked + timedelta(
+        seconds=60
+    ):
+        return identity.denied(db, 401, "operations.session_denied", user=user)
+    payload = {
+        "schema_version": 1,
+        "scope": "technical_admin",
+        "actor_id": str(user.id),
+        "checked_at": stamp(checked),
+        "valid_until": stamp(checked + timedelta(seconds=60)),
+        "fresh_within_seconds": int(CAPACITY_FRESH.total_seconds()),
+        "clock_skew_seconds": int(CAPACITY_CLOCK_SKEW.total_seconds()),
+        "categories": categories,
+    }
+    identity.audit(db, "operations.capacity_status", "success", user=user, scope="technical_admin")
     return identity.Result(200, payload)

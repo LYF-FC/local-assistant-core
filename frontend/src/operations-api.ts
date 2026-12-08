@@ -182,3 +182,59 @@ export async function readRecoveryStatus(session: Session, signal: AbortSignal):
   if (!response.ok) throw new OperationsError(response.status);
   return parseRecoveryStatus(await response.json(), session);
 }
+
+// Spec 096: latest recorded capacity sample per category. A record is a writer's statement, never a
+// verified measurement; the bound is an engineering bound, not a capacity threshold.
+export const capacityCategories = ["database_storage", "disk_headroom"] as const;
+export const CAPACITY_FRESH_SECONDS = 86400;
+export const CAPACITY_SKEW_SECONDS = 5;
+export type CapacityRow = { key: typeof capacityCategories[number] } & (
+  { state: "not_observed"; recorded_at: null; value_bytes: null; age_seconds: null }
+  | { state: "observed"; recorded_at: string; value_bytes: number; age_seconds: number }
+  | { state: "stale"; recorded_at: string; value_bytes: number; age_seconds: number | null });
+export type CapacityStatus = {
+  schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string;
+  fresh_within_seconds: typeof CAPACITY_FRESH_SECONDS; clock_skew_seconds: typeof CAPACITY_SKEW_SECONDS;
+  categories: CapacityRow[];
+};
+export function parseCapacityStatus(value: unknown, session: Session): CapacityStatus {
+  const v = obj(value);
+  exact(v, ["schema_version", "scope", "actor_id", "checked_at", "valid_until", "fresh_within_seconds", "clock_skew_seconds", "categories"]);
+  if (v.schema_version !== 1 || v.scope !== "technical_admin" || v.actor_id !== session.user.id || !session.user.scopes.includes("technical_admin")) fail();
+  if (v.fresh_within_seconds !== CAPACITY_FRESH_SECONDS || v.clock_skew_seconds !== CAPACITY_SKEW_SECONDS) fail();
+  const checked_at = stamp(v.checked_at), valid_until = stamp(v.valid_until);
+  const checked = Date.parse(checked_at), until = Date.parse(valid_until);
+  if (checked > Date.now() + 5000 || until <= Date.now() || until !== checked + 60000) fail();
+  const rows = array(v.categories, capacityCategories.length);
+  if (rows.length !== capacityCategories.length) fail();
+  const categories = rows.map((item, i): CapacityRow => {
+    const r = obj(item); exact(r, ["key", "state", "recorded_at", "value_bytes", "age_seconds"]);
+    const key = choice(r.key, capacityCategories), state = choice(r.state, ["observed", "stale", "not_observed"] as const);
+    if (key !== capacityCategories[i]) fail();
+    if (state === "not_observed") {
+      if (r.recorded_at !== null || r.value_bytes !== null || r.age_seconds !== null) fail();
+      return { key, state, recorded_at: null, value_bytes: null, age_seconds: null };
+    }
+    const recorded_at = stamp(r.recorded_at), value_bytes = r.value_bytes, age = r.age_seconds;
+    if (typeof value_bytes !== "number" || !Number.isSafeInteger(value_bytes) || value_bytes < 0) return fail();
+    if (age === null) {
+      // Only a record ahead of the check time by more than the tolerance has no age.
+      if (state !== "stale" || Date.parse(recorded_at) < checked + CAPACITY_SKEW_SECONDS * 1000) fail();
+      return { key, state: "stale", recorded_at, value_bytes, age_seconds: null };
+    }
+    if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) return fail();
+    if (state === "observed") {
+      if (age > CAPACITY_FRESH_SECONDS) fail();
+      return { key, state, recorded_at, value_bytes, age_seconds: age };
+    }
+    if (age < CAPACITY_FRESH_SECONDS) fail();
+    return { key, state, recorded_at, value_bytes, age_seconds: age };
+  });
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, fresh_within_seconds: CAPACITY_FRESH_SECONDS, clock_skew_seconds: CAPACITY_SKEW_SECONDS, categories };
+}
+export async function readCapacityStatus(session: Session, signal: AbortSignal): Promise<CapacityStatus> {
+  if (!session.user.scopes.includes("technical_admin")) throw new OperationsError(403);
+  const response = await fetch("/api/v1/operations/capacity-status", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify({ scope: "technical_admin" }) });
+  if (!response.ok) throw new OperationsError(response.status);
+  return parseCapacityStatus(await response.json(), session);
+}
