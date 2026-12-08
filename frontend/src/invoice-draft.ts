@@ -1,15 +1,25 @@
-// Spec 081 one-screen invoice prototype: draft suggestions and the destination shown before saving.
-// There is no model and no model runtime here. The sample drafter replays the labelled candidates after a delay so
-// that late, stale, withdrawn and invalid drafts can be exercised. A draft is data: it never writes a decision, a
-// consent, a plan, a destination or a filing.
+// Spec 081/082 one-screen invoice prototype: draft suggestions and the destination shown before saving.
+// The default sample drafter uses no model: it replays the labelled candidates after a delay so that late, stale,
+// withdrawn and invalid drafts can be exercised. The opt-in local provider asks Butler's own draft endpoint. A draft
+// is data: it never writes a decision, a consent, a plan, a destination or a filing.
 import type { Document } from "./documents-api";
-import { fields, type Data, type Decisions, type FieldName } from "./invoices-api";
+import { draft, fields, type Data, type Decisions, type DraftReply, type FieldName } from "./invoices-api";
 
 export type Suggestion = { value: string; line: number; quote: string };
 export type Suggestions = Partial<Record<FieldName, Suggestion>>;
 export type DraftRequest = { document_id: string; source_revision: number; source_sha256: string; review_revision: number; candidates: Data["candidates"] };
 export type DraftProvider = (request: DraftRequest, signal: AbortSignal) => Promise<unknown>;
-export type DraftSetup = { provider: DraftProvider; timeoutMs: number };
+export type DraftSetup = { provider: DraftProvider; timeoutMs: number; local?: boolean };
+
+/** Opt-in. The server bounds inference at 12 seconds; this deadline also covers its authority transactions. */
+export const localDraftSetup = (scope: Document["scope"], csrf: string): DraftSetup => ({
+  local: true,
+  timeoutMs: 20000,
+  provider: (request, signal) => draft({ id: request.document_id, scope }, request.source_revision, request.review_revision, csrf, signal),
+});
+const withoutSuggestions: Partial<Record<DraftReply["status"], "abstained" | "disabled" | "nothing" | "model" | "invalid">> = { abstained: "abstained", disabled: "disabled", no_candidates: "nothing", unavailable: "model", invalid: "invalid" };
+/** Why a local reply carries no suggestion, or null for a draft (the sample has no status). */
+export const draftRefusal = (raw: unknown) => (obj(raw) && typeof raw.status === "string" ? withoutSuggestions[raw.status as DraftReply["status"]] ?? null : null);
 
 export const sampleDraft: DraftProvider = (request, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => {
@@ -30,8 +40,8 @@ export class DraftRejected extends Error { constructor(public kind: "stale" | "i
 /**
  * The whole draft is refused if anything in it is for another source or review, or is not exactly one of the extracted
  * candidates of that same field: same value, line and quote. A real line proves nothing about another field or value.
- * This contract fits the replaying sample only. A drafter that proposes anything else needs its own grounding rules
- * and negative tests before it is used.
+ * This contract fits drafters that only point at extracted candidates (the replaying sample and the local selector).
+ * A drafter that proposes anything else needs its own grounding rules and negative tests before it is used.
  */
 export function parseDraft(raw: unknown, request: DraftRequest, current: { document: Document; reviewRevision: number | null }): Suggestions {
   if (!obj(raw) || !obj(raw.suggestions)) throw new DraftRejected("invalid");

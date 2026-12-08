@@ -584,6 +584,51 @@ test("a stalled access check ends with the draft discarded and manual review rea
   await expect(card).not.toContainText("A sample background draft is on its way");
   await card.getByRole("button", { name: "Total is Unknown", exact: true }).click();
 });
+/** Spec 082 local provider against a mocked draft endpoint; registered after serve(), so it answers first. */
+async function localDrafts(page: Page, s: Server, status: string, code = 200) {
+  await page.route("**/api/v1/invoices/*/draft", route => {
+    s.calls.push("invoices/draft"); s.bodies["invoices/draft"] = route.request().postDataJSON();
+    if (code !== 200) return route.fulfill({ status: code, json: { detail: "Access denied" } });
+    return route.fulfill({ json: { schema_version: 1, request_id: uid(96), document_id: docId, scope: s.bodies["invoices/read"].scope, source_revision: s.revision, source_sha256: sha, review_revision: s.reviewRevision, status, model_invoked: status === "drafted", execution_allowed: false, valid_until: stamp,
+      suggestions: status === "drafted" ? { total: { value: "123.45", line: 5, quote: lines[4] } } : {} } });
+  });
+}
+test("a local draft is asked for the exact revisions and confirms, plans and files nothing", async ({ page }) => {
+  const s = await serve(page, { candidates: more });
+  await localDrafts(page, s, "drafted");
+  const card = await prototype(page, "&local=1");
+  await expect(card).toContainText("The local model draft arrived");
+  await expect(card.getByRole("group", { name: "Total", exact: true })).toContainText("Local draft suggestion, not confirmed: 123.45");
+  await expect(card.getByLabel("Total confirmed value", { exact: true })).toHaveValue("");
+  expect(s.bodies["invoices/draft"]).toMatchObject({ expected_document_revision: 1, expected_review_revision: 1 });
+  expect(s.calls.filter(c => /invoices\/(review|plan|approve_plan)|filing\//.test(c))).toEqual([]);
+});
+for (const [status, text] of [["disabled", "Local drafting is not enabled"], ["abstained", "The local model abstained"], ["no_candidates", "Nothing was sent to a model"], ["unavailable", "busy, unavailable or too slow"], ["invalid", "was not valid against the source"]] as const) {
+  test(`a local draft answered ${status} leaves manual review ready`, async ({ page }) => {
+    const s = await serve(page);
+    await localDrafts(page, s, status);
+    const card = await prototype(page, "&local=1");
+    await expect(card).toContainText(text);
+    await expect(card).not.toContainText("Local draft suggestion");
+    await card.getByRole("button", { name: "Total is Unknown", exact: true }).click();
+  });
+}
+test("a local draft refused as stale is discarded and manual review stays", async ({ page }) => {
+  const s = await serve(page);
+  await localDrafts(page, s, "drafted", 409);
+  const card = await prototype(page, "&local=1");
+  await expect(card).toContainText("arrived for an earlier source or review");
+  await card.getByRole("button", { name: "Total is Unknown", exact: true }).click();
+});
+test("a local draft refused for lost access removes the protected content", async ({ page }) => {
+  const s = await serve(page);
+  await localDrafts(page, s, "drafted", 403);
+  await open(page, "?prototype=1&local=1");
+  await page.getByRole("button", { name: "One-screen invoice review (synthetic prototype)", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("no longer available");
+  await expect(page.getByRole("article", { name: "Selected document", exact: true })).toHaveCount(0);
+});
+
 test("a review forgotten elsewhere keeps the authorised document and offers only the saved state", async ({ page }) => {
   const s = await serve(page);
   const card = await filled(page);
