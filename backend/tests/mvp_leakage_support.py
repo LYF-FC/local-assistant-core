@@ -371,7 +371,7 @@ class Adapter:
 
 class Tasks(Adapter):
     name = "tasks"
-    mutations = ("correct", "transition", "forget")
+    mutations = ("correct", "transition", "forget", "delegate")
     page_size = 26  # the page limit is 25
 
     def create(self, actor, scope, label):
@@ -409,6 +409,9 @@ class Tasks(Adapter):
         if name == "transition":
             body = self._body(rec, expected_revision=revision, status="done")
             return caller.post(f"/api/v1/tasks/{rec.id}/transition", body)
+        if name == "delegate":
+            body = self._body(rec, assignee_id=rec.row["owner_id"])
+            return caller.post(f"/api/v1/tasks/{rec.id}/delegate", body)
         body = self._body(rec, expected_revision=revision)
         return caller.post(f"/api/v1/tasks/{rec.id}/forget", body)
 

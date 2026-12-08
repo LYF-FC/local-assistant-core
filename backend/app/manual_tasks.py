@@ -56,6 +56,10 @@ class Transition(Expected):
     status: Status
 
 
+class Delegate(Scoped):
+    assignee_id: UUID
+
+
 class History(Scoped):
     after: int = Field(default=0, strict=True, ge=0)
 
@@ -165,7 +169,7 @@ def presented(row, user):
     return dict(document(row), can_edit=row.owner_id == user.id)
 
 
-def audit(db, user, row, operation, before=None):
+def audit(db, user, row, operation, before=None, metadata=None):
     identity.audit(
         db,
         "tasks." + operation,
@@ -176,6 +180,7 @@ def audit(db, user, row, operation, before=None):
         entity=str(row.id),
         before={"revision": before} if before else None,
         after={"revision": row.revision, "state": row.state, "status": row.status},
+        metadata=metadata,
     )
 
 
@@ -200,6 +205,30 @@ def values_for(body, user):
         "due_at": identity.aware(body.due_at).astimezone(UTC) if body.due_at else None,
         "assignee_id": user.id if body.assignment == "me" else None,
     }
+
+
+def eligible_recipient(db, identifier, scope):
+    # visible() shows a private-scope task to its owner only, whatever grants another member holds,
+    # so only shared tasks can be delegated without widening visibility.
+    if scope != "household_shared":
+        return False
+    recipient = db.scalar(
+        select(User)
+        .where(User.id == identifier)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    if recipient is None or not recipient.is_active:
+        return False
+    if db.get_bind().dialect.name == "postgresql":
+        # Same grant lock as the actor's: revocation waits until this delegation commits.
+        return bool(
+            db.scalar(
+                text("SELECT public.butler_lock_task_scope(:actor,:scope)"),
+                {"actor": recipient.id, "scope": scope},
+            )
+        )
+    return scope in identity.memberships(db, recipient)
 
 
 def create(db, token, csrf, body):
@@ -231,7 +260,8 @@ def operate(db, token, csrf, identifier, body, operation):
     if isinstance(current, identity.Result):
         return current
     user, session = current
-    unsafe = operation in {"correct", "transition", "forget"}
+    fenced = operation in {"correct", "transition", "forget"}
+    unsafe = fenced or operation == "delegate"
     row = db.scalar(
         select(ManualTask)
         .where(ManualTask.id == identifier, *visible(user, body.scope))
@@ -242,7 +272,14 @@ def operate(db, token, csrf, identifier, body, operation):
         return identity.denied(db, 401, "tasks.session_denied", user=user)
     if row is None:
         return identity.denied(db, 404, "tasks.not_found", user=user)
-    if (unsafe or operation == "history") and row.owner_id != user.id:
+    # The current assignee may close an open task. Everything else stays with the owner.
+    assignee_closing = (
+        operation == "transition"
+        and row.assignee_id == user.id
+        and row.status == "open"
+        and body.status in {"done", "cancelled"}
+    )
+    if (unsafe or operation == "history") and row.owner_id != user.id and not assignee_closing:
         return identity.denied(db, 403, "tasks.owner_denied", user=user, scope=body.scope)
     session.last_seen_at = identity.now_utc()
     if operation == "history":
@@ -277,14 +314,18 @@ def operate(db, token, csrf, identifier, body, operation):
                 "next_cursor": rows[24].revision if len(rows) > 25 else None,
             },
         )
-    if unsafe and row.revision != body.expected_revision:
+    if fenced and row.revision != body.expected_revision:
         return identity.denied(db, 409, "tasks.revision_conflict", user=user, scope=body.scope)
     if row.state == "forgotten":
         audit(db, user, row, "forgotten_read")
         return identity.Result(410, document(row))
     before = row.revision
+    event, metadata = None, None
     if operation == "correct":
         values = values_for(body, user)
+        # "unknown" cannot name another member, so it must not silently revoke a delegation.
+        if body.assignment == "unknown" and row.assignee_id not in (None, row.owner_id):
+            values["assignee_id"] = row.assignee_id
         if all(
             (identity.aware(row.due_at) if key == "due_at" and row.due_at else getattr(row, key))
             == val
@@ -304,6 +345,18 @@ def operate(db, token, csrf, identifier, body, operation):
         row.completed_at = identity.now_utc() if body.status == "done" else None
         row.cancelled_at = identity.now_utc() if body.status == "cancelled" else None
         operation = {"done": "completed", "cancelled": "cancelled", "open": "reopened"}[body.status]
+    elif operation == "delegate":
+        if row.status != "open":
+            return identity.denied(db, 409, "tasks.invalid_delegation", user=user, scope=body.scope)
+        target = None if body.assignee_id == user.id else body.assignee_id
+        if target and not eligible_recipient(db, target, row.scope_key):
+            return identity.denied(db, 409, "tasks.recipient_denied", user=user, scope=body.scope)
+        metadata = {"recipient_id": str(target) if target else None}
+        if row.assignee_id == target:
+            audit(db, user, row, "delegate", metadata=metadata)
+            return identity.Result(200, presented(row, user))
+        row.assignee_id = target
+        operation, event = "delegated", "delegate"
     elif operation == "forget":
         row.state = "forgotten"
         for name in (
@@ -339,7 +392,7 @@ def operate(db, token, csrf, identifier, body, operation):
 
         cancel_for_task(db, user, row)
     snapshot(db, user, row, operation)
-    audit(db, user, row, operation, before)
+    audit(db, user, row, event or operation, before, metadata)
     return identity.Result(200, presented(row, user))
 
 

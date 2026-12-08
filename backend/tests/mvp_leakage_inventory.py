@@ -467,6 +467,7 @@ group(
         ("POST", "/{identifier}/correct", swept("tasks", "mutation:correct")),
         ("POST", "/{identifier}/transition", swept("tasks", "mutation:transition")),
         ("POST", "/{identifier}/forget", swept("tasks", "mutation:forget")),
+        ("POST", "/{identifier}/delegate", swept("tasks", "mutation:delegate")),
     ],
 )
 

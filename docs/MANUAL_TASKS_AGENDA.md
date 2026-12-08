@@ -38,3 +38,7 @@ The general/default-disabled and optional Work browser acceptance phases use ind
 
 
 Spec 047 adds the private in-app reminder candidate with explicit schedule/acknowledge/snooze/cancel, quiet/day preferences and an optional restricted service. Task due dates still do not schedule a reminder automatically; phone/email/OS delivery remains separate. See [task reminders](TASK_REMINDERS.md). Earlier statements about no delivered reminder service describe the prior implementation review baseline.
+
+## Delegation (spec 093, branch implementation)
+
+The creator of an open **shared** task can delegate it to another active shared member through the API (`/api/v1/tasks/{id}/delegate`); there is no screen control yet. The delegate may mark it done or cancel it; everything else, including reopening and history, stays with the creator. Private tasks cannot be delegated. Reminders remain the creator's. This replaces the earlier "creator only" and "no delegation" statements for those actions. Migration **0042_task_delegation** is required; downgrading it clears delegations and relabels delegation history as corrections. See [spec 093](../specs/093-task-delegation/spec.md).
