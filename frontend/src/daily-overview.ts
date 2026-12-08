@@ -1,5 +1,5 @@
 import type { Session } from "./api";
-import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing } from "./calendars-api";
+import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type RoutineItem } from "./calendars-api";
 import { DocumentError, list, type Document, type Page } from "./documents-api";
 import { listReminders, ReminderError, type ReminderPage } from "./reminders-api";
 import { taskScopes, type TaskScope } from "./tasks-api";
@@ -46,6 +46,8 @@ export async function loadOverview(session: Session, selection: Selection, signa
   const [briefing, reminders, documents] = await Promise.allSettled([
     getBriefing(selection.scope, selection.day, selection.timezone, session.csrfToken, signal, 1).then(value => {
       if (selection.scope !== "household_shared" && (value.calendars.some(row => row.owner_id !== session.user.id) || value.tasks.some(row => row.owner_id !== session.user.id))) throw new Error("Invalid private briefing");
+      // Routine receipts are creator-only in every scope, including shared.
+      if (value.routines?.some(row => row.owner_id !== session.user.id)) throw new Error("Invalid private briefing");
       return value;
     }),
     listReminders({ scope: selection.scope, state: "all", after: null }, session, signal),
@@ -92,11 +94,21 @@ export function limitNotes(briefing: Briefing): string[] {
   const limits = briefing.limits;
   if (!limits) return Object.entries(briefing.truncated).filter(([, flag]) => flag).map(([name]) => `More ${name} exist than this briefing can show.`);
   const notes: string[] = [];
-  for (const [name, limit] of [["calendar sources", limits.sources], ["calendar occurrences", limits.events], ["tasks", limits.tasks], ["memory references", limits.memories]] as const) {
-    if (limit.truncated) notes.push(`Showing ${limit.shown} ${name}; at least ${limit.omitted_at_least} more exist and are not shown.`);
+  for (const [name, limit] of [["calendar sources", limits.sources], ["calendar occurrences", limits.events], ["tasks", limits.tasks], ["memory references", limits.memories], ["routine occurrences", limits.routines]] as const) {
+    if (limit?.truncated) notes.push(`Showing ${limit.shown} ${name}; at least ${limit.omitted_at_least} more exist and are not shown.`);
   }
   if (limits.unreadable_items) notes.push(`${limits.unreadable_items} stored calendar item${limits.unreadable_items === 1 ? "" : "s"} could not be read; the agenda may be incomplete.`);
+  const routines = limits.unreadable_routine_items;
+  if (routines) notes.push(`${routines} stored routine occurrence${routines === 1 ? "" : "s"} could not be read; the agenda may be incomplete.`);
   return notes;
+}
+export function routineNote(row: RoutineItem): string {
+  const when = row.due_at ?? `${row.local_date} (local time skipped by a clock change)`;
+  const state = row.outcome === "missed" ? "Missed; no task was created"
+    : row.outcome === "dst_gap" ? "Skipped; no task was created"
+    : row.task_status === null ? "Task no longer available"
+    : { open: "Task open", done: "Task completed", cancelled: "Task cancelled" }[row.task_status];
+  return `Routine · ${when} · ${state}.`;
 }
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];

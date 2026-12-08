@@ -1,6 +1,8 @@
 # Recurring routines — spec 055
 
-Recurring routines add finite daily/weekly task creation to the manual agenda and creator-private in-app reminders. They use structured state and an optional local worker, with no model, external messaging, calendar write or real integration. This is a bounded ORG-03/CORE-11/REM-01 foundation; monthly/holiday/exception rules, delegated recipients, calendar coupling and external notification acceptance remain open.
+Recurring routines add finite daily/weekly task creation to the manual agenda and creator-private in-app reminders. They use structured state and an optional local worker, with no model, external messaging, calendar write or real integration. This is a bounded ORG-03/CORE-11/REM-01 foundation; monthly/holiday/exception rules, delegated recipients, calendar writes and external notification acceptance remain open.
+
+The daily overview also lists the creator's own recorded occurrences for the selected day, labelled as routine items and separate from calendar events ([spec 092](../specs/092-routine-calendar-coupling/spec.md)). It reads receipts the worker already wrote, so planned future dates do not appear, and it writes nothing to any calendar.
 
 ## Preview, authorize and use
 

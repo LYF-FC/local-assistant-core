@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select, update
 from app import calendar_codes as codes
 from app import calendar_contracts as contract
 from app import calendar_recurrence as rec
-from app import calendar_sync, calendar_view, identity, manual_tasks
+from app import calendar_sync, calendar_view, identity, manual_tasks, routines
 from app.models import CalendarRevision, CalendarSource, ManualTask, MemoryRecord
 
 
@@ -377,6 +377,10 @@ def briefing(db, token, csrf, body):
             .execution_options(populate_existing=True)
         )
     )
+    # Routine rows before any task row: routine mutations lock in that order.
+    routine = (
+        routines.briefing_items(db, user, body.scope, body.day, bounds, 25) if horizon else None
+    )
     tasks = list(
         db.scalars(
             select(ManualTask)
@@ -544,6 +548,7 @@ def briefing(db, token, csrf, body):
         sources=[{"id": str(r.id), "revision": r.revision} for r in sources[:25]],
         tasks=[{"id": str(r.id), "revision": r.revision} for r in tasks[:25]],
         memories=[{"id": str(r.id), "revision": r.revision} for r in memories[:10]],
+        **({"routines": routine["released"]} if routine else {}),
     )
     over_events = max(0, len(events) - 100) + omitted_series
     limits = {
@@ -590,6 +595,9 @@ def briefing(db, token, csrf, body):
     if horizon:
         # Version 1 keeps its exact key set; the counts exist from version 2 on.
         body_out["limits"] = limits
+        limits["routines"] = _limit(len(routine["items"]), routine["omitted"])
+        limits["unreadable_routine_items"] = routine["unreadable"]
+        body_out["routines"] = routine["items"]
         body_out["horizon_days"] = horizon
         body_out["days"] = [
             {
