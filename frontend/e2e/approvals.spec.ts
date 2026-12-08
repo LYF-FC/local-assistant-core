@@ -152,8 +152,9 @@ test("a read that answers after the tab was hidden is discarded", async ({ page 
   const id = await seeded(page, "Synthetic late request");
   let release = () => {};
   const held = new Promise<void>(resolve => { release = resolve; });
-  let answered = false;
+  let reached = false, answered = false;
   await page.route(`**/api/v1/approvals/${id}`, async route => {
+    reached = true;
     const response = await route.fetch();
     await held;
     // The browser may already have aborted the request.
@@ -161,6 +162,7 @@ test("a read that answers after the tab was hidden is discarded", async ({ page 
     answered = true;
   });
   await detail(page).getByRole("button", { name: "Read request again", exact: true }).click();
+  await expect.poll(() => reached).toBe(true);
   await hide(page);
   release();
   await expect.poll(() => answered).toBe(true);
