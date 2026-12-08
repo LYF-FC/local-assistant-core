@@ -308,6 +308,15 @@ group(
         ("POST", "/{identifier}/prepare", swept("invoices", "mutation:prepare")),
         ("POST", "/{identifier}/review", swept("invoices", "mutation:review")),
         ("POST", "/{identifier}/forget", swept("invoices", "mutation:forget")),
+        (
+            "POST",
+            "/{identifier}/draft",
+            credited(
+                "asserts a shared reader and technical admin get 403, a holder of the same private scope gets 404 "
+                "and a revoked grant is refused with 403, all without a model dispatch",
+                "test_invoice_draft_api.py::test_only_the_current_owner_with_current_permission_can_draft",
+            ),
+        ),
         *[
             (
                 "POST",
@@ -392,6 +401,7 @@ group(
         ("POST", "/read", swept("operations", "admin")),
         ("POST", "/audit-summary", swept("operations", "admin")),
         ("POST", "/work-status", swept("operations", "admin")),
+        ("POST", "/recovery-status", swept("operations", "admin")),
     ],
 )
 group(
