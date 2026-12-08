@@ -24,9 +24,22 @@ CREATE TABLE public.recovery_observations (
   outcome text NOT NULL,
   recorded_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_recovery_observation_kind CHECK (kind IN ('backup_recorded','restore_recorded')),
-  CONSTRAINT ck_recovery_observation_outcome CHECK (outcome IN ('recorded','failed','quarantined'))
+  CONSTRAINT ck_recovery_observation_outcome CHECK (outcome IN ('succeeded','failed','quarantined')),
+  CONSTRAINT uq_recovery_observation_kind_time UNIQUE (kind, recorded_at)
 );
-CREATE INDEX ix_recovery_observations_latest ON public.recovery_observations (kind, recorded_at);
+
+-- Refuse rather than overwrite: a data-only restore must not re-date an old backup to now.
+CREATE FUNCTION public.butler_recovery_observations_database_clock() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  IF NEW.recorded_at IS DISTINCT FROM transaction_timestamp() THEN
+    RAISE EXCEPTION 'Recovery observation time is set by the database' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER butler_recovery_observations_clock BEFORE INSERT
+  ON public.recovery_observations
+  FOR EACH ROW EXECUTE FUNCTION public.butler_recovery_observations_database_clock();
 
 CREATE FUNCTION public.butler_recovery_observations_append_only() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog AS $$
@@ -58,3 +71,4 @@ def downgrade():
     previous.define(previous.READ_EVENTS_0038)
     op.execute("DROP TABLE public.recovery_observations")
     op.execute("DROP FUNCTION public.butler_recovery_observations_append_only()")
+    op.execute("DROP FUNCTION public.butler_recovery_observations_database_clock()")

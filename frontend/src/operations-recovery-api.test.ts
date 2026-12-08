@@ -22,7 +22,7 @@ it.each([
   ["extra path", (v: any) => { v.path = "/synthetic"; }],
   ["restore time", (v: any) => { v.last_restore.recorded_at = now; }],
   ["unknown backup age", (v: any) => { v.backup_age = "healthy"; }],
-  ["unknown outcome", (v: any) => { v.last_restore.outcome = "succeeded"; }],
+  ["unknown outcome", (v: any) => { v.last_restore.outcome = "recorded"; }],
   ["unknown age", (v: any) => { v.last_restore.age = "2h"; }],
   ["outcome without record", (v: any) => { v.last_restore.state = "none_observed"; }],
   ["record without outcome", (v: any) => { v.last_restore.outcome = null; }],

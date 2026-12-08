@@ -4,6 +4,7 @@ import { OperationsError, readRecoveryStatus, recoveryNotObserved, type Recovery
 
 const backupCopy = { none_observed: "No successful backup has been recorded. This does not show whether a backup exists.", fresh: "A successful backup was recorded within the last 48 hours.", stale: "The newest recorded successful backup is more than 48 hours old." } as const;
 const ageCopy = { within_48h: "within the last 48 hours", within_30d: "more than 48 hours and at most 30 days ago", older: "more than 30 days ago" } as const;
+const restoreCopy = { succeeded: "A successful restore was recorded", failed: "A failed restore was recorded", quarantined: "A quarantined restore was recorded" } as const;
 const unobservedLabels: Record<typeof recoveryNotObserved[number], string> = { worker_heartbeat: "Worker heartbeat", nas_headroom: "NAS headroom", certificate_validity: "Certificate validity", remote_hardware: "Remote hardware", independent_alerting: "Independent alerting" };
 const IDLE = "Load recovery observation to see recorded backup age and last restore.";
 const EXPIRED = "Recovery observation expired. Load it again explicitly.";
@@ -49,7 +50,7 @@ export default function RecoveryStatusSection({ session, onUnauthorized }: { ses
       <p>Checked {status.checked_at}. Valid no later than {status.valid_until}.</p>
       <ul aria-label="Recorded recovery events">
         <li><strong>Backup age</strong>: {backupCopy[status.backup_age]}</li>
-        <li><strong>Last restore</strong>: {status.last_restore.state === "recorded" ? `Outcome ${status.last_restore.outcome}, recorded ${ageCopy[status.last_restore.age]}.` : "No restore has been recorded."}</li>
+        <li><strong>Last restore</strong>: {status.last_restore.state === "recorded" ? `${restoreCopy[status.last_restore.outcome]} ${ageCopy[status.last_restore.age]}. The restore itself is not verified.` : "No restore has been recorded."}</li>
       </ul>
       <ul aria-label="Not observed by recovery observation">{status.not_observed.map(key => <li key={key}><strong>{unobservedLabels[key]}</strong>: Not observed by this view.</li>)}</ul>
       <p>The 48-hour and 30-day bounds are fixed engineering bounds, not a backup or recovery policy.</p>

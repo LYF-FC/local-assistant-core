@@ -147,6 +147,8 @@ const overviewStatus=(page:Page)=>panel(page).locator(':scope > [role="status"]'
 const auditStatus=(page:Page)=>panel(page).getByRole('region',{name:'Audit summary',exact:true}).getByRole('status');
 const workRegion=(page:Page)=>panel(page).getByRole('region',{name:'Work status',exact:true});
 const workStatus=(page:Page)=>workRegion(page).getByRole('status');
+const recoveryRegion=(page:Page)=>panel(page).getByRole('region',{name:'Recovery observation',exact:true});
+const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
  async function enter(page:Page,slug='browser-finance-admin'){
   let csrf:string;
   if(adminCookies&&slug==='browser-finance-admin'){
@@ -191,6 +193,24 @@ const workStatus=(page:Page)=>workRegion(page).getByRole('status');
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
   await expect(workStatus(page)).toContainText('Work status hidden');await expect(list).toHaveCount(0);
  });
+ test('recovery observation loads on request, words each restore outcome and clears',async({page})=>{
+  await page.clock.install();await enter(page);const events=recoveryRegion(page).getByRole('list',{name:'Recorded recovery events',exact:true}),button=recoveryRegion(page).getByRole('button',{name:'Load recovery observation',exact:true});
+  await expect(events).toHaveCount(0);
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/v1/operations/recovery-status'));await button.click();const result=await response;
+  expect(result.status()).toBe(200);expect(result.headers()['cache-control']).toBe('no-store');
+  const body=await result.json();expect(Object.keys(body).sort()).toEqual(['actor_id','backup_age','checked_at','last_restore','not_observed','schema_version','scope','valid_until']);
+  expect(body.backup_age).toBe('none_observed');await expect(events).toContainText('No successful backup has been recorded.');await expect(events).toContainText('No restore has been recorded.');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(recoveryStatus(page)).toContainText('Recovery observation hidden');await expect(events).toHaveCount(0);
+  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));
+  for(const [outcome,words] of [['succeeded','A successful restore was recorded'],['failed','A failed restore was recorded'],['quarantined','A quarantined restore was recorded']]){
+   await page.route('**/api/v1/operations/recovery-status',async route=>{const real=await route.fetch(),value=await real.json();value.last_restore={state:'recorded',outcome,age:'within_48h'};await route.fulfill({json:value});});
+   await button.click();await expect(events).toContainText(`${words} within the last 48 hours. The restore itself is not verified.`);await page.unroute('**/api/v1/operations/recovery-status');
+  }
+  await page.clock.fastForward(61000);await expect(recoveryStatus(page)).toContainText('Recovery observation expired');await expect(events).toHaveCount(0);
+  let release!:()=>void,started!:()=>void;const held=new Promise<void>(r=>release=r),seen=new Promise<void>(r=>started=r);await page.route('**/api/v1/operations/recovery-status',async route=>{const real=await route.fetch();started();await held;try{await route.fulfill({response:real});}catch{/* Navigation cancelled this observation. */}});await button.click();await seen;await page.getByRole('button',{name:'Memory',exact:true}).click();release();await page.unroute('**/api/v1/operations/recovery-status');await page.getByRole('button',{name:'Operations overview',exact:true}).click();await expect(events).toHaveCount(0);
+  await page.route('**/api/v1/operations/recovery-status',route=>route.fulfill({status:403,body:'Synthetic private denial'}));await button.click();await expect(recoveryStatus(page)).toContainText('access is no longer available');await expect(events).toHaveCount(0);await expect(panel(page)).not.toContainText('Synthetic private denial');
+ });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);
   await page.route('**/api/v1/operations/read',async route=>{const response=await route.fetch(),body=await response.json();body.actor_id='99999999-9999-4999-8999-999999999999';await route.fulfill({json:body});});await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(overviewStatus(page)).toContainText('unavailable or invalid');await expect(panel(page).getByRole('region',{name:'Service observations',exact:true})).toHaveCount(0);await page.unroute('**/api/v1/operations/read');
@@ -199,7 +219,7 @@ const workStatus=(page:Page)=>workRegion(page).getByRole('status');
   expect((await post(page,csrf,'/api/v1/auth/logout',{})).status).toBe(200);await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();await expect(panel(page)).toHaveCount(0);
  });
  test('finance membership alone exposes no operations view and server denies access',async({page})=>{
-  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);
+  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/recovery-status',{scope:'technical_admin'})).status).toBe(403);
  });
 });
 

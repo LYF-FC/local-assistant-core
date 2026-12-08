@@ -409,13 +409,13 @@ def work_status(db, token, csrf, body):
 def observe_recovery(db, checked):
     """Bounded categories from recorded observations as of ``checked``.
 
-    Only a backup recorded with outcome ``recorded`` counts towards backup age; a failed or
+    Only a backup recorded with outcome ``succeeded`` counts towards backup age; a failed or
     quarantined one never makes it fresh. The latest restore is reported whatever its outcome.
     Rows dated beyond the clock-skew tolerance after ``checked`` are ignored.
     """
     table = RecoveryObservation
     not_future = table.recorded_at <= checked + RECOVERY_CLOCK_SKEW
-    backup = (not_future, table.kind == "backup_recorded", table.outcome == "recorded")
+    backup = (not_future, table.kind == "backup_recorded", table.outcome == "succeeded")
 
     def any_row(*where):
         return db.scalar(select(select(table.id).where(*where).exists()))
@@ -431,7 +431,7 @@ def observe_recovery(db, checked):
             (table.recorded_at >= checked - RECOVERY_RECENT).label("within_30d"),
         )
         .where(not_future, table.kind == "restore_recorded")
-        .order_by(table.recorded_at.desc(), table.id.desc())
+        .order_by(table.recorded_at.desc())  # unique per kind
         .limit(1)
     ).first()
     if latest is None:

@@ -26,7 +26,7 @@ def post(client, headers, **body):
     return client.post(URL, headers=headers, json={"scope": "technical_admin", **body})
 
 
-def record(store, kind, outcome="recorded", at=None):
+def record(store, kind, outcome="succeeded", at=None):
     with store.begin() as db:
         db.add(
             RecoveryObservation(kind=kind, outcome=outcome, recorded_at=at or identity.now_utc())
@@ -79,7 +79,7 @@ def test_unsuccessful_backup_never_counts(auth_store, outcome):
     assert observe(auth_store, checked)[0] == "stale"
 
 
-@pytest.mark.parametrize("outcome", ["recorded", "failed", "quarantined"])
+@pytest.mark.parametrize("outcome", ["succeeded", "failed", "quarantined"])
 @pytest.mark.parametrize(
     "age,bucket",
     [
@@ -100,12 +100,25 @@ def test_last_restore_outcome_and_age_bucket(auth_store, outcome, age, bucket):
 
 def test_latest_restore_wins_and_future_rows_are_ignored(auth_store):
     checked = identity.now_utc()
-    record(auth_store, "restore_recorded", "recorded", checked - 100 * H)
+    record(auth_store, "restore_recorded", "succeeded", checked - 100 * H)
     record(auth_store, "restore_recorded", "failed", checked - H)
     record(auth_store, "restore_recorded", "quarantined", checked + H)
     record(auth_store, "backup_recorded", at=checked + H)
     assert observe(auth_store, checked) == (
         "none_observed",
+        {"state": "recorded", "outcome": "failed", "age": "within_48h"},
+    )
+
+
+def test_rows_up_to_five_seconds_ahead_count_and_later_ones_do_not(auth_store):
+    checked = identity.now_utc()
+    record(auth_store, "backup_recorded", at=checked + timedelta(seconds=5) + US)
+    record(auth_store, "restore_recorded", at=checked + timedelta(seconds=5) + US)
+    assert observe(auth_store, checked) == ("none_observed", NONE)
+    record(auth_store, "backup_recorded", at=checked + timedelta(seconds=5))
+    record(auth_store, "restore_recorded", "failed", checked + timedelta(seconds=5))
+    assert observe(auth_store, checked) == (
+        "fresh",
         {"state": "recorded", "outcome": "failed", "age": "within_48h"},
     )
 

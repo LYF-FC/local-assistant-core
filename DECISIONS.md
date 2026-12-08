@@ -470,3 +470,7 @@ On 7 December 2026 the owner stated in chat, “Yes, accept and finish, but comm
 - the 12 second model deadline is close to the observed model timing and may report `unavailable` on a loaded host.
 
 This lets the draft proceed to further review. It is not acceptance of an MVP gate, of a deployment or of real data, and it does not mark the pull request ready or authorize a merge.
+
+## Recovery observation — spec 084, approved 8 December 2026
+
+The owner asked Claude in chat to check this slice and approve it if correct; Claude checked and approved it under that request. Approved: the spec 084 view, migration 0041, and adding the single event `operations.recovery_status` to the `operations_read` category of the audit summary function, on condition that the database sets the observation time itself and that one kind cannot hold two rows at one time. A successful outcome is named `succeeded`. The view may be merged before any recorder exists. This authorizes no recorder or write role, and accepts no gate.

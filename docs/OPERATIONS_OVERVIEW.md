@@ -44,11 +44,12 @@ A technical administrator can choose **Load work status**. Nothing loads with th
 
 A technical administrator can choose **Load recovery observation**. Nothing loads with the overview and nothing polls. See [spec 084](../specs/084-recovery-observation/spec.md).
 
-- **Source:** the append-only table `recovery_observations` (migration 0041): kind, outcome and database-clock time only. The runtime role can only SELECT it, and this change adds no way for the application to record anything. Until a separately authorized recorder exists, rows come only from synthetic test fixtures.
-- **Backup age:** `none_observed`, `fresh` (newest backup with outcome `recorded` is at most 48 hours old) or `stale`. Failed or quarantined backups never count.
-- **Last restore:** `none_observed`, or `recorded` with the latest restore's outcome (`recorded`, `failed`, `quarantined`) and age (`within_48h`, `within_30d`, `older`). Rows dated more than 5 seconds in the future are ignored.
+- **Source:** the append-only table `recovery_observations` (migration 0041): kind, outcome and time only. The database sets the time itself and refuses a supplied one; one kind cannot have two rows at the same time. The runtime role can only SELECT it, and this change adds no way for the application to record anything. Until a separately authorized recorder exists, rows come only from synthetic test fixtures.
+- **Backup age:** `none_observed`, `fresh` (newest backup with outcome `succeeded` is at most 48 hours old) or `stale`. Failed or quarantined backups never count.
+- **Last restore:** `none_observed`, or `recorded` with the latest restore's outcome (`succeeded`, `failed`, `quarantined`) and age (`within_48h`, `within_30d`, `older`). Rows dated more than 5 seconds in the future are ignored.
 - **Not observed:** worker heartbeat, NAS headroom, certificate validity, remote hardware and independent alerting.
 - **Request, audit and client:** protected POST `/api/v1/operations/recovery-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.recovery_status` event (an operations read in the audit summary) is committed before release; failure withholds the response. Strict parsing, 60-second validity, cleared on hidden tab or session change, nothing persisted.
+- **Operator notes:** a restored database carries the source's observations, so it can show `fresh` or an earlier restore result that says nothing about the restore just performed. After upgrading, rerun `app.runtime_role`, or this view answers 503. Downgrading deletes every recorded observation.
 - **What it cannot show:** that a backup exists, is intact or can be restored. The 48-hour and 30-day bounds are engineering bounds, not a freshness, retention or recovery policy. No gate or register status changes.
 
 ## Privacy and failure

@@ -1402,10 +1402,10 @@ class RecoveryObservation(Base):
             "kind IN ('backup_recorded','restore_recorded')", name="ck_recovery_observation_kind"
         ),
         CheckConstraint(
-            "outcome IN ('recorded','failed','quarantined')",
+            "outcome IN ('succeeded','failed','quarantined')",
             name="ck_recovery_observation_outcome",
         ),
-        Index("ix_recovery_observations_latest", "kind", "recorded_at"),
+        UniqueConstraint("kind", "recorded_at", name="uq_recovery_observation_kind_time"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

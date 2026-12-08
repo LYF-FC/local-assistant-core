@@ -150,7 +150,7 @@ export async function readWorkStatus(session: Session, signal: AbortSignal): Pro
 // Spec 084: categories from recorded backup/restore observations only. Never ids, times, paths,
 // payloads or key material; not proof that a backup exists or can be restored.
 export const backupAges = ["none_observed", "fresh", "stale"] as const;
-export const restoreOutcomes = ["recorded", "failed", "quarantined"] as const;
+export const restoreOutcomes = ["succeeded", "failed", "quarantined"] as const;
 export const restoreAges = ["within_48h", "within_30d", "older"] as const;
 export const recoveryNotObserved = ["worker_heartbeat", "nas_headroom", "certificate_validity", "remote_hardware", "independent_alerting"] as const;
 export type RecoveryStatus = {
