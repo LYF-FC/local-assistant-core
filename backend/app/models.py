@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -1390,3 +1391,26 @@ class FinancialRevision(Base):
     )
     snapshot: Mapped[dict | None] = mapped_column(MEMORY_JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RecoveryObservation(Base):
+    """Spec 084: recorded backup/restore events. Read-only to the application."""
+
+    __tablename__ = "recovery_observations"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('backup_recorded','restore_recorded')", name="ck_recovery_observation_kind"
+        ),
+        CheckConstraint(
+            "outcome IN ('succeeded','failed','quarantined')",
+            name="ck_recovery_observation_outcome",
+        ),
+        UniqueConstraint("kind", "recorded_at", name="uq_recovery_observation_kind_time"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    outcome: Mapped[str] = mapped_column(Text, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

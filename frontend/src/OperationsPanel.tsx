@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Session } from "./api";
 import AuditSummarySection from "./AuditSummarySection";
 import WorkStatusSection from "./WorkStatusSection";
+import RecoveryStatusSection from "./RecoveryStatusSection";
 import { jobStates, OperationsError, readOperations, type Snapshot } from "./operations-api";
 
 const labels = {
-  api: "API request", database: "Database transaction", archive: "Document archive", pdf_parser: "PDF parser", local_answers: "Local answers", workers: "Worker heartbeat / overdue work", storage_capacity: "Disk and NAS headroom", backup_restore: "Backup age and independent restore", certificates: "Certificate validity and renewal", independent_observer: "Independent failure observer", remote_hardware: "Remote hardware / NOMAD",
+  api: "API request", database: "Database transaction", archive: "Document archive", pdf_parser: "PDF parser", local_answers: "Local answers", workers: "Worker heartbeat / overdue work", storage_capacity: "Disk and NAS headroom", backup_restore: "Backup integrity and independent restore", certificates: "Certificate validity and renewal", independent_observer: "Independent failure observer", remote_hardware: "Remote hardware / NOMAD",
 };
 const stateLabels = { observed: "Observed for this request", configured_unverified: "Configured; availability unverified", disabled: "Disabled by environment", unknown: "Unknown — no observation" };
 export default function OperationsPanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
@@ -48,6 +49,7 @@ export default function OperationsPanel({ session, onUnauthorized }: { session: 
     <p>Observations clear within 60 seconds of the request, on hidden tab or when you leave. No polling or automatic action.</p>
     <AuditSummarySection session={session} onUnauthorized={onUnauthorized} />
     <WorkStatusSection session={session} onUnauthorized={onUnauthorized} />
+    <RecoveryStatusSection session={session} onUnauthorized={onUnauthorized} />
     {snapshot && <>
       <p>Checked {snapshot.checked_at}. Valid no later than {snapshot.valid_until}.</p>
       <section aria-label="Service observations"><h3>Service observations</h3><ul>{snapshot.components.map(row => <li key={row.key}><strong>{labels[row.key]}</strong>: {stateLabels[row.state]}</li>)}</ul>

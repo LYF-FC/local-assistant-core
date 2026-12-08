@@ -6,6 +6,7 @@ non-secret lines. Actions: check | provision | identity.
 """
 
 import os
+import re
 import sys
 
 from sqlalchemy import func, select, text
@@ -15,10 +16,21 @@ from app.db import SessionLocal
 from app.manage import provision, replace_password
 from app.models import CalendarSource, ManualTask, User
 
-DATABASE = "butler_test_mvp01_owner"
+OWNER_DATABASE = "butler_test_mvp01_owner"
+# Default: only the owner rehearsal database, whatever BUTLER_MVP01_EXPECTED_DATABASE says. Any other database needs
+# the pair BUTLER_MVP01_FIXTURE_MODE=isolated and an expected name that is distinct from the owner's.
+MODE = os.environ.get("BUTLER_MVP01_FIXTURE_MODE")
+EXPECTED = os.environ.get("BUTLER_MVP01_EXPECTED_DATABASE", "")
+if MODE is None or (MODE == "owner" and EXPECTED == OWNER_DATABASE):
+    DATABASE = OWNER_DATABASE
+elif (MODE == "isolated" and re.fullmatch(r"butler_test_[a-z0-9_]{1,51}", EXPECTED)
+        and not EXPECTED.startswith(OWNER_DATABASE)):
+    DATABASE = EXPECTED
+else:
+    DATABASE = None
 OWNER, PEER = "mvp01-owner", "mvp01-peer"
 OWNER_SCOPES, PEER_SCOPES = {"household_shared", "member_a_private"}, {"member_b_private"}
-if settings.env != "test" or settings.postgres_db != DATABASE:
+if DATABASE is None or settings.env != "test" or settings.postgres_db != DATABASE:
     raise RuntimeError("The MVP-01 rehearsal fixtures require the exact disposable rehearsal database")
 action = sys.argv[1] if len(sys.argv) == 2 else ""
 with SessionLocal.begin() as db:
