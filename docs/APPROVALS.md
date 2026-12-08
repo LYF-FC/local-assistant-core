@@ -38,9 +38,9 @@ It cannot:
 - list resolved requests, so an approved request can be cancelled here only while its result is still open;
 - execute anything. A decision records state only.
 
-A confirmed result shows the status the server returned. A 409 (expired, already resolved, or binding mismatch) is reported as refused, the request is read once more, and decision controls stay withdrawn until you open it again. Denied or missing access (401/403/404/410) clears the screen. Any other failure or malformed response after a decision is reported as an unknown outcome and is not retried. A payload containing an integer the browser cannot show exactly cannot be approved here. Content stays in memory and clears when the tab is hidden or the scope changes.
+A confirmed result shows the status the server returned. A 409 (expired, already resolved, or binding mismatch) is reported as refused, the request is read once more, and decision controls stay withdrawn until you open it again. Denied or missing access (401/403/404/410) clears the screen. Any other failure or malformed response after a decision is reported as an unknown outcome and is not retried. A payload containing an integer the browser cannot show exactly cannot be approved here. Content stays in memory and clears when the tab is hidden or the scope changes. There is no time limit: it stays until one of these clearing events or the next request, so a withdrawn grant is noticed only then.
 
-Evidence is synthetic: unit tests mock the API, and `frontend/e2e/approvals.spec.ts` is gated behind `BUTLER_APPROVALS_BROWSER_TESTS=1` and not yet wired into CI. This is not host or owner acceptance.
+Evidence is synthetic: unit tests mock the API, and `frontend/e2e/approvals.spec.ts` (gated by `BUTLER_APPROVALS_BROWSER_TESTS=1`) runs on its own disposable stack in the CI containers job. This is not host or owner acceptance.
 
 ## Database boundary
 

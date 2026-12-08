@@ -75,6 +75,8 @@ export default function ApprovalsPanel({ session, onUnauthorized, target }: { se
       if (!read.current()) return;
       if (outcome.kind === "denied") { denied(outcome.status); return; }
       if (outcome.kind === "unconfirmed") { clear(outcome.message); return; }
+      // The outcome is known from here on; hiding during the list reread must not call it unknown.
+      acting.current = false;
       if (outcome.record) setSelected(outcome.record); else closeDetail();
       // After a refusal the controls stay locked until the request is explicitly opened again.
       setLocked(outcome.kind === "refused");
