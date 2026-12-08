@@ -229,3 +229,52 @@ def test_expiry_after_private_commit_clears_inspection(interface_case, monkeypat
         assert response.status_code == 401 and "item" not in response.json()
     finally:
         event.remove(case["engine"], "commit", expire)
+
+
+def query(case, body, workspace=None):
+    return case["client"].post(
+        f"/api/v1/work/workspaces/{workspace or case['workspace']}/notes/query",
+        json=body,
+        headers=case["headers"],
+    )
+
+
+def test_note_query_is_literal_label_only_paged_and_audited_without_text(interface_case):
+    case = interface_case
+    found = query(case, {"search": "REVIEW-no"})
+    assert found.status_code == 200, found.text
+    data = found.json()
+    assert data["mode"] == "synthetic_notes_search" and set(data["pages"]) == {"notes"}
+    assert [row["label"] for row in data["pages"]["notes"]["items"]] == ["review-note"]
+    # The storage prefix and SQL wildcards are not matches.
+    for needle in ("synthetic:", "%", "review_note", "absent"):
+        assert query(case, {"search": needle}).json()["pages"]["notes"]["items"] == [], needle
+    _, response = capture(case)
+    assert response.status_code == 202
+    with connect() as db, db.transaction():
+        work_capture_worker.execute(db, UUID(response.json()["capture_preparation_id"]))
+    first = query(case, {"search": "e", "limit": 1}).json()["pages"]["notes"]
+    second = query(case, {"search": "e", "limit": 1, "after": first["next_cursor"]}).json()
+    labels = [row["label"] for row in first["items"] + second["pages"]["notes"]["items"]]
+    assert sorted(labels) == ["interface-recovery", "review-note"]
+    assert second["pages"]["notes"]["next_cursor"] is None
+    denied = query(case, {"search": "review"}, workspace=case["storage"]["b"]["workspace"])
+    assert denied.status_code == 404 and "pages" not in denied.json()
+    with connect() as db:
+        audits = db.execute(
+            "SELECT metadata_json FROM public.audit_events WHERE entity_id=%s AND event_type='work.notes_search'",
+            (str(case["workspace"]),),
+        ).fetchall()
+    assert audits and "review" not in json.dumps(audits).lower()
+
+
+def test_note_query_never_matches_hidden_content(interface_case):
+    case = interface_case
+    with connect() as db:
+        db.execute(
+            "UPDATE work.source_registry SET is_active=false WHERE workspace_id=%s",
+            (case["workspace"],),
+        )
+    response = query(case, {"search": "review-note"})
+    assert response.status_code == 200
+    assert response.json()["pages"]["notes"]["items"] == []

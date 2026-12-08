@@ -362,6 +362,32 @@ def notes_catalogue(
     return JSONResponse(outcome.payload, status_code=outcome.status)
 
 
+@router.post("/{workspace_id}/notes/query")
+def query_notes(
+    workspace_id: UUID,
+    body: work_interface.Search,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    engines: Annotated[
+        work_read.EngineSource | None, Depends(work_interface.get_interface_engines)
+    ],
+):
+    outcome = run(
+        db,
+        request,
+        lambda: work_interface.read(
+            db,
+            request.cookies.get(identity.COOKIE),
+            request.headers.get("x-csrf-token"),
+            workspace_id,
+            engines,
+            body=body,
+        ),
+        unsafe=True,
+    )
+    return JSONResponse(outcome.payload, status_code=outcome.status)
+
+
 @router.post("/{workspace_id}/notes/{record_id}/inspect")
 def inspect_note(
     workspace_id: UUID,
