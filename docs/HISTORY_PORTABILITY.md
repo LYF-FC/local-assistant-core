@@ -6,7 +6,7 @@ Spec 089 adds exports for approval history and notification history and a checke
 
 An export is one explicit, bounded, audited page of what the caller may already see. It needs an active HTTPS session, exact Origin, `X-CSRF-Token`, a granted scope and `acknowledge_copy_limits: true`. There is no implicit full-database export. The download is an unmanaged copy that Butler cannot revoke or erase.
 
-`format` is `json` (default; versioned with `schema_version`) or `markdown` (a readable rendering of the same page). Stored values are rendered as inert code spans. Follow `next_cursor` until it is null to collect the whole history.
+`format` is `json` (default; versioned with `schema_version`) or `markdown` (a readable rendering of the same page). Stored values are rendered as inert code spans. Follow `next_cursor` until it is null to collect the remaining pages of this request; paging is not a snapshot.
 
 ## Routes
 
@@ -14,6 +14,8 @@ An export is one explicit, bounded, audited page of what the caller may already 
 - `POST /api/v1/notifications/export`: `scope`, `delivery_id`, optional `after` (revision). The caller's own delivery history, 25 revisions per page, each with notification id, scope, UTC time, snapshot and source link (delivery and reminder ids). Find ids with `/notifications/query`. Another owner's id and a missing id return the same 404. Files: `butler-notifications-v1.json` / `.md`.
 
 The approval scope list is that of `/approvals/query` (`household_shared`, `member_a_private`, `member_b_private`). Approvals recorded in another scope are readable by id only and are not exported.
+
+The approval export releases `payload_hash` and `policy_version`, which a decision must echo, without the payload; the list route withholds them. This adds no authority, because the same member can already read a request by id.
 
 ## Audit history: blocked
 
@@ -23,16 +25,17 @@ The restricted runtime role may only insert into `audit_events` ([approval found
 
 [The contract test](../backend/tests/test_history_portability_matrix.py) fails when a registry domain has neither an export nor a written exclusion, when a new export route or route family appears unaccounted for, or when an exercised export stops returning versioned JSON with the record identifier.
 
-| Domain | Export | Server Markdown |
-|---|---|---|
-| approvals, notifications | page / per delivery | yes |
-| finance | page and per record | yes |
-| memory, tasks, documents, reminders | page | no |
-| calendar, email, invoices, routines | per record | no |
-| work notes | per workspace, default disabled; behavior covered by its own tests | no |
-| audit | none (blocked) | no |
+| Domain | Export | What is exported | Server Markdown |
+|---|---|---|---|
+| approvals | page, three scopes | every state, without payload or other people's identifiers | yes |
+| notifications | per delivery | delivery events | yes |
+| finance | page and per record | records, per record with revisions | yes |
+| memory, tasks, documents, reminders | page | current records only | no |
+| calendar, email, invoices, routines | per record | the record's own export | no |
+| work notes | per workspace, default disabled; covered by its own tests | notes | no |
+| audit | none (blocked) | nothing | no |
 
-Also without an export and outside the spec 089 registry: filing executions and synthetic durable jobs.
+Open gaps: the history of memory, tasks, documents and reminders is readable through their `/history` routes but has no export; the documents export has no text or original. Filing executions, synthetic durable jobs and stored recovery observations have no export.
 
 ## Required evidence
 

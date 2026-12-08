@@ -1,7 +1,7 @@
 """Spec 089: the history-portability matrix, checked against the registered operations.
 
-Every record domain in the fixed registry either has an export route that is really exercised here
-or is listed in ``EXCLUDED`` with a written reason. Server-rendered Markdown is checked where it
+Every record domain in the fixed registry either has an export route, exercised here except work
+(covered by its own tests), or is listed in ``EXCLUDED`` with a written reason. Server-rendered Markdown is checked where it
 exists and listed as a gap where it does not. Synthetic data only.
 """
 
@@ -13,13 +13,19 @@ import mvp_leakage_support as lk
 import pytest
 from conftest import SYNTHETIC_PASSWORD
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from test_approvals import signin
 from test_notifications import clock, delivered_reminder  # noqa: F401 (pytest fixture)
 
 from app import identity, notification_worker
 from app import notifications as notes
 from app.manage import provision
-from app.models import Approval, AuditEvent, NotificationDelivery
+from app.models import (
+    Approval,
+    AuditEvent,
+    NotificationDelivery,
+    NotificationDeliveryEvent,
+)
 
 REGISTRY = (
     "approvals", "audit", "notifications", "memory", "tasks", "calendar", "documents", "email",
@@ -62,6 +68,11 @@ MARKDOWN_GAPS = {
         "work",
     )
 }
+# Exports that carry current records only. Their history is readable through /history routes only.
+HISTORY_GAPS = {
+    domain: "open CORE-03 gap: the export carries current records, not their history"
+    for domain in ("memory", "tasks", "documents", "reminders")
+}
 # Export routes and route families that are not one of the registry's record domains.
 OUTSIDE = {
     "/api/v1/installation/export": "a setup template, not a household record history",
@@ -74,7 +85,7 @@ OUTSIDE_FAMILIES = {
     "discovery": "computed views and notes stored as memory records, which are exported",
     "speech": "disabled; stores nothing",
     "auth": "identity and sessions, not household history",
-    "operations": "computed operational observations",
+    "operations": "computed observations; stored recovery observations have no export",
     "installation": "configuration, not household history",
     "health": "liveness",
     "live": "liveness",
@@ -103,6 +114,7 @@ def test_every_registry_domain_has_an_export_or_a_written_exclusion():
     assert all(len(reason) > 30 for reason in EXCLUDED.values())
     assert SERVER_MARKDOWN | set(MARKDOWN_GAPS) == set(EXPORTS)
     assert not SERVER_MARKDOWN & set(MARKDOWN_GAPS)
+    assert set(HISTORY_GAPS) <= set(EXPORTS)
 
 
 def test_no_registered_route_family_or_export_is_unaccounted_for():
@@ -312,3 +324,72 @@ def test_markdown_values_stay_inert():
     text = history_export.markdown("T", {"items": [{"id": "a`\n# injected <b>"}]})
     assert "- id: `a' # injected <b>`" in text
     assert "\n# injected" not in text
+
+
+def test_other_member_sees_no_identifiers(auth_client, auth_store):
+    h = signin(auth_client)
+    made = new_approval(auth_client, h)
+    binding = {k: made[k] for k in ("payload_hash", "policy_version")}
+    url = f"/api/v1/approvals/{made['id']}/decide"
+    assert (
+        auth_client.post(url, headers=h, json={"decision": "approve", **binding}).status_code == 200
+    )
+    with auth_store.begin() as db:
+        provision(db, "carol", "Synthetic Carol", SYNTHETIC_PASSWORD, {"household_shared"})
+        alice = str(db.scalar(select(Approval.approved_by)))
+        db.scalar(select(Approval)).expires_at = identity.now_utc() - timedelta(seconds=1)
+    response = approvals_export(auth_client, signin(auth_client, "carol"))
+    (row,) = response.json()["items"]
+    assert row["requested_by_you"] is False and row["approved_by_you"] is False
+    assert row["status"] == "approved" and row["effective_status"] == "expired"
+    assert alice not in response.text
+
+
+def test_notification_export_pages_and_audits(auth_client, auth_store, clock):  # noqa: F811
+    h = signin(auth_client)
+    delivery = delivered(auth_client, auth_store, clock, h)
+    with auth_store.begin() as db:
+        last = db.scalar(
+            select(NotificationDeliveryEvent).order_by(NotificationDeliveryEvent.revision.desc())
+        )
+        for revision in range(last.revision + 1, 28):
+            db.add(
+                NotificationDeliveryEvent(
+                    delivery_id=last.delivery_id,
+                    owner_id=last.owner_id,
+                    revision=revision,
+                    operation=last.operation,
+                    recorded_at=last.recorded_at,
+                    snapshot=last.snapshot,
+                )
+            )
+    first = notification_export(auth_client, h, delivery).json()
+    assert len(first["items"]) == 25 and first["next_cursor"] == 25
+    second = notification_export(auth_client, h, delivery, after=25).json()
+    assert [i["revision"] for i in second["items"]] == [26, 27] and second["next_cursor"] is None
+    with auth_store() as db:
+        events = list(
+            db.scalars(select(AuditEvent).where(AuditEvent.event_type == "notifications.export"))
+        )
+    assert [(e.entity_id, e.result_status) for e in events] == [(delivery, "success")] * 2
+
+
+def test_audit_failure_releases_nothing(auth_client, auth_store, clock, monkeypatch):  # noqa: F811
+    h = signin(auth_client)
+    made = new_approval(auth_client, h)
+    delivery = delivered(auth_client, auth_store, clock, h)
+    real = identity.audit
+
+    def broken(db, event, *args, **kwargs):
+        if event.endswith(".export"):
+            raise SQLAlchemyError("synthetic audit failure")
+        return real(db, event, *args, **kwargs)
+
+    monkeypatch.setattr(identity, "audit", broken)
+    for kind in ("json", "markdown"):
+        for response, secret in (
+            (approvals_export(auth_client, h, format=kind), made["id"]),
+            (notification_export(auth_client, h, delivery, format=kind), delivery),
+        ):
+            assert response.status_code == 503 and secret not in response.text
+            assert "content-disposition" not in response.headers

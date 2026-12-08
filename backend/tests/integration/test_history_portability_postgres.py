@@ -1,5 +1,7 @@
 """Spec 089: history exports under the restricted runtime role. Synthetic data only."""
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -53,7 +55,7 @@ def test_runtime_role_exports_approval_history_and_audits_it(scenario):
 
 
 def test_runtime_role_exports_notification_history(scenario, runtime_engine, monkeypatch):
-    client, headers = scenario[0], scenario[1]
+    client, headers, admin = scenario[0], scenario[1], scenario[3]
     maker, _, _, _, delivery = enqueued(runtime_engine, scenario, monkeypatch)
     assert notification_worker.process(maker, delivery, notes.SyntheticChannel()) == "delivered"
     response = client.post(
@@ -71,6 +73,23 @@ def test_runtime_role_exports_notification_history(scenario, runtime_engine, mon
         "attempted",
         "delivered",
     ]
+    with admin() as db:
+        assert db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type == "notifications.export",
+                AuditEvent.entity_id == str(delivery.id),
+            )
+        ).first()
+    unknown = client.post(
+        "/api/v1/notifications/export",
+        headers=headers,
+        json={
+            "scope": delivery.scope_key,
+            "delivery_id": str(uuid4()),
+            "acknowledge_copy_limits": True,
+        },
+    )
+    assert unknown.status_code == 404 and "items" not in unknown.json()
 
 
 def test_audit_history_stays_unreadable_to_the_runtime_role(runtime_engine):
