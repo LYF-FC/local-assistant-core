@@ -53,7 +53,9 @@ def test_runtime_routine_delegation_and_completion(scenario, runtime_engine, mon
         task = db.get(ManualTask, receipt.task_id)
         assert task.owner_id == uid and str(task.assignee_id) == other
         task_row = {"id": str(task.id), "scope": task.scope_key, "revision": task.revision}
-    with client_for(runtime) as recipient:
+    # The generated task carries the worker's future clock, and the seals refuse an earlier update.
+    with monkeypatch.context() as patched, client_for(runtime) as recipient:
+        patched.setattr(identity, "now_utc", lambda: due)
         rh = login(recipient, slug)
         assert delegate(recipient, rh, row, other).status_code == 403
         done = task_call(recipient, rh, task_row, "transition", status="done")
