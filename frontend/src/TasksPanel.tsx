@@ -51,6 +51,7 @@ export default function TasksPanel({ session, onUnauthorized, initialScope, init
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
+  const reloadNotice = useRef("");
   const epoch = useRef(0);
   function clearContent() { setPage(null); setSelected(null); setEditor(null); setHistory(null); setForget(false); setAck(false); setConflict(false); setNotice(""); }
   async function run<T>(operation: (signal: AbortSignal) => Promise<T>, accept: (value: T) => void) {
@@ -68,12 +69,13 @@ export default function TasksPanel({ session, onUnauthorized, initialScope, init
   function refresh() { active.current?.abort(); epoch.current++; clearContent(); setFilters(v => ({ ...v, after: null })); }
   useEffect(() => {
     clearContent();
+    const saved = reloadNotice.current; reloadNotice.current = "";
     const target = filters === firstFilters.current ? sourceTarget.current : undefined;
     if (filters !== firstFilters.current) sourceTarget.current = undefined;
     if (scopes.length) void run(async signal => {
       const [page, source] = await Promise.all([listTasks(filters, session.csrfToken, signal), target ? readSearchSource(session, target, signal).catch(error => { if (error instanceof SearchDenied) throw new TaskError(error.status); throw error; }) : Promise.resolve(null)]);
       return { page, source };
-    }, ({ page, source }) => { sourceTarget.current = undefined; setPage(page); if (source?.kind === "task") setSelected(source.record); });
+    }, ({ page, source }) => { sourceTarget.current = undefined; setPage(page); setNotice(saved); if (source?.kind === "task") setSelected(source.record); });
     return () => { active.current?.abort(); epoch.current++; };
     // Session changes remount the parent workspace; filters represent one current scope/page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,7 +89,7 @@ export default function TasksPanel({ session, onUnauthorized, initialScope, init
     if (selected) void run(signal => taskAction(selected,"transition",session.csrfToken,signal,{status}), () => { refresh(); });
   }
   function delegate(assigneeId: string) {
-    if (selected) void run(signal => delegateTask(selected,assigneeId,session.csrfToken,signal), () => { refresh(); setNotice("Delegation saved. Current list reloaded."); });
+    if (selected) void run(signal => delegateTask(selected,assigneeId,session.csrfToken,signal), () => { refresh(); reloadNotice.current = "Delegation saved. Current list reloaded."; });
   }
   function loadHistory(after = 0) {
     if (selected) void run(signal => taskHistory(selected,after,session.csrfToken,signal), result => { if (result.state === "forgotten") { refresh(); return; } setEditor(null); setHistory(previous => after && previous ? { ...result, items: [...previous.items,...result.items] } : result); });

@@ -16,3 +16,5 @@ Evidence in the implementation session:
 - Backend lint and format: passed. `test_routine_delegation.py`, routines, schema-head and leakage tests: passed.
 - Full non-integration backend suite: not green here. Tests in `test_recovery*` and one `test_calendar_fetch` test fail or error. This diff does not touch their code; they were not re-run on an unmodified base.
 - Not run: PostgreSQL integration tests (including the new one and the 0043 round trip), restore drill, browser tests, a live walkthrough.
+
+CI fix, 8 December 2026 (run 48156077835): the hosted browser test failed because the list reload cleared the task "Delegation saved" notice. The notice is now shown once the reload succeeds. The browser test is unchanged and was not run locally.
