@@ -82,13 +82,13 @@ describe("reads", () => {
 });
 
 describe("approvals are evidence-only", () => {
-  it("shows only the minimal metadata, the requester label, and no way to open or act", async () => {
+  it("shows only the minimal metadata, the requester label, and a link with no way to act", async () => {
     mock(); const inbox = await loadInbox(session, scope, signal());
     const approvals = groups(inbox)[0];
     expect(approvals.id).toBe("approvals");
     const [mine] = approvals.cards;
-    expect(mine).toMatchObject({ kind: "approval", status: "Awaiting a decision", labels: ["Requested by you"], open: null });
-    expect(mine.openNote).toMatch(/No approvals screen is available/);
+    expect(mine).toMatchObject({ kind: "approval", status: "Awaiting a decision", labels: ["Requested by you"], open: { type: "approval", scope, id: uid(1) } });
+    expect(mine.openNote).toBeNull();
     expect(JSON.stringify(mine)).not.toMatch(/payload|policy|approved_by|requested_by"/i);
   });
   it("labels another member's request without implying a self-approval rule", async () => {
