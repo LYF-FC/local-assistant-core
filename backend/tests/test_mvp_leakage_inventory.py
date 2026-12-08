@@ -121,7 +121,7 @@ def test_excluded_entries_carry_a_specific_reason_and_work_names_its_suites():
             work += 1
             for suite in inventory.WORK_SUITES:
                 assert (TESTS / suite).exists(), suite
-    assert work == 16
+    assert work == 17  # the note query is covered by the Work suites
 
 
 def test_the_classification_is_summarised_for_review():

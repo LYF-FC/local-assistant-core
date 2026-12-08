@@ -47,6 +47,7 @@ WORK_SUITES = (
     "integration/test_work_authority_postgres.py",
     "integration/test_work_read_postgres.py",
     "integration/test_work_drafts_postgres.py",
+    "integration/test_work_interface_postgres.py",
 )
 WORK_REASON = (
     "the Work module has its own authority suites ("
@@ -357,6 +358,7 @@ group(
         ("POST", "", swept("memory", "create")),
         ("GET", "", swept("memory", "listing")),
         ("GET", "/export", swept("memory", "export")),
+        ("POST", "/query", swept("memory-search", "listing")),
         ("GET", "/{identifier}", swept("memory", "read")),
         ("GET", "/{identifier}/history", swept("memory", "history")),
         ("PATCH", "/{identifier}", swept("memory", "mutation:correct")),

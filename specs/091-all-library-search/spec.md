@@ -36,5 +36,7 @@ are not in this view. No schema, grant or dependency change. Existing listings a
   needs changes to the Memory and Work views and the workspace navigation, which this slice excludes.
 - Memory matching decodes stored JSON in the API process, scanning the actor's visible entries until a
   page is filled. It is suited to household volumes, not large collections.
-- The two new operations are not registered in the whole-MVP leakage inventory (deferred while specs 087
-  and 089 change those files). The inventory completeness tests fail until they are registered.
+- Leakage inventory (owner approved the fix on 8 December): Memory search is swept by the Gate 1 suite as
+  its own `memory-search` surface. The Work note query falls under the suite's existing Work boundary (not
+  swept; covered by `integration/test_work_interface_postgres.py`). Specs 087 and 089 change the same
+  files, so merging them may conflict.

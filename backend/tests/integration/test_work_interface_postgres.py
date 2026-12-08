@@ -14,6 +14,7 @@ from work_storage_helpers import connect
 from app import identity, work_capture, work_capture_worker, work_interface, work_read
 from app.main import app
 from app.models import AuthSession, User
+from app.work_manage import administer
 from app.work_notes_storage import provision_changes
 
 pytestmark = pytest.mark.integration
@@ -278,3 +279,15 @@ def test_note_query_never_matches_hidden_content(interface_case):
     response = query(case, {"search": "review-note"})
     assert response.status_code == 200
     assert response.json()["pages"]["notes"]["items"] == []
+
+
+def test_note_query_withdraws_results_when_the_workspace_grant_is_revoked(interface_case):
+    case = interface_case
+    first = query(case, {"search": "review"})
+    assert first.status_code == 200 and first.json()["pages"]["notes"]["items"]
+    with case["maker"].begin() as db:
+        administer(db, "revoke", case["slug"], db.get(User, case["actor"]).slug)
+    for body in ({"search": "review"}, {"search": "review", "after": str(uuid4())}):
+        denied = query(case, body)
+        assert denied.status_code == 404 and "pages" not in denied.json()
+        assert "review-note" not in denied.text
