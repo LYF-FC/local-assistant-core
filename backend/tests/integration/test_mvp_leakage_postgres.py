@@ -65,9 +65,9 @@ BOUNDARY_CASES = [
 def test_boundary_cases_cover_every_paginated_listing():
     assert sorted({name for name, _ in BOUNDARY_CASES}) == [
         "approvals", "calendars", "context", "documents", "filing", "finance",
-        "memory", "notifications", "reminders", "routines", "tasks",
+        "memory", "memory-search", "notifications", "reminders", "routines", "tasks",
     ]  # fmt: skip
-    assert len(BOUNDARY_CASES) == 31
+    assert len(BOUNDARY_CASES) == 34
 
 
 @pytest.mark.parametrize(("name", "scenario_name"), BOUNDARY_CASES)

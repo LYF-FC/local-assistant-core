@@ -503,6 +503,23 @@ class Memory(Adapter):
         return self.mutate(caller, rec, "forget")
 
 
+class MemorySearch(Memory):
+    """The literal memory search (spec 091) as a listing of its own. The term matches every seeded
+    title, so visibility and paging are exercised on the filtering path. Unlike the GET listing, a
+    requested scope without a grant is refused. By-ID mutations belong to the ``memory`` adapter."""
+
+    name = "memory-search"
+    mutations = ()
+    scope_denied_list = 403
+    export = Adapter.export  # search has no export
+
+    def listing(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/memory/query",
+            {"search": "MEMORY", "scope": scope, "limit": 2, "after": cursor},
+        )
+
+
 class Finance(Adapter):
     name = "finance"
     private_scope = FINANCE
@@ -1583,7 +1600,7 @@ ADAPTERS = {
     adapter.name: adapter
     for adapter in (
         Tasks(), Memory(), Finance(), Routines(), Calendars(), Reminders(), Approvals(),
-        Discovery(), ContextCandidates(), EmailIntake(), Invoices(), Documents(),
+        Discovery(), ContextCandidates(), EmailIntake(), Invoices(), Documents(), MemorySearch(),
         CalendarProviderRoutes(), DocumentStorage(), Filing(), Jobs(), Notifications(),
     )
 }  # fmt: skip
@@ -2046,6 +2063,7 @@ def configure_boundaries():
         "documents": (models.DocumentRecord, 25),
         "memory": (models.MemoryRecord, 2),  # the memory adapter lists with limit=2
         "context": (models.MemoryRecord, 25),
+        "memory-search": (models.MemoryRecord, 2),  # searched with limit=2
         "filing": (models.FilingExecution, 25),
         "notifications": (models.NotificationDelivery, 25),
     }
@@ -2114,6 +2132,30 @@ def sweep_reminder_preferences(world):
     }, "a foreign preferences save changed the owner's preferences"
 
 
+def sweep_memory_search(world, seed_):
+    """Search for each record's own canary, with and without a scope filter: only an entitled actor
+    finds it, and nobody gets a continuation. Without a scope filter a caller who lacks the grant
+    (revoked included) gets an empty page; naming the scope is refused."""
+    everything = seed_.everything
+    for kind, caller in world.callers.items():
+        for rec in everything:
+            entitled = kind in SHARED_GRANTED if rec.shared else kind == creator_kind(world, rec)
+            holds = kind in (SHARED_GRANTED if rec.shared else {OWNER, PEER, ADMIN_SAME})
+            for scope in (None, rec.scope):
+                response = caller.post("/api/v1/memory/query", {"search": rec.mark, "scope": scope})
+                where = ("memory-search", kind, scope, rec.mark)
+                expected = 401 if kind in SESSION_DENIED else 200
+                if expected == 200 and scope is not None and not holds:
+                    expected = 403
+                assert response.status_code == expected, (where, response.status_code, expected)
+                if expected == 200:
+                    found = [rec.id] if entitled else []
+                    assert rec.adapter.ids(response) == found, (where, "wrong search result")
+                    assert response.json()["next_cursor"] is None, (where, "continuation")
+                if expected != 200 or not entitled:
+                    assert_no_leak(response, [rec], where, kind)
+
+
 def registered_operations(application=None):
     """Every (METHOD, path template) registered on the application, walked from ``app.routes``.
     Included routers are followed through ``original_router``; hidden (not in the OpenAPI schema)
@@ -2153,6 +2195,8 @@ def run_sweep(world, name, caplog):
     sweep_foreign_create(world, adapter, seeded)
     if name == "reminders":
         sweep_reminder_preferences(world)
+    if name == "memory-search":
+        sweep_memory_search(world, seeded)
     relogin(world)
     marks = content_marks([seeded])
     assert_logs_clean(caplog.records, marks)
