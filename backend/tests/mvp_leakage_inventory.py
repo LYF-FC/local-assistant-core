@@ -98,31 +98,9 @@ group(
         ("POST", "/{identifier}/import", swept("calendars", "mutation:import")),
         ("POST", "/{identifier}/read", swept("calendars", "read")),
         ("POST", "/{identifier}/unavailable", swept("calendars", "mutation:unavailable")),
-        (
-            "POST",
-            "/{identifier}/provider",
-            excluded(
-                "uncovered limitation: a hidden (not in the OpenAPI schema) owner route that needs the synthetic "
-                "provider fixture world; existing tests call it with a missing id only "
-                "(test_calendar_briefing_v2.py, the 404 uniformity test) and as the owner"
-            ),
-        ),
-        (
-            "POST",
-            "/{identifier}/sync",
-            excluded(
-                "uncovered limitation: hidden owner route that needs a declared provider and the synthetic "
-                "provider fixture world; no test makes a foreign-actor call"
-            ),
-        ),
-        (
-            "POST",
-            "/{identifier}/sync-status",
-            excluded(
-                "uncovered limitation: hidden owner route that needs a declared provider and the synthetic "
-                "provider fixture world; no test makes a foreign-actor call"
-            ),
-        ),
+        ("POST", "/{identifier}/provider", swept("calendar-provider", "mutation:provider")),
+        ("POST", "/{identifier}/sync", swept("calendar-provider", "mutation:sync")),
+        ("POST", "/{identifier}/sync-status", swept("calendar-provider", "read")),
     ],
 )
 group(
@@ -193,29 +171,9 @@ group(
         ("POST", "/{identifier}/correct", swept("documents", "mutation:correct")),
         ("POST", "/{identifier}/replace", swept("documents", "mutation:replace")),
         ("POST", "/{identifier}/forget", swept("documents", "mutation:forget")),
-        (
-            "POST",
-            "/{identifier}/archive",
-            excluded(
-                "uncovered limitation: needs a configured durable archive root; existing archive tests "
-                "(test_document_archiving.py) are lifecycle tests, none with a foreign actor"
-            ),
-        ),
-        (
-            "POST",
-            "/{identifier}/archive/status",
-            excluded(
-                "uncovered limitation: needs a configured durable archive root; no foreign-actor test"
-            ),
-        ),
-        (
-            "POST",
-            "/{identifier}/extract",
-            excluded(
-                "uncovered limitation: needs the PDF worker contract; existing PDF tests "
-                "(test_pdf_ingestion.py) cover the owner-bound upload key, none a foreign actor"
-            ),
-        ),
+        ("POST", "/{identifier}/archive", swept("document-storage", "mutation:archive")),
+        ("POST", "/{identifier}/archive/status", swept("document-storage", "read")),
+        ("POST", "/{identifier}/extract", swept("document-storage", "mutation:extract")),
     ],
 )
 group(
@@ -229,39 +187,10 @@ group(
 group(
     "/api/v1/filing",
     [
-        (
-            "POST",
-            "/request",
-            excluded(
-                "uncovered limitation: a filing exists only after a reviewed invoice, an approved plan and the "
-                "worker pipeline, which this harness has no fixtures for; "
-                "test_filing.py::test_only_the_owner_can_request_and_others_cannot_see_filings checks another "
-                "user's request only as a status set {403, 404}"
-            ),
-        ),
-        (
-            "POST",
-            "/cancel",
-            excluded(
-                "uncovered limitation: needs a seeded filing; "
-                "test_filing.py::test_owner_can_cancel_only_work_that_has_not_started is owner-only"
-            ),
-        ),
-        (
-            "POST",
-            "/query",
-            excluded(
-                "uncovered limitation: needs a seeded filing; the existing test checks another user's page as "
-                "{200, 403} without the id present"
-            ),
-        ),
-        (
-            "POST",
-            "/history",
-            excluded(
-                "uncovered limitation: needs a seeded filing; the existing test accepts {403, 404}"
-            ),
-        ),
+        ("POST", "/request", swept("filing", "mutation:request")),
+        ("POST", "/cancel", swept("filing", "mutation:cancel")),
+        ("POST", "/query", swept("filing", "listing")),
+        ("POST", "/history", swept("filing", "read")),
     ],
 )
 group(
@@ -334,14 +263,7 @@ group(
 group(
     "/api/v1/jobs",
     [
-        (
-            "POST",
-            "",
-            excluded(
-                "uncovered limitation: job creation needs the queued-job fixture and technical-job authority; no "
-                "foreign-actor create test exists"
-            ),
-        ),
+        ("POST", "", swept("jobs", "mutation:create")),
         (
             "GET",
             "/{identifier}",
@@ -375,24 +297,8 @@ group(
 group(
     "/api/v1/notifications",
     [
-        (
-            "POST",
-            "/query",
-            excluded(
-                "uncovered limitation: a notification exists only after a delivered reminder and the notification "
-                "worker with a synthetic channel, which this harness has no fixtures for; "
-                "test_notifications.py::test_bounded_pass_and_cross_user_isolation asserts only a status set for "
-                "the owner's other scope and for no session, with no foreign notification seeded"
-            ),
-        ),
-        (
-            "POST",
-            "/history",
-            excluded(
-                "uncovered limitation: needs a seeded notification; the existing test asserts only a 404 for a "
-                "random delivery id"
-            ),
-        ),
+        ("POST", "/query", swept("notifications", "listing")),
+        ("POST", "/history", swept("notifications", "read")),
     ],
 )
 group(
