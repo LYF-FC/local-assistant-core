@@ -13,7 +13,7 @@ from sqlalchemy import event, or_, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from test_calendars import briefing, call, create, window
 from test_documents import upload
-from test_filing_postgres import requested
+from test_filing_postgres import forget_owned_test_sources, requested
 from test_manual_tasks import create as task
 from test_notifications_postgres import enqueued
 from test_routines import create as routine
@@ -333,3 +333,7 @@ def test_runtime_role_keeps_failed_filings_and_notifications_inside_their_scope(
     assert not {
         c for c in composed(other) if c.startswith(("filing_failed", "notification_failed"))
     }
+
+
+# The filing helper leaves an active document in the shared scope; forget it after each test.
+_ = forget_owned_test_sources
