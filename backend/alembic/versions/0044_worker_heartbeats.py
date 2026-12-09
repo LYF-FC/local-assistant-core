@@ -5,13 +5,13 @@ holds a name and a database-clock time only: no host, process id, payload or err
 is granted SELECT, INSERT and UPDATE by role configuration.
 
 The new ``operations.worker_status`` view is classified as ``operations_read`` in the count-only
-audit summary. Downgrade restores the 0041 mapping and drops the table.
+audit summary. Downgrade restores the 0041 mapping (0042 and 0043 add no audit events), drops the table and so deletes every recorded heartbeat.
 """
 
 from alembic import context, op
 
-revision = "0042_worker_heartbeats"
-down_revision = "0041_recovery_observations"
+revision = "0044_worker_heartbeats"
+down_revision = "0043_routine_delegation"
 branch_labels = None
 depends_on = None
 

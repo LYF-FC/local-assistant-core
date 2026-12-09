@@ -164,7 +164,7 @@ Spec 053 reuses reviewed sources/provenance from specs 048/051/052. It adds lexi
 
 Spec 054 implements the complete normalized calendar window/read boundary and a deterministic day briefing over current tasks/confirmed memory references. ORG-01/02, CORE-08/09, UI-01 and MVP-02 remain partial; live Apple/iCloud/CalDAV account feasibility, recurrence expansion/pagination, full needs briefing and later writes/mirroring still require separate evidence. INSTALL-01–12 and all 149 IDs remain unchanged in scope.
 
-Spec 055 extends specs 046/047 with bounded daily/weekly routine plans, task/private-reminder generation and completion/lifecycle history. ORG-03 recurrence is distinct from spec 054 imported occurrence identity. Monthly/exception/delegated/calendar recurrence, CORE-13 external channels, INSTALL lifecycle and independent recovery/adoption remain open. All 149 IDs and original parent mappings remain.
+Spec 055 extends specs 046/047 with bounded daily/weekly routine plans, task/private-reminder generation and completion/lifecycle history. ORG-03 recurrence is distinct from spec 054 imported occurrence identity. Spec 086 (branch engineering) adds finite monthly rules and exception dates. Holiday/yearly/delegated/calendar recurrence, CORE-13 external channels, INSTALL lifecycle and independent recovery/adoption remain open. All 149 IDs and original parent mappings remain.
 
 ## Invoice field review — spec 056
 

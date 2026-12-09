@@ -36,6 +36,7 @@ it.each([
   ["stale within the bound", (v: any) => { v.workers[1].age_seconds = 10; }],
   ["alive without age", (v: any) => { v.workers[2].state = "alive"; }],
   ["no age for a past record", (v: any) => { v.workers[1].age_seconds = null; }],
+  ["alive with an age that contradicts its stamps", (v: any) => { v.workers[0].age_seconds = 200; }],
   ["negative age", (v: any) => { v.workers[0].age_seconds = -1; }],
   ["never observed with a time", (v: any) => { v.workers[3].last_heartbeat_at = now; }],
   ["changed not observed", (v: any) => { v.not_observed.pop(); }],

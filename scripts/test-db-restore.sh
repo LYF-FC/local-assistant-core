@@ -282,7 +282,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0042_worker_heartbeats ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0044_worker_heartbeats ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.

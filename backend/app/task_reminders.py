@@ -101,7 +101,11 @@ def record_event(db, user, row, operation, *, system=False, before=None, routine
             reminder_id=row.id,
             owner_id=row.owner_id,
             revision=row.revision,
-            actor_id=user.id if routine_schedule or not system else None,
+            # Reminder history names its owner only. A delegate closing the task cancels the
+            # reminder as a consequence; the audit event below still records who acted.
+            actor_id=user.id
+            if (routine_schedule or not system) and user.id == row.owner_id
+            else None,
             operation=operation,
             recorded_at=row.updated_at,
             snapshot=document(row),

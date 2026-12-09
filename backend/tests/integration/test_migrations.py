@@ -233,8 +233,8 @@ def test_schema_round_trip_and_synthetic_record_survival():
                 {"id": legacy_id},
             ).one()
             assert row == ("pending", None, None)
-        # Spec 095: 0042 downgrades and upgrades on its own, removing only its own table.
-        migrate("downgrade", "0041_recovery_observations")
+        # Spec 095: 0044 downgrades and upgrades on its own, removing only its own table.
+        migrate("downgrade", "0043_routine_delegation")
         assert "worker_heartbeats" not in inspect(engine).get_table_names()
         assert "recovery_observations" in inspect(engine).get_table_names()
         migrate("upgrade", "head")

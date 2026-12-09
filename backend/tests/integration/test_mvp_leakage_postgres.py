@@ -26,6 +26,7 @@ def world(postgres_engine, runtime_engine):
     with ExitStack() as stack:
         env = lk.support.postgres_environment(admin, runtime_engine, stack)
         world = lk.build_world(env)
+        world.workers = sessionmaker(bind=runtime_engine, expire_on_commit=False)
         yield world
         lk.cleanup(world)
 
@@ -39,6 +40,7 @@ def new_world(postgres_engine, runtime_engine):
 
         def build():
             made.append(lk.build_world(env))
+            made[-1].workers = sessionmaker(bind=runtime_engine, expire_on_commit=False)
             return made[-1]
 
         yield build
@@ -62,10 +64,10 @@ BOUNDARY_CASES = [
 
 def test_boundary_cases_cover_every_paginated_listing():
     assert sorted({name for name, _ in BOUNDARY_CASES}) == [
-        "approvals", "calendars", "context", "documents", "finance",
-        "memory", "reminders", "routines", "tasks",
+        "approvals", "calendars", "context", "documents", "filing", "finance",
+        "memory", "memory-search", "notifications", "reminders", "routines", "tasks",
     ]  # fmt: skip
-    assert len(BOUNDARY_CASES) == 25
+    assert len(BOUNDARY_CASES) == 34
 
 
 @pytest.mark.parametrize(("name", "scenario_name"), BOUNDARY_CASES)

@@ -2,7 +2,7 @@
 
 In Local records choose **Tasks and agenda**, choose one access area, then **Add task**. Record a title, optional details and due date, the source/reference and either Me or Unknown / unassigned. A blank date means unknown. Dates use the browser's local timezone and are stored as aware instants. Past dates are allowed. Without a model Butler can still store, edit, finish and organize these tasks.
 
-Shared household members can read current shared tasks. Only the creator can edit, mark done, cancel, reopen, inspect history or forget. Private tasks also require ownership, even when another account has the same scope. No directory/delegation, care/finance/business/work task policy is enabled by this feature.
+Shared household members can read current shared tasks. Only the creator can edit, mark done, cancel, reopen, inspect history or forget, except as described under Delegation below. Private tasks also require ownership, even when another account has the same scope. No directory, care/finance/business/work task policy is enabled by this feature.
 
 ## Agenda and status
 
@@ -38,3 +38,7 @@ The general/default-disabled and optional Work browser acceptance phases use ind
 
 
 Spec 047 adds the private in-app reminder candidate with explicit schedule/acknowledge/snooze/cancel, quiet/day preferences and an optional restricted service. Task due dates still do not schedule a reminder automatically; phone/email/OS delivery remains separate. See [task reminders](TASK_REMINDERS.md). Earlier statements about no delivered reminder service describe the prior implementation review baseline.
+
+## Delegation (spec 093, branch implementation)
+
+The creator of an open **shared** task can delegate it to another active shared member from the selected task (**Choose delegate…**) or through `/api/v1/tasks/{id}/delegate` (screen controls added by spec 094). The delegate may mark it done or cancel it; everything else, including reopening and history, stays with the creator. Private tasks cannot be delegated. Reminders remain the creator's. This replaces the earlier "creator only" and "no delegation" statements for those actions. Migration **0042_task_delegation** is required; downgrading it clears delegations and relabels delegation history as corrections; history rows written by a delegate (completions and cancellations) stay and name that member, which a client older than this change refuses to parse. A shared task may name a member other than its creator only in the shared scope (a database check). The briefing and task screens label a delegated task as assigned to another member; nothing is sent to the delegate. See [spec 093](../specs/093-task-delegation/spec.md).

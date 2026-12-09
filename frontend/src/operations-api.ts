@@ -223,6 +223,8 @@ export function parseWorkerStatus(value: unknown, session: Session): WorkerStatu
       return { key, state: "stale", last_heartbeat_at, age_seconds: null };
     }
     if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) return fail();
+    // Both stamps are whole seconds, so the age must match their difference (0 up to the skew tolerance).
+    if (Math.abs(Math.max(0, (checked - Date.parse(last_heartbeat_at)) / 1000) - age) > 1.5) fail();
     if (state === "alive") {
       if (age > WORKER_ALIVE_SECONDS) fail();
       return { key, state, last_heartbeat_at, age_seconds: age };

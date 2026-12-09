@@ -56,12 +56,12 @@ A technical administrator can choose **Load recovery observation**. Nothing load
 
 A technical administrator can choose **Load worker status**. Nothing loads with the overview and nothing polls. See [spec 095](../specs/095-worker-heartbeat/spec.md).
 
-- **Source:** the table `worker_heartbeats` (migration 0042): one row per worker with the database time of its latest beat. The routine, reminder, notification, filing and calendar workers record at the start of each `--loop` iteration; a `--once` run records nothing. A failed write prints one fixed line and the pass still runs.
+- **Source:** the table `worker_heartbeats` (migration 0044): one row per worker with the database time of its latest beat. The routine, reminder, notification, filing and calendar workers record at the start of each `--loop` iteration; a `--once` run records nothing. A failed write prints one fixed line and the pass still runs.
 - **States:** `alive` (at most 360 seconds old), `stale` or `never_observed`. A time more than 5 seconds ahead of the server is `stale` with no age.
 - **Not observed:** the one-shot job runner and the three Work workers.
 - **Request and audit:** protected POST `/api/v1/operations/worker-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.worker_status` event (an operations read in the audit summary) is committed before release; failure withholds the response.
-- **Operator notes:** after upgrading, rerun `app.runtime_role` and restart the workers; until then this view answers 503 and beats are not recorded. A restored database carries the source's rows, which can read as `alive` for up to 360 seconds. In the default Compose stack no worker is started, so each reads `never_observed`.
-- **What it cannot show:** that a pass succeeded or that a worker is healthy; a pass longer than 360 seconds reads as `stale`. The bound is an engineering bound, not alerting. No gate or register status changes.
+- **Operator notes:** after upgrading, rerun `app.runtime_role` and restart the workers; until then this view answers 503 and beats are not recorded. A restored database carries the source's rows, which can read as `alive` for up to 360 seconds. In the default Compose stack no worker is started, so each reads `never_observed`, and the shipped calendar worker command is one-shot (`--once`), so it reads `never_observed` there even when run. Downgrading deletes every recorded heartbeat. Two processes with one worker name cannot be told apart.
+- **What it cannot show:** that a pass succeeded or that a worker is healthy; the pause plus the pass duration must stay under 360 seconds (the filing worker's largest pause is 300 seconds), or the worker reads as `stale`. The bound is an engineering bound, not alerting. No gate or register status changes.
 
 ## Privacy and failure
 

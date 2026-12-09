@@ -256,7 +256,7 @@ def test_audit_failure_withholds_the_response(auth_client, auth_store, monkeypat
     assert response.status_code >= 500 and "routine_worker" not in response.text
 
 
-def test_migration_0042_renders_upgrade_and_downgrade_sql():
+def test_migration_0044_renders_upgrade_and_downgrade_sql():
     """Offline rendering only; applying it is covered by the PostgreSQL suites."""
     backend = Path(__file__).resolve().parents[1]
 
@@ -267,7 +267,7 @@ def test_migration_0042_renders_upgrade_and_downgrade_sql():
         getattr(command, direction)(config, revisions, sql=True)
         return output.getvalue()
 
-    older, newer = "0041_recovery_observations", "0042_worker_heartbeats"
+    older, newer = "0043_routine_delegation", "0044_worker_heartbeats"
     up = render("upgrade", f"{older}:{newer}")
     assert "CREATE TABLE public.worker_heartbeats" in up and "'operations.worker_status'" in up
     assert all(f"'{name}'" in up for name in worker_heartbeats.OBSERVED)
