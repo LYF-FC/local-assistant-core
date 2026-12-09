@@ -1,7 +1,8 @@
 """Real restricted catalogues/inspection and metadata-only current-session recovery."""
 
 import json
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from work_storage_helpers import connect
 from app import identity, work_capture, work_capture_worker, work_interface, work_read
 from app.main import app
 from app.models import AuthSession, User
+from app.work_manage import administer
 from app.work_notes_storage import provision_changes
 
 pytestmark = pytest.mark.integration
@@ -229,3 +231,104 @@ def test_expiry_after_private_commit_clears_inspection(interface_case, monkeypat
         assert response.status_code == 401 and "item" not in response.json()
     finally:
         event.remove(case["engine"], "commit", expire)
+
+
+def query(case, body, workspace=None):
+    return case["client"].post(
+        f"/api/v1/work/workspaces/{workspace or case['workspace']}/notes/query",
+        json=body,
+        headers=case["headers"],
+    )
+
+
+def test_note_query_is_literal_label_only_paged_and_audited_without_text(interface_case):
+    case = interface_case
+    found = query(case, {"search": "REVIEW-no"})
+    assert found.status_code == 200, found.text
+    data = found.json()
+    assert data["mode"] == "synthetic_notes_search" and set(data["pages"]) == {"notes"}
+    assert [row["label"] for row in data["pages"]["notes"]["items"]] == ["review-note"]
+    # The storage prefix and SQL wildcards are not matches.
+    for needle in ("synthetic:", "%", "review_note", "absent"):
+        assert query(case, {"search": needle}).json()["pages"]["notes"]["items"] == [], needle
+    _, response = capture(case)
+    assert response.status_code == 202
+    with connect() as db, db.transaction():
+        work_capture_worker.execute(db, UUID(response.json()["capture_preparation_id"]))
+    first = query(case, {"search": "e", "limit": 1}).json()["pages"]["notes"]
+    second = query(case, {"search": "e", "limit": 1, "after": first["next_cursor"]}).json()
+    labels = [row["label"] for row in first["items"] + second["pages"]["notes"]["items"]]
+    assert sorted(labels) == ["interface-recovery", "review-note"]
+    assert second["pages"]["notes"]["next_cursor"] is None
+    denied = query(case, {"search": "review"}, workspace=case["storage"]["b"]["workspace"])
+    assert denied.status_code == 404 and "pages" not in denied.json()
+    with connect() as db:
+        audits = db.execute(
+            "SELECT metadata_json FROM public.audit_events WHERE entity_id=%s AND event_type='work.notes_search'",
+            (str(case["workspace"]),),
+        ).fetchall()
+    assert audits and "review" not in json.dumps(audits).lower()
+
+
+def test_note_query_never_matches_hidden_content(interface_case):
+    case = interface_case
+    with connect() as db:
+        db.execute(
+            "UPDATE work.source_registry SET is_active=false WHERE workspace_id=%s",
+            (case["workspace"],),
+        )
+    response = query(case, {"search": "review-note"})
+    assert response.status_code == 200
+    assert response.json()["pages"]["notes"]["items"] == []
+
+
+def test_note_query_withdraws_results_when_the_workspace_grant_is_revoked(interface_case):
+    case = interface_case
+    first = query(case, {"search": "review"})
+    assert first.status_code == 200 and first.json()["pages"]["notes"]["items"]
+    with case["maker"].begin() as db:
+        administer(db, "revoke", case["slug"], db.get(User, case["actor"]).slug)
+    for body in ({"search": "review"}, {"search": "review", "after": str(uuid4())}):
+        denied = query(case, body)
+        assert denied.status_code == 404 and "pages" not in denied.json()
+        assert "review-note" not in denied.text
+
+
+def test_note_query_never_matches_an_expired_note(interface_case):
+    case = interface_case
+    short = case["client"].post(
+        f"/api/v1/work/workspaces/{case['workspace']}/captures",
+        headers=case["headers"],
+        json={
+            "request_id": str(uuid4()),
+            "decision": "capture_draft",
+            "policy_id": str(case["policy"]),
+            "draft": {
+                "kind": "question",
+                "marker": "synthetic:short-lived",
+                "source_ids": [str(case["source"])],
+                "retain_until": (datetime.now(UTC) + timedelta(seconds=3)).isoformat(),
+            },
+        },
+    )
+    assert short.status_code == 202, short.text
+    with connect() as db, db.transaction():
+        work_capture_worker.execute(db, UUID(short.json()["capture_preparation_id"]))
+    assert len(query(case, {"search": "short-lived"}).json()["pages"]["notes"]["items"]) == 1
+    time.sleep(4)
+    assert query(case, {"search": "short-lived"}).json()["pages"]["notes"]["items"] == []
+
+
+def test_each_note_query_writes_exactly_one_audit_event(interface_case):
+    case = interface_case
+
+    def count():
+        with connect() as db:
+            return db.execute(
+                "SELECT count(*) FROM public.audit_events WHERE entity_id=%s AND event_type='work.notes_search'",
+                (str(case["workspace"]),),
+            ).fetchone()[0]
+
+    before = count()
+    assert query(case, {"search": "review"}).status_code == 200
+    assert count() == before + 1

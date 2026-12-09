@@ -42,6 +42,21 @@ it.each([
   ["not observed with a value", (v: any) => { v.categories[1].value_bytes = 0; }],
   ["expired", (v: any) => { v.valid_until = "2026-12-08T11:59:00Z"; }],
   ["schema version", (v: any) => { v.schema_version = 2; }],
+  ["validity longer than 60 seconds", (v: any) => { v.valid_until = "2026-12-09T12:00:00Z"; }],
+  ["validity shorter than 60 seconds", (v: any) => { v.valid_until = "2026-12-08T12:00:30Z"; }],
+  ["check time in the future", (v: any) => { v.checked_at = "2026-12-08T12:00:10Z"; v.valid_until = "2026-12-08T12:01:10Z"; v.categories[0].age_seconds = 30; }],
+  ["negative age", (v: any) => { v.categories[0].age_seconds = -1; }],
+  ["fractional age", (v: any) => { v.categories[0].age_seconds = 1.5; }],
+  ["text age", (v: any) => { v.categories[0].age_seconds = "20"; }],
+  ["age off by five seconds", (v: any) => { v.categories[0].age_seconds = 25; }],
+  ["observed without an age", (v: any) => { v.categories[0].age_seconds = null; }],
+  ["not observed with a time", (v: any) => { v.categories[1].recorded_at = now; }],
+  ["not observed with an age", (v: any) => { v.categories[1].age_seconds = 0; }],
+  ["text value", (v: any) => { v.categories[0].value_bytes = "4096"; }],
+  ["fractional value", (v: any) => { v.categories[0].value_bytes = 1.5; }],
+  ["extra top-level key", (v: any) => { v.host = "synthetic"; }],
+  ["another scope", (v: any) => { v.scope = "household_shared"; }],
+  ["changed skew bound", (v: any) => { v.clock_skew_seconds = 6; }],
 ])("rejects a capacity status with %s", (_name, mutate) => {
   const value: any = fixture(); mutate(value);
   expect(() => api.parseCapacityStatus(value, session)).toThrow();

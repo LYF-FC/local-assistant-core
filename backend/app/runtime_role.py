@@ -169,6 +169,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 095: workers overwrite their own latest heartbeat; nothing deletes rows.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.worker_heartbeats TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 096: a recorder overwrites the latest sample per category; nothing deletes rows.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.capacity_observations TO {}").format(

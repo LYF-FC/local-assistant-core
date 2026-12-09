@@ -29,10 +29,14 @@ from email.message import EmailMessage
 from uuid import UUID, uuid4
 
 import documents_isolation_support as support
+import mvp_leakage_fixtures as fixtures
+import pytest
 from conftest import SYNTHETIC_PASSWORD
+from pdf_fixtures import pdf
 from sqlalchemy import event, select
 from test_document_answers import reviewed
 from test_documents import upload
+from test_invoice_filing import approved as approve_plan
 from test_invoice_review import call as invoice_call
 from test_invoice_review import decisions as _invoice_decisions
 
@@ -96,6 +100,9 @@ class World:
     log: list = field(default_factory=list)  # every record this harness created, for cleanup
     shared_records: list = field(default_factory=list)
     hits: set = field(default_factory=set)  # (actor kind, METHOD, normalised path) of every request
+    workers: object = None  # session factory the application's worker functions run on
+    resources: object = field(default_factory=contextlib.ExitStack)  # closed by ``cleanup``
+    patch: object = field(default_factory=pytest.MonkeyPatch)  # undone by ``cleanup``
 
 
 UUID_SEGMENT = re.compile(r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -140,6 +147,7 @@ def build_world(env):
     callers = {kind: Caller(a.client, a.headers, kind) for kind, a in actors.items()}
     world = World(env, callers, actors, actors[OWNER])
     world.hits = hits
+    world.workers = env.provisioner
     return world
 
 
@@ -289,6 +297,7 @@ class Adapter:
     not_visible = 404  # status for a foreign private record in a scope the caller holds
     page_size = None  # records needed on one actor to force a second page (None: single page)
     mutations = ()  # names of mutation operations this surface supports on a record
+    shared_mutations = ()  # (name, exact status) pairs for a foreign holder of the shared scope
     boundary_model = None  # ORM model whose primary key orders the listing (None: no boundary case)
     boundary_page = 25  # records per page of that listing
     boundary_layout = "same_scope"  # see ``seed_scenario``
@@ -314,6 +323,7 @@ class Adapter:
 
     extra_by_id = ()  # names of further read-only by-ID methods, called as ``method(caller, rec)``
     has_listing = True
+    export_lists_more = False  # True: the export pages a superset of the listing's records
     shared_is_owner_only = False  # True: even in the shared scope only the creator sees a record
 
     def mutations_for(self, kind):
@@ -368,10 +378,23 @@ class Adapter:
         """Extra read views: {name: (fn(caller, scope) -> response, ids(response) -> list)}."""
         return {}
 
+    # True: private records are cleaned up too (they would otherwise leave work for a worker or
+    # depend on a temporary directory).
+    cleanup_all = False
+
+    def prepare(self, world):
+        """Set up what ``create_row`` needs in this world; called before every creation."""
+
+    def after_seed(self, world, seed_):
+        """Move seeded records further along their lifecycle before the sweep."""
+
 
 class Tasks(Adapter):
     name = "tasks"
-    mutations = ("correct", "transition", "forget")
+    mutations = ("correct", "transition", "forget", "delegate")
+    # A holder of the shared scope may read a shared task but never delegate it: the request names
+    # the owner, a real recipient for anyone else, so a missing owner check would change the task.
+    shared_mutations = (("delegate", 403),)
     page_size = 26  # the page limit is 25
 
     def create(self, actor, scope, label):
@@ -409,6 +432,9 @@ class Tasks(Adapter):
         if name == "transition":
             body = self._body(rec, expected_revision=revision, status="done")
             return caller.post(f"/api/v1/tasks/{rec.id}/transition", body)
+        if name == "delegate":
+            body = self._body(rec, assignee_id=rec.row["owner_id"])
+            return caller.post(f"/api/v1/tasks/{rec.id}/delegate", body)
         body = self._body(rec, expected_revision=revision)
         return caller.post(f"/api/v1/tasks/{rec.id}/forget", body)
 
@@ -483,6 +509,23 @@ class Memory(Adapter):
         return self.mutate(caller, rec, "forget")
 
 
+class MemorySearch(Memory):
+    """The literal memory search (spec 091) as a listing of its own. The term matches every seeded
+    title, so visibility and paging are exercised on the filtering path. Unlike the GET listing, a
+    requested scope without a grant is refused. By-ID mutations belong to the ``memory`` adapter."""
+
+    name = "memory-search"
+    mutations = ()
+    scope_denied_list = 403
+    export = Adapter.export  # search has no export
+
+    def listing(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/memory/query",
+            {"search": "MEMORY", "scope": scope, "limit": 2, "after": cursor},
+        )
+
+
 class Finance(Adapter):
     name = "finance"
     private_scope = FINANCE
@@ -553,7 +596,8 @@ class Finance(Adapter):
 
 class Routines(Adapter):
     name = "routines"
-    mutations = ("correct", "pause", "forget")
+    mutations = ("correct", "pause", "forget", "delegate")
+    shared_mutations = (("delegate", 403),)  # as for Tasks: the owner is a real recipient to a peer
     extra_by_id = ("occurrences",)
 
     def occurrences(self, caller, rec):
@@ -602,6 +646,8 @@ class Routines(Adapter):
         if name == "correct":
             body = self.values(rec.scope, "hijack", title="Synthetic hijacked title")
             return self._post(caller, rec, "correct", **body, expected_revision=revision)
+        if name == "delegate":
+            return self._post(caller, rec, "delegate", delegate_id=rec.row["owner_id"])
         action = "pause" if name == "pause" else "forget"
         return self._post(caller, rec, "action", expected_revision=revision, action=action)
 
@@ -800,6 +846,15 @@ class Approvals(Adapter):
 
     def listing(self, caller, scope, cursor=None):
         return caller.post("/api/v1/approvals/query", {"scope": scope, "after": cursor})
+
+    # The history export holds every state; the listing holds pending, unexpired records only.
+    export_lists_more = True
+
+    def export(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/approvals/export",
+            {"scope": scope, "after": cursor, "acknowledge_copy_limits": True},
+        )
 
     def holds(self, kind, rec):
         if rec.shared:
@@ -1171,11 +1226,391 @@ class Documents(Adapter):
         return forget_document(caller, rec.scope, rec.id)
 
 
+class CalendarProviderRoutes(Adapter):
+    """The hidden provider, sync and sync-status routes. All three are the owner's alone: any other
+    holder of the scope, shared records included, gets 404. Each record is a synced provider
+    calendar plus a second, undeclared one, the target of a foreign provider declaration."""
+
+    name = "calendar-provider"
+    has_listing = False
+    shared_is_owner_only = True
+    mutations = ("provider", "sync")
+    cleanup_all = True
+    patched = directory = None
+
+    def prepare(self, world):
+        if world.patch is not self.patched:
+            self.directory = fixtures.configure_provider(world)
+            self.patched = world.patch
+
+    def shared_status(self, is_creator, op):
+        return 200 if is_creator else self.not_visible
+
+    def create_row(self, actor, scope, label):
+        calendars = Calendars()
+        row = Adapter.create_row(calendars, actor, scope, label)
+        spare = Adapter.create_row(calendars, actor, scope, label + "-spare")
+        fixtures.provider_store(self.directory, label, f"Event {label}")
+        base = f"/api/v1/calendars/{row['id']}"
+        for op, body in (("provider", {"provider_ref": label}), ("sync", {})):
+            done = actor.client.post(
+                f"{base}/{op}", headers=actor.headers, json={"scope": scope, **body}
+            )
+            assert done.status_code == 200, (op, done.text[:300])
+        assert done.json()["sync"]["changes"] == 1, done.text[:300]
+        return {**row, "spare_id": spare["id"], "ref": label}
+
+    def rec_from(self, row, scope, label):
+        return Rec(self, scope, label, row, scope == SHARED, extra=(row["spare_id"],))
+
+    def read(self, caller, rec):
+        return caller.post(f"/api/v1/calendars/{rec.id}/sync-status", {"scope": rec.scope})
+
+    def mutate(self, caller, rec, name):
+        if name == "provider":
+            return caller.post(
+                f"/api/v1/calendars/{rec.row['spare_id']}/provider",
+                {"scope": rec.scope, "provider_ref": rec.row["ref"]},
+            )
+        return caller.post(f"/api/v1/calendars/{rec.id}/sync", {"scope": rec.scope, "resync": True})
+
+    def snapshot(self, caller, rec):
+        parts = [text_of(self.read(caller, rec))]
+        for identifier in (rec.id, rec.row["spare_id"]):
+            for op in ("history", "export"):
+                body = {"scope": rec.scope}
+                if op == "export":
+                    body["acknowledge_copy_limits"] = True
+                response = caller.post(f"/api/v1/calendars/{identifier}/{op}", body)
+                assert response.status_code == 200, (op, response.text[:200])
+                value = response.json()
+                value.pop("exported_at", None)
+                parts.append(json.dumps(value, sort_keys=True))
+        return "\n".join(parts)
+
+    def forget(self, caller, rec):
+        for identifier in (rec.id, rec.row["spare_id"]):
+            path = f"/api/v1/calendars/{identifier}/"
+            current = caller.post(path + "read", {"scope": rec.scope})
+            assert current.status_code == 200, current.text[:200]
+            done = caller.post(
+                path + "forget",
+                {"scope": rec.scope, "expected_revision": current.json()["revision"]},
+            )
+            assert done.status_code == 200, done.text[:200]
+
+
+class DocumentStorage(Adapter):
+    """The archive, archive-status and extract routes over a synthetic PDF. All three are
+    owner-only (they take the document's write lock): a shared non-owner gets 403. The first
+    private record stays unarchived, so that a foreign copy would change its status."""
+
+    name = "document-storage"
+    has_listing = False
+    shared_is_owner_only = True
+    mutations = ("archive", "extract")
+    shared_mutations = (("archive", 403), ("extract", 403))
+    cleanup_all = True
+    patched = None
+
+    def prepare(self, world):
+        if world.patch is not self.patched:
+            fixtures.configure_archive(world)
+            self.patched = world.patch
+
+    def shared_status(self, is_creator, op):
+        return 200 if is_creator else 403
+
+    def create_row(self, actor, scope, label):
+        original = pdf((f"Record {label}\nSynthetic second line",))
+        encoded = base64.b64encode(original).decode()
+        response = upload(
+            actor.client,
+            actor.headers,
+            scope=scope,
+            title=f"Doc {label}",
+            filename=f"{label}.pdf",
+            source_reference=f"Ref {label}",
+            original_base64=encoded,
+            ingest_key=str(uuid4()),
+        )
+        assert response.status_code == 201, response.text[:300]
+        row = response.json()
+        extracted = actor.client.post(
+            f"/api/v1/documents/{row['id']}/extract",
+            headers=actor.headers,
+            json={"scope": scope, "expected_revision": row["revision"]},
+        )
+        assert extracted.status_code == 200, extracted.text[:300]
+        return {**extracted.json(), "_encoded": encoded}
+
+    def rec_from(self, row, scope, label):
+        return Rec(
+            self,
+            scope,
+            label,
+            row,
+            scope == SHARED,
+            extra=(row["sha256"],),
+            content=(row["_encoded"],),
+        )
+
+    def _post(self, caller, rec, op):
+        return caller.post(
+            f"/api/v1/documents/{rec.id}/{op}",
+            {"scope": rec.scope, "expected_revision": rec.row["revision"]},
+        )
+
+    def read(self, caller, rec):
+        return self._post(caller, rec, "archive/status")
+
+    def after_seed(self, world, seed_):
+        for rec in seed_.everything[1:]:
+            owner = world.callers[creator_kind(world, rec)]
+            done = self._post(owner, rec, "archive")
+            assert done.status_code == 200 and done.json()["state"] == "verified", done.text[:300]
+
+    def mutate(self, caller, rec, name):
+        return self._post(caller, rec, name)
+
+    def snapshot(self, caller, rec):
+        status = self.read(caller, rec)
+        assert status.status_code == 200, status.text[:200]
+        value = status.json()
+        value.pop("checked_at")
+        document = Documents()
+        return "\n".join(
+            [
+                json.dumps(value, sort_keys=True),
+                text_of(document.read(caller, rec)),
+                text_of(document.history(caller, rec)),
+            ]
+        )
+
+    def forget(self, caller, rec):
+        return forget_document(caller, rec.scope, rec.id)
+
+
+class Filing(Adapter):
+    """Filing executions are the owner's alone, shared scope included. There is no by-ID read
+    route: the history route is the by-ID read. The first private record stays pending
+    (cancellable); the others are filed by the worker."""
+
+    name = "filing"
+    shared_is_owner_only = True
+    mutations = ("request", "cancel")
+    # A holder of the shared scope reaches another member's shared invoice: requesting is refused
+    # as owner-only (403), cancelling finds no execution of theirs (404).
+    shared_mutations = (("request", 403), ("cancel", 404))
+    cleanup_all = True
+    workers = None
+
+    def prepare(self, world):
+        self.workers = world.workers
+
+    def shared_status(self, is_creator, op):
+        return 200 if is_creator else self.not_visible
+
+    def create_row(self, actor, scope, label):
+        document = Invoices().create_row(actor, scope, label)
+        receipt = approve_plan(actor.client, actor.headers, document, document)
+        body = {
+            "scope": scope,
+            "document_id": document["id"],
+            "expected_document_revision": document["revision"],
+            "expected_review_revision": receipt["review_revision"],
+            "acknowledge_synthetic_destination": True,
+            "acknowledge_exact_plan": True,
+        }
+        response = actor.client.post("/api/v1/filing/request", headers=actor.headers, json=body)
+        assert response.status_code == 201, response.text[:300]
+        return {**response.json()["filing"], "number": document["number"], "request": body}
+
+    def rec_from(self, row, scope, label):
+        return Rec(
+            self,
+            scope,
+            label,
+            row,
+            scope == SHARED,
+            extra=(row["document_id"],),
+            content=(row["number"],),
+        )
+
+    def after_seed(self, world, seed_):
+        for rec in seed_.everything[1:]:
+            fixtures.execute_filing(world.workers, rec.id)
+
+    def read(self, caller, rec):
+        return caller.post("/api/v1/filing/history", {"scope": rec.scope, "execution_id": rec.id})
+
+    def listing(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/filing/query", {"scope": scope, "state": "all", "after": cursor}
+        )
+
+    def mutate(self, caller, rec, name):
+        if name == "request":
+            return caller.post("/api/v1/filing/request", rec.row["request"])
+        return caller.post(
+            "/api/v1/filing/cancel",
+            {"scope": rec.scope, "execution_id": rec.id, "expected_revision": rec.row["revision"]},
+        )
+
+    def forget(self, caller, rec):
+        return forget_document(caller, rec.scope, rec.row["document_id"])
+
+
+class Jobs(Adapter):
+    """Durable jobs (docs/DURABLE_JOBS.md): reading filters by the caller's current scopes, so every
+    holder of the scope may read and anyone else gets 404; only the requester of an approval may
+    enqueue it (another holder gets 403, a non-holder 404). Each record is a queued job plus a
+    second approved, unconsumed approval, the target of a foreign enqueue."""
+
+    name = "jobs"
+    has_listing = False
+    scope_visibility = True
+    scope_denied = 404
+    mutations = ("create",)
+    cleanup_all = True
+    workers = None
+
+    def prepare(self, world):
+        self.workers = world.workers
+
+    def approval(self, actor, scope, label):
+        approvals = Approvals()
+        record = approvals.create_row(actor, scope, label)
+        caller = Caller(actor.client, actor.headers, actor.name)
+        decided = approvals.mutate(caller, approvals.rec_from(record, scope, label), "decide")
+        assert decided.status_code == 200, decided.text[:300]
+        return record
+
+    def enqueue(self, caller, approval, key):
+        return caller.post(
+            "/api/v1/jobs",
+            {
+                "approval_id": approval["id"],
+                "payload_hash": approval["payload_hash"],
+                "policy_version": approval["policy_version"],
+                "idempotency_key": key,
+            },
+        )
+
+    def create_row(self, actor, scope, label):
+        used = self.approval(actor, scope, label)
+        spare = self.approval(actor, scope, label)
+        key = fixtures.idempotency_key()
+        response = self.enqueue(Caller(actor.client, actor.headers, actor.name), used, key)
+        assert response.status_code == 201, response.text[:300]
+        return {
+            **response.json(),
+            "owner_id": str(actor.user_id),
+            "used": used,
+            "spare": spare,
+            "key": key,
+        }
+
+    def rec_from(self, row, scope, label):
+        extra = (row["used"]["id"], row["spare"]["id"])
+        return Rec(self, scope, label, row, scope == SHARED, extra=extra)
+
+    def read(self, caller, rec):
+        return caller.get(f"/api/v1/jobs/{rec.id}")
+
+    holds = Approvals.holds
+    expectation = Approvals.expectation
+    mutation_expectation = Approvals.mutation_expectation
+
+    def mutate(self, caller, rec, name):
+        return self.enqueue(caller, rec.row["spare"], fixtures.idempotency_key())
+
+    def snapshot(self, caller, rec):
+        spare = caller.get(f"/api/v1/approvals/{rec.row['spare']['id']}")
+        assert spare.status_code == 200 and spare.json()["status"] == "approved", spare.text[:200]
+        return text_of(self.read(caller, rec)) + "\n" + text_of(spare)
+
+    def forget(self, caller, rec):
+        fixtures.drain_job(self.workers, rec.id)
+        spare = Approvals().rec_from(rec.row["spare"], rec.scope, rec.mark)
+        done = Approvals().mutate(caller, spare, "cancel")
+        assert done.status_code == 200, done.text[:200]
+
+
+class Notifications(Adapter):
+    """Notification deliveries are the recipient's alone, shared scope included. There is no by-ID
+    read route: the history route is the by-ID read. Each record comes from a delivered reminder
+    sent through the synthetic channel."""
+
+    name = "notifications"
+    shared_is_owner_only = True
+    cleanup_all = True
+    workers = None
+
+    def prepare(self, world):
+        self.workers = world.workers
+
+    def shared_status(self, is_creator, op):
+        return 200 if is_creator else self.not_visible
+
+    def create_row(self, actor, scope, label):
+        task = Adapter.create_row(Tasks(), actor, scope, label)
+        when = fixtures.due_time()
+        scheduled = actor.client.post(
+            "/api/v1/reminders/schedule",
+            headers=actor.headers,
+            json={
+                "scope": scope,
+                "task_id": task["id"],
+                "expected_task_revision": task["revision"],
+                "expected_revision": None,
+                "scheduled_at": when.isoformat(),
+            },
+        )
+        assert scheduled.status_code == 200, scheduled.text[:300]
+        reminder = scheduled.json()
+        identifier = fixtures.deliver_notification(self.workers, reminder["id"], when)
+        return {
+            "id": identifier,
+            "owner_id": reminder["owner_id"],
+            "reminder_id": reminder["id"],
+            "task_id": task["id"],
+            "due": when,
+        }
+
+    def rec_from(self, row, scope, label):
+        extra = (row["reminder_id"], row["task_id"])
+        return Rec(self, scope, label, row, scope == SHARED, extra=extra)
+
+    def read(self, caller, rec):
+        return caller.post(
+            "/api/v1/notifications/history", {"scope": rec.scope, "delivery_id": rec.id}
+        )
+
+    def listing(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/notifications/query", {"scope": scope, "state": "all", "after": cursor}
+        )
+
+    def forget(self, caller, rec):
+        # Delivery was seeded under a clock frozen at the due time, which may still be ahead, and
+        # PostgreSQL refuses to move a reminder's updated_at backwards: let the real clock pass it.
+        fixtures.wait_until(rec.row["due"])
+        task = caller.post(f"/api/v1/tasks/{rec.row['task_id']}/read", {"scope": rec.scope})
+        assert task.status_code == 200, task.text[:200]
+        done = caller.post(
+            f"/api/v1/tasks/{rec.row['task_id']}/forget",
+            {"scope": rec.scope, "expected_revision": task.json()["revision"]},
+        )
+        assert done.status_code == 200, done.text[:200]
+
+
 ADAPTERS = {
     adapter.name: adapter
     for adapter in (
         Tasks(), Memory(), Finance(), Routines(), Calendars(), Reminders(), Approvals(),
-        Discovery(), ContextCandidates(), EmailIntake(), Invoices(), Documents(),
+        Discovery(), ContextCandidates(), EmailIntake(), Invoices(), Documents(), MemorySearch(),
+        CalendarProviderRoutes(), DocumentStorage(), Filing(), Jobs(), Notifications(),
     )
 }  # fmt: skip
 
@@ -1197,9 +1632,10 @@ class Seed:
 
 def make(world, adapter, actor_kind, scope, label):
     actor = world.actors[actor_kind]
+    adapter.prepare(world)
     rec = adapter.rec_from(adapter.create_row(actor, scope, label), scope, label)
     world.log.append((actor_kind, rec))
-    if rec.shared:
+    if rec.shared or adapter.cleanup_all:
         world.shared_records.append((actor_kind, rec))
     return rec
 
@@ -1226,6 +1662,7 @@ def seed(world, adapter):
         seed_.peer_shared.append(
             make(world, adapter, PEER, adapter.shared_scope, mark(f"{adapter.name[:3]}-bs-"))
         )
+    adapter.after_seed(world, seed_)
     return seed_
 
 
@@ -1450,6 +1887,20 @@ def sweep_mutations(world, adapter, seed_):
             assert_no_leak(response, [target], where, kind)
     after = snapshots(world, adapter, targets)
     assert before == after, (adapter.name, "a refused foreign mutation changed the record")
+    # The same refusal holds for another member's record in the shared scope.
+    if adapter.shared_mutations:
+        shared = seed_.owner_shared[0]
+        before = snapshots(world, adapter, [shared])
+        for kind in (PEER, READER):
+            for name, expected in adapter.shared_mutations:
+                response = adapter.mutate(world.callers[kind], shared, name)
+                where = (adapter.name, kind, name, "shared")
+                assert response.status_code == expected, (where, response.status_code, expected)
+                assert_no_leak(response, [shared], where, kind)
+        assert before == snapshots(world, adapter, [shared]), (
+            adapter.name,
+            "a refused foreign mutation changed the shared record",
+        )
 
 
 def sweep_shared_legitimacy(world, adapter, seed_):
@@ -1468,17 +1919,19 @@ def sweep_shared_legitimacy(world, adapter, seed_):
 
 
 def cleanup(world):
-    """Forget what a sweep committed to the shared scope (the PostgreSQL database keeps rows). Every
+    """Forget what a sweep committed to the shared scope (the PostgreSQL database keeps rows), and
+    every record of a surface marked ``cleanup_all``; then release temporary configuration. Every
     record is attempted; failures are reported together afterwards."""
     failures = []
-    for kind, rec in world.shared_records:
-        caller = world.callers[OWNER] if kind == OWNER else world.callers[PEER]
-        if kind == READER:
-            caller = world.callers[READER]
-        try:
-            rec.adapter.forget(caller, rec)
-        except (AssertionError, KeyError, ValueError, TypeError) as error:  # reported below
-            failures.append((rec.adapter.name, rec.mark, repr(error)[:120]))
+    try:
+        for kind, rec in world.shared_records:
+            try:
+                rec.adapter.forget(world.callers[kind], rec)
+            except (AssertionError, KeyError, ValueError, TypeError) as error:  # reported below
+                failures.append((rec.adapter.name, rec.mark, repr(error)[:120]))
+    finally:
+        world.patch.undo()
+        world.resources.close()
     assert not failures, ("cleanup failed", failures)
 
 
@@ -1534,6 +1987,7 @@ ADMIN_ROUTES = (
     ("/api/v1/operations/audit-summary", {"scope": "technical_admin", "window": "24h"}),
     ("/api/v1/operations/work-status", {"scope": "technical_admin"}),
     ("/api/v1/operations/recovery-status", {"scope": "technical_admin"}),
+    ("/api/v1/operations/worker-status", {"scope": "technical_admin"}),
     ("/api/v1/operations/capacity-status", {"scope": "technical_admin"}),
 )
 
@@ -1620,6 +2074,9 @@ def configure_boundaries():
         "documents": (models.DocumentRecord, 25),
         "memory": (models.MemoryRecord, 2),  # the memory adapter lists with limit=2
         "context": (models.MemoryRecord, 25),
+        "memory-search": (models.MemoryRecord, 2),  # searched with limit=2
+        "filing": (models.FilingExecution, 25),
+        "notifications": (models.NotificationDelivery, 25),
     }
     for name, (model, page) in table.items():
         ADAPTERS[name].boundary_model = model
@@ -1686,6 +2143,30 @@ def sweep_reminder_preferences(world):
     }, "a foreign preferences save changed the owner's preferences"
 
 
+def sweep_memory_search(world, seed_):
+    """Search for each record's own canary, with and without a scope filter: only an entitled actor
+    finds it, and nobody gets a continuation. Without a scope filter a caller who lacks the grant
+    (revoked included) gets an empty page; naming the scope is refused."""
+    everything = seed_.everything
+    for kind, caller in world.callers.items():
+        for rec in everything:
+            entitled = kind in SHARED_GRANTED if rec.shared else kind == creator_kind(world, rec)
+            holds = kind in (SHARED_GRANTED if rec.shared else {OWNER, PEER, ADMIN_SAME})
+            for scope in (None, rec.scope):
+                response = caller.post("/api/v1/memory/query", {"search": rec.mark, "scope": scope})
+                where = ("memory-search", kind, scope, rec.mark)
+                expected = 401 if kind in SESSION_DENIED else 200
+                if expected == 200 and scope is not None and not holds:
+                    expected = 403
+                assert response.status_code == expected, (where, response.status_code, expected)
+                if expected == 200:
+                    found = [rec.id] if entitled else []
+                    assert rec.adapter.ids(response) == found, (where, "wrong search result")
+                    assert response.json()["next_cursor"] is None, (where, "continuation")
+                if expected != 200 or not entitled:
+                    assert_no_leak(response, [rec], where, kind)
+
+
 def registered_operations(application=None):
     """Every (METHOD, path template) registered on the application, walked from ``app.routes``.
     Included routers are followed through ``original_router``; hidden (not in the OpenAPI schema)
@@ -1725,6 +2206,8 @@ def run_sweep(world, name, caplog):
     sweep_foreign_create(world, adapter, seeded)
     if name == "reminders":
         sweep_reminder_preferences(world)
+    if name == "memory-search":
+        sweep_memory_search(world, seeded)
     relogin(world)
     marks = content_marks([seeded])
     assert_logs_clean(caplog.records, marks)
@@ -1899,12 +2382,13 @@ def seed_scenario(world, adapter, sc):
             kind = spread[sc.visible.index(number) % 3] if is_visible else STRANGER
             scope = SHARED if is_visible else OTHER_PRIVATE
         label = mark(f"{adapter.name[:3]}-bd-")
+        adapter.prepare(world)
         with planned_ids(adapter.boundary_model, [UUID(int=number)]):
             row = adapter.create_row(world.actors[kind], scope, label)
         assert row["id"] == sc.uid(number), (adapter.name, "the planned key was not used")
         rec = adapter.rec_from(row, scope, label)
         created.append((number, rec, is_visible))
-        if scope == SHARED:
+        if scope == SHARED or adapter.cleanup_all:
             world.log.append((kind, rec))
             world.shared_records.append((kind, rec))
     return created
@@ -1996,8 +2480,11 @@ def sweep_boundaries(new_world, adapter, only=None):
                     assert_no_leak(response, withheld, where + ("export",), PEER)
                     return adapter.ids(response), adapter.cursor(response), response
 
+                export_tail = tail
+                if adapter.export_lists_more:  # a retained database may hold decided records
+                    export_tail = tails(adapter, sc, kind, fetch_export, [])
                 exported = fetch_pages(fetch_export, sc.start)
-                verify_pages(sc, exported, expected, where + ("export",), tail)
+                verify_pages(sc, exported, expected, where + ("export",), export_tail)
         # A cursor issued to the peer, replayed by every other holder: only that holder's own
         # records after it, exactly.
         cursor = issued[PEER][0] if PEER in issued else None

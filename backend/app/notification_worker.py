@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity
+from app import identity, worker_heartbeats
 from app import notifications as notes
 from app import queue_eligibility as eligible
 from app import task_reminders as reminders
@@ -356,6 +356,8 @@ def main():
         raise RuntimeError("Disposable test database required")
     channel = notes.SyntheticChannel()
     while True:
+        if args.loop:
+            worker_heartbeats.beat("notification_worker")
         result = run_once(channel)
         print(
             "Synthetic notification pass: "

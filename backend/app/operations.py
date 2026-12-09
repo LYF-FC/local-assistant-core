@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select, text
 
-from app import capacity_observations, identity
+from app import capacity_observations, identity, worker_heartbeats
 from app import queue_eligibility as eligible
 from app.config import settings
 from app.manual_tasks import authority, stamp
@@ -23,6 +23,7 @@ from app.models import (
     RecoveryObservation,
     ReminderPreferences,
     TaskReminder,
+    WorkerHeartbeat,
 )
 
 COMPONENTS = (
@@ -98,7 +99,6 @@ RECOVERY_FRESH = timedelta(hours=48)
 RECOVERY_RECENT = timedelta(days=30)
 RECOVERY_CLOCK_SKEW = timedelta(seconds=5)
 RECOVERY_NOT_OBSERVED = (
-    "worker_heartbeat",
     "nas_headroom",
     "certificate_validity",
     "remote_hardware",
@@ -107,6 +107,17 @@ RECOVERY_NOT_OBSERVED = (
 
 
 class RecoveryStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+# Spec 095: recorded worker heartbeats. The bounds are fixed engineering bounds for this view, not an
+# SLA or alerting policy. 360 s covers the filing worker's largest configurable pause (300 s).
+WORKER_ALIVE_WITHIN = timedelta(seconds=360)
+WORKER_CLOCK_SKEW = timedelta(seconds=5)
+
+
+class WorkerStatusRead(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     scope: Literal["technical_admin"]
 
@@ -487,6 +498,78 @@ def recovery_status(db, token, csrf, body):
         "not_observed": list(RECOVERY_NOT_OBSERVED),
     }
     identity.audit(db, "operations.recovery_status", "success", user=user, scope="technical_admin")
+    return identity.Result(200, payload)
+
+
+def observe_workers(db, checked):
+    """One entry per registered worker, from its latest recorded heartbeat as of ``checked``.
+
+    A time further ahead of ``checked`` than the skew tolerance cannot be aged: it is ``stale``
+    with no age, never ``alive``.
+    """
+    latest = dict(
+        db.execute(select(WorkerHeartbeat.worker, WorkerHeartbeat.last_heartbeat_at)).all()
+    )
+    rows = []
+    for key in worker_heartbeats.OBSERVED:
+        at = latest.get(key)
+        state, age = "never_observed", None
+        if at is not None:
+            at = identity.aware(at)
+            elapsed = checked - at
+            if elapsed < -WORKER_CLOCK_SKEW:
+                state = "stale"
+            else:
+                elapsed = max(elapsed, timedelta())
+                state = "alive" if elapsed <= WORKER_ALIVE_WITHIN else "stale"
+                age = int(elapsed.total_seconds())
+        rows.append(
+            {
+                "key": key,
+                "state": state,
+                "last_heartbeat_at": None if at is None else stamp(at),
+                "age_seconds": age,
+            }
+        )
+    return rows
+
+
+def worker_status(db, token, csrf, body):
+    """Recorded worker heartbeats for a technical administrator (spec 095).
+
+    It reports that a worker loop was recorded recently, never that its work succeeds.
+    """
+    current = authority(
+        db, token, csrf, body.scope, event_prefix="operations", scope_lock="installation"
+    )
+    if isinstance(current, identity.Result):
+        return current
+    user, _ = current
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": WORK_LOCK_TIMEOUT})
+        db.execute(
+            text("SELECT set_config('statement_timeout', :v, true)"),
+            {"v": WORK_STATEMENT_TIMEOUT},
+        )
+    checked = identity.now_utc()
+    workers = observe_workers(db, checked)
+    now = identity.now_utc()
+    if identity.resolve(db, token, refresh_session=True) is None or now >= checked + timedelta(
+        seconds=60
+    ):
+        return identity.denied(db, 401, "operations.session_denied", user=user)
+    payload = {
+        "schema_version": 1,
+        "scope": "technical_admin",
+        "actor_id": str(user.id),
+        "checked_at": stamp(checked),
+        "valid_until": stamp(checked + timedelta(seconds=60)),
+        "alive_within_seconds": int(WORKER_ALIVE_WITHIN.total_seconds()),
+        "clock_skew_seconds": int(WORKER_CLOCK_SKEW.total_seconds()),
+        "workers": workers,
+        "not_observed": list(worker_heartbeats.NOT_OBSERVED),
+    }
+    identity.audit(db, "operations.worker_status", "success", user=user, scope="technical_admin")
     return identity.Result(200, payload)
 
 

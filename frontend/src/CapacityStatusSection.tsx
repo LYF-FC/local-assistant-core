@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Session } from "./api";
 import { OperationsError, readCapacityStatus, type CapacityRow, type CapacityStatus } from "./operations-api";
 
-const categoryLabels = { database_storage: "Database storage (bytes used)", disk_headroom: "Disk headroom (bytes free)" } as const;
+const categoryLabels = { database_storage: "Database storage (recorded bytes)", disk_headroom: "Disk headroom (recorded bytes)" } as const;
 function stateCopy(row: CapacityRow): string {
   if (row.state === "not_observed") return "Not observed. No sample has been recorded.";
   if (row.age_seconds === null) return `Stale. ${row.value_bytes} bytes, recorded at ${row.recorded_at}, which is ahead of the server clock.`;

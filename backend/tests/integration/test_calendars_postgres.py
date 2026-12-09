@@ -12,8 +12,14 @@ import pytest
 from sqlalchemy import event, or_, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from test_calendars import briefing, call, create, window
+from test_documents import upload
+from test_filing_postgres import forget_owned_test_sources, requested
+from test_manual_tasks import create as task
+from test_notifications_postgres import enqueued
+from test_routines import create as routine
 
-from app import identity
+from app import filing, filing_worker, identity, notification_worker
+from app import notifications as notes
 from app.manage import set_scope
 from app.models import AuditEvent, AuthSession, CalendarRevision, CalendarSource, User
 
@@ -275,3 +281,59 @@ def test_forged_history_and_tombstone_resurrection_denied(scenario, runtime_engi
                 "data": '{"label":"Synthetic","status":"setup_required","window":null}',
             },
         )
+
+
+def test_runtime_role_composes_needs_candidates_within_one_private_scope(scenario):
+    client, h, _, admin, uid = scenario
+    # A private scope is owner-only, so rows retained from other tests cannot appear.
+    scope = "member_a_private"
+    with admin.begin() as db:
+        set_scope(db, db.get(User, uid), scope, True)
+    due = task(client, h, scope=scope, due_at="2026-10-25T12:00:00+01:00").json()
+    document = upload(client, h, scope=scope).json()
+    starts = (identity.now_utc() + timedelta(days=2)).date().isoformat()
+    ends = (identity.now_utc() + timedelta(days=30)).date().isoformat()
+    routine_row = routine(client, h, scope=scope, starts_on=starts, ends_on=ends).json()
+    task(client, h, due_at="2026-10-25T12:00:00+01:00")  # shared: must not be composed
+    body = briefing(client, h, scope=scope, horizon_days=1).json()
+    codes = [n["code"] for n in body["needs_candidates"]["items"]]
+    assert f"task_due:{due['id']}" in codes
+    assert f"document_review:{document['id']}" in codes
+    assert len([c for c in codes if c.startswith(("task_due", "document_review"))]) == 2
+    later = briefing(client, h, scope=scope, day=ends, horizon_days=1).json()
+    assert f"routine_window_ending:{routine_row['id']}" in [
+        n["code"] for n in later["needs_candidates"]["items"]
+    ]
+    assert "needs_candidates" not in briefing(client, h, scope=scope).json()
+
+
+def test_runtime_role_keeps_failed_filings_and_notifications_inside_their_scope(
+    scenario, runtime_engine, monkeypatch
+):
+    client, h, _, admin, uid = scenario
+    other = "member_a_private"
+    with admin.begin() as db:
+        set_scope(db, db.get(User, uid), other, True)
+    maker, _, _, _, path, filing_row = requested(scenario, runtime_engine)
+    destination = filing.SyntheticDestination()
+    destination.files[path] = ("someone-else", "0" * 64, 1)
+    assert filing_worker.process(maker, filing_row, destination) == "failed"
+    _, _, _, _, delivery = enqueued(runtime_engine, scenario, monkeypatch)
+    channel = notes.SyntheticChannel({notes.recipient_ref(uid): ["rejected"]})
+    assert notification_worker.process(maker, delivery, channel) == "failed"
+    assert delivery.scope_key == filing_row.scope_key
+
+    def composed(scope):
+        items = briefing(client, h, scope=scope, horizon_days=1).json()["needs_candidates"]["items"]
+        return {n["code"] for n in items}
+
+    own = composed(filing_row.scope_key)
+    assert f"filing_failed:{filing_row.id}" in own
+    assert f"notification_failed:{delivery.id}" in own
+    assert not {
+        c for c in composed(other) if c.startswith(("filing_failed", "notification_failed"))
+    }
+
+
+# The filing helper leaves an active document in the shared scope; forget it after each test.
+_ = forget_owned_test_sources

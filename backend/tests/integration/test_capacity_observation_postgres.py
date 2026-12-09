@@ -76,12 +76,36 @@ def test_database_refuses_values_outside_the_contract(ws, values, constraint):
         )
 
 
+def test_runtime_role_cannot_choose_the_recorded_time(ws):
+    """The database sets the time on every insert and update, whatever the statement says."""
+    insert = (
+        "INSERT INTO public.capacity_observations (category, recorded_at, value_bytes) "
+        "VALUES ('disk_headroom', now() + interval '100 years', 1) "
+        "ON CONFLICT (category) DO UPDATE SET recorded_at = EXCLUDED.recorded_at"
+    )
+    execute(ws.db.runtime_engine, insert)
+    future = "SELECT recorded_at > now() + interval '1 day' FROM public.capacity_observations"
+    assert scalar(ws.db.owner_engine, future) is False
+    execute(
+        ws.db.runtime_engine,
+        "UPDATE public.capacity_observations SET recorded_at = '2000-01-01', value_bytes = 5",
+    )
+    backdated = "SELECT recorded_at < now() - interval '1 day' FROM public.capacity_observations"
+    assert scalar(ws.db.owner_engine, backdated) is False
+    assert scalar(ws.db.owner_engine, "SELECT value_bytes FROM public.capacity_observations") == 5
+    assert states(ws)["disk_headroom"] == "observed"
+
+
 def test_old_sample_is_stale_until_recorded_again(ws):
+    # Only the table owner can age a row, by switching the clock trigger off for the fixture.
+    clock = "ALTER TABLE public.capacity_observations {} TRIGGER butler_capacity_observations_clock"
+    execute(ws.db.owner_engine, clock.format("DISABLE"))
     execute(
         ws.db.owner_engine,
         "INSERT INTO public.capacity_observations (category, recorded_at, value_bytes) "
         "VALUES ('disk_headroom', now() - interval '2 days', 1)",
     )
+    execute(ws.db.owner_engine, clock.format("ENABLE"))
     assert states(ws) == {"database_storage": "not_observed", "disk_headroom": "stale"}
     assert capacity_observations.record("disk_headroom", 2, ws.db.runtime)
     assert states(ws)["disk_headroom"] == "observed"

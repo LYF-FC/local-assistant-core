@@ -9,7 +9,7 @@ fixture directory; it has no network access and no write path to any provider.
 import argparse
 import time
 
-from app import calendar_sync
+from app import calendar_sync, worker_heartbeats
 from app.config import settings
 
 PAUSE_SECONDS = 30
@@ -36,6 +36,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     check_environment()
     while True:
+        if args.loop:
+            worker_heartbeats.beat("calendar_worker")
         result = calendar_sync.run_pass()
         print(
             "Synthetic calendar pass: " + ", ".join(f"{k}={v}" for k, v in result.items()),

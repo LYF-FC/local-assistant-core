@@ -284,3 +284,76 @@ def listing(db: Session, token, csrf, scope: str, after: UUID | None = None) -> 
             "next_cursor": str(rows[PAGE - 1].id) if len(rows) > PAGE else None,
         },
     )
+
+
+def exported(row: Approval, user: User, now) -> dict:
+    """One history row. Payload and other people's identifiers are deliberately not released."""
+    lapsed = (
+        row.status in {"pending", "approved"}
+        and row.expires_at is not None
+        and identity.aware(row.expires_at) <= now
+    )
+    return {
+        "id": str(row.id),
+        "scope": row.scope_key,
+        "action_type": row.action_type,
+        "policy_version": row.policy_version,
+        "payload_hash": row.payload_hash,
+        "status": row.status,
+        "effective_status": "expired" if lapsed else row.status,
+        "requested_at": manual_tasks.stamp(row.requested_at),
+        "expires_at": manual_tasks.stamp(row.expires_at),
+        "resolved_at": manual_tasks.stamp(row.resolved_at),
+        "consumed_at": manual_tasks.stamp(row.consumed_at),
+        "requested_by_you": row.requested_by == str(user.id),
+        "approved_by_you": row.approved_by == user.id if row.approved_by else None,
+        "source": f"/api/v1/approvals/{row.id}",
+    }
+
+
+def export(db: Session, token, csrf, scope: str, after: UUID | None = None) -> identity.Result:
+    """One bounded page of every approval, in any state, in one granted scope.
+
+    Same scope authority as ``listing``. Changes no approval row and applies no lazy expiry.
+    """
+    current = manual_tasks.authority(db, token, csrf, scope, event_prefix="approval")
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    query = select(Approval).where(Approval.scope_key == scope)
+    if after is not None:
+        query = query.where(Approval.id > after)
+    rows = list(
+        db.scalars(
+            query.order_by(Approval.id)
+            .limit(PAGE + 1)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "approval.session_denied", user=user)
+    now = identity.now_utc()
+    session.last_seen_at = now
+    identity.audit(
+        db,
+        "approval.export",
+        "success",
+        user=user,
+        scope=scope,
+        entity_type="approval",
+        metadata={"returned": min(len(rows), PAGE)},
+    )
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "mode": "approval_history_export_page",
+            "checked_at": now.isoformat(),
+            "scope": scope,
+            "page_limit": PAGE,
+            "managed_copy": False,
+            "items": [exported(row, user, now) for row in rows[:PAGE]],
+            "next_cursor": str(rows[PAGE - 1].id) if len(rows) > PAGE else None,
+        },
+    )

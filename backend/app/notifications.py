@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import Field
 from sqlalchemy import select
 
-from app import identity
+from app import history_export, identity
 from app import manual_tasks as tasks
 from app.config import settings
 from app.models import AuditEvent, NotificationDelivery, NotificationDeliveryEvent, TaskReminder
@@ -84,6 +84,10 @@ class Query(tasks.Scoped):
 class History(tasks.Scoped):
     delivery_id: UUID
     after: int = Field(default=0, strict=True, ge=0)
+
+
+class Export(history_export.Acknowledged, History):
+    pass
 
 
 def document(row):
@@ -244,7 +248,7 @@ def listing(db, token, csrf, body):
     )
 
 
-def history(db, token, csrf, body):
+def history(db, token, csrf, body, export=False):
     current = tasks.authority(db, token, csrf, body.scope)
     if isinstance(current, identity.Result):
         return current
@@ -274,27 +278,43 @@ def history(db, token, csrf, body):
     )
     identity.audit(
         db,
-        "notifications.history",
+        "notifications.export" if export else "notifications.history",
         "success",
         user=user,
         scope=body.scope,
         entity_type="notification_delivery",
         entity=str(row.id),
     )
-    return identity.Result(
-        200,
+    items = [
         {
-            "schema_version": 1,
+            "revision": e.revision,
+            "operation": e.operation,
+            "recorded_at": tasks.stamp(e.recorded_at),
+            "snapshot": e.snapshot,
+        }
+        for e in events[:25]
+    ]
+    payload = {
+        "schema_version": 1,
+        "delivery_id": str(row.id),
+        "items": items,
+        "next_cursor": events[24].revision if len(events) > 25 else None,
+    }
+    if export:
+        link = {
+            "route": "/api/v1/notifications/history",
             "delivery_id": str(row.id),
-            "items": [
-                {
-                    "revision": e.revision,
-                    "operation": e.operation,
-                    "recorded_at": tasks.stamp(e.recorded_at),
-                    "snapshot": e.snapshot,
-                }
-                for e in events[:25]
+            "reminder_id": str(row.reminder_id),
+        }
+        payload.update(
+            mode="notification_history_export_page",
+            checked_at=tasks.stamp(identity.now_utc()),
+            scope=row.scope_key,
+            page_limit=25,
+            managed_copy=False,
+            items=[
+                {"id": str(row.id), "scope": row.scope_key, **item, "source": link}
+                for item in items
             ],
-            "next_cursor": events[24].revision if len(events) > 25 else None,
-        },
-    )
+        )
+    return identity.Result(200, payload)

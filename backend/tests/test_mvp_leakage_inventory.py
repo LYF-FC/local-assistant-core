@@ -121,7 +121,7 @@ def test_excluded_entries_carry_a_specific_reason_and_work_names_its_suites():
             work += 1
             for suite in inventory.WORK_SUITES:
                 assert (TESTS / suite).exists(), suite
-    assert work == 16
+    assert work == 17  # the note query is covered by the Work suites
 
 
 def test_the_classification_is_summarised_for_review():
@@ -133,6 +133,17 @@ def test_the_classification_is_summarised_for_review():
     )
     print("classification:", counts, "uncovered limitations:", len(uncovered))
     assert sum(counts.values()) == len(operations())
+
+
+def uncovered_limitations(entries):
+    return sorted(k for k, e in entries.items() if e.reason.startswith("uncovered limitation"))
+
+
+def test_no_operation_is_left_as_an_uncovered_limitation():
+    entries = classified()
+    assert uncovered_limitations(entries) == []
+    reopened = {**entries, ("POST", "/api/v1/jobs"): inventory.excluded("uncovered limitation: x")}
+    assert uncovered_limitations(reopened) == [("POST", "/api/v1/jobs")]
 
 
 def test_every_listing_route_has_a_pagination_classification():

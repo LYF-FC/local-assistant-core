@@ -239,11 +239,30 @@ def test_migration_renders_upgrade_and_downgrade_sql():
         getattr(command, direction)(config, revisions, sql=True)
         return output.getvalue()
 
-    older, newer = "0041_recovery_observations", "0042_capacity_observations"
+    older, newer = "0044_worker_heartbeats", "0045_capacity_observations"
     up = render("upgrade", f"{older}:{newer}")
     assert "CREATE TABLE public.capacity_observations" in up
     assert "'operations.capacity_status'" in up
+    assert "'operations.worker_status'" in up and "'operations.recovery_status'" in up
+    assert "butler_capacity_observations_clock" in up
     assert all(f"'{name}'" in up for name in capacity_observations.CATEGORIES)
     down = render("downgrade", f"{newer}:{older}")
     assert "DROP TABLE public.capacity_observations" in down
     assert "'operations.recovery_status'" in down and "'operations.capacity_status'" not in down
+    # Restoring the older mapping must keep the heartbeat view classified as a read.
+    assert "'operations.worker_status'" in down
+    assert "DROP FUNCTION public.butler_capacity_observations_clock()" in down
+
+
+def test_no_application_code_calls_the_recorder():
+    """The spec says nothing in the application calls record or sample; keep that true."""
+    app = Path(__file__).resolve().parents[1] / "app"
+    callers = [
+        path.name
+        for path in app.glob("*.py")
+        if path.name != "capacity_observations.py"
+        and any(
+            f"capacity_observations.{name}" in path.read_text() for name in ("record", "sample")
+        )
+    ]
+    assert callers == []
