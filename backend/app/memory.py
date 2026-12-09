@@ -1,5 +1,7 @@
 """Explicit local memory. No retrieval/model/source-fetch side effects."""
 
+from itertools import islice
+
 from sqlalchemy import or_, select, update
 
 from app import approvals, identity
@@ -216,6 +218,83 @@ def operate(
         if expired(record) and not (include_expired and record.owner_id == user.id):
             return identity.Result(410, dict(metadata(record), expired=True))
     return identity.Result(200, document(record))
+
+
+def texts(value):
+    """User-authored leaf values of memory content; object keys are structure, not content."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from texts(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from texts(child)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield str(value)
+
+
+def matches(record, needle):
+    values = (record.title, record.kind, *texts(record.content))
+    return any(needle in value.casefold() for value in values)
+
+
+def search(db, token, csrf, *, search="", scope=None, kind=None, after=None, limit=25):
+    """Literal keyword page over exactly what the default listing shows the current actor."""
+    current = approvals.actor(db, token, csrf, True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session, scopes = current
+    if scope is not None and (scope not in ALLOWED or scope not in scopes):
+        return identity.denied(db, 403, "memory.scope_denied", user=user)
+    now = identity.now_utc()
+    query = select(MemoryRecord).where(
+        *visible(user, scopes),
+        MemoryRecord.state == "active",
+        or_(MemoryRecord.expires_at.is_(None), MemoryRecord.expires_at > now),
+    )
+    if after is not None:
+        query = query.where(MemoryRecord.id > after)
+    if scope is not None:
+        query = query.where(MemoryRecord.scope_key == scope)
+    if kind is not None:
+        query = query.where(MemoryRecord.kind == kind)
+    query = query.order_by(MemoryRecord.id)
+    if search.strip():
+        # Content is JSON, so match decoded values here rather than escaped database text.
+        needle = search.casefold()
+        rows = db.scalars(query.execution_options(yield_per=100))
+        records = list(islice((row for row in rows if matches(row, needle)), limit + 1))
+        rows.close()
+    else:
+        records = db.scalars(query.limit(limit + 1)).all()
+    session.last_seen_at = now
+    identity.audit(
+        db,
+        "memory.query",
+        "success",
+        user=user,
+        entity_type="memory",
+        metadata={"returned": min(len(records), limit)},
+    )
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "mode": "memory_search_page",
+            "actor_id": str(user.id),
+            "checked_at": now.isoformat(),
+            "filters": {
+                "scope": scope,
+                "kind": kind,
+                "search": search,
+                "after": str(after) if after else None,
+            },
+            # Metadata only: current content is reread through the protected record route.
+            "items": [dict(metadata(row), title=row.title) for row in records[:limit]],
+            "next_cursor": str(records[limit - 1].id) if len(records) > limit else None,
+        },
+    )
 
 
 def listing(

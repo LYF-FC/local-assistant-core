@@ -1,6 +1,7 @@
 """Spec 093: delegate an open manual task to another household member.
 
-The assignee may now differ from the owner. Recipient eligibility is checked by the application.
+The assignee may now differ from the owner, but only on a household_shared task (a database check);
+recipient eligibility is checked by the application.
 History gains the ``delegated`` operation, and its guard also accepts the current assignee as the
 actor of a completion or cancellation. The guard is otherwise 0020's own definition.
 
@@ -82,6 +83,11 @@ def operation_check(values):
 
 def upgrade():
     op.drop_constraint("ck_manual_task_assignee", "manual_tasks", type_="check")
+    op.create_check_constraint(
+        "ck_manual_task_assignee",
+        "manual_tasks",
+        "assignee_id IS NULL OR assignee_id=owner_id OR scope_key='household_shared'",
+    )
     operation_check(OPERATIONS + ",'delegated'")
     op.execute(
         HISTORY_GUARD.format(
@@ -101,6 +107,7 @@ def downgrade():
       UPDATE public.manual_task_revisions SET operation='corrected' WHERE operation='delegated';
       ALTER TABLE public.manual_task_revisions ENABLE TRIGGER butler_manual_task_history_guard;
     """)
+    op.drop_constraint("ck_manual_task_assignee", "manual_tasks", type_="check")
     op.create_check_constraint(
         "ck_manual_task_assignee", "manual_tasks", "assignee_id IS NULL OR assignee_id=owner_id"
     )

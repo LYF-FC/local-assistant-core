@@ -232,3 +232,39 @@ def test_human_change_limit_still_allows_pause_and_aggregate_forget(scenario, cl
     row = call(client, h, row, "action", action="pause").json()
     row = call(client, h, row, "action", action="forget").json()
     assert row["state"] == "forgotten" and row["changes"] == 102
+
+
+def test_monthly_exception_plan_generates_once_under_restricted_role(
+    scenario, runtime_engine, clock
+):
+    client, h, _, admin, _ = scenario
+    row = create(
+        client,
+        h,
+        local_time="09:01",
+        frequency="monthly",
+        month_days=[9, 31],
+        ends_on="2027-01-31",
+        exceptions=["2026-12-09"],
+    ).json()
+    assert [p["day"] for p in row["data"]["plan"]] == [
+        "2026-11-09",
+        "2026-12-31",
+        "2027-01-09",
+        "2027-01-31",
+    ]
+    clock[0] = BASE + timedelta(minutes=2)
+    maker = sessionmaker(bind=runtime_engine, expire_on_commit=False)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: routine_worker.run_once(maker), range(2)))
+    assert sum(r["generated"] for r in results) == 1 and not sum(r["failed"] for r in results)
+    assert routine_worker.run_once(maker)["generated"] == 0
+    with admin() as db:
+        receipts = list(
+            db.scalars(
+                select(RoutineOccurrence).where(RoutineOccurrence.routine_id == UUID(row["id"]))
+            )
+        )
+        assert [(r.local_date, r.outcome) for r in receipts] == [("2026-11-09", "created")]
+        stored = db.get(Routine, UUID(row["id"]))
+        assert stored.position == 1 and stored.data["values"]["month_days"] == [9, 31]

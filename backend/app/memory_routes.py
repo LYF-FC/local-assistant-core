@@ -55,6 +55,31 @@ def create(body: Create, request: Request, db: Annotated[Session, Depends(get_db
     return JSONResponse(outcome.payload, status_code=outcome.status)
 
 
+class Search(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    search: str = Field(default="", max_length=160, pattern=r"^[^\x00]*$")
+    scope: str | None = Field(default=None, min_length=1, max_length=96)
+    kind: Kind | None = None
+    after: UUID | None = None
+    limit: int = Field(default=25, strict=True, ge=1, le=25)
+
+
+@router.post("/query")
+def query(body: Search, request: Request, db: Annotated[Session, Depends(get_db)]):
+    outcome = run(
+        db,
+        request,
+        lambda: memory.search(
+            db,
+            request.cookies.get(identity.COOKIE),
+            request.headers.get("x-csrf-token"),
+            **body.model_dump(),
+        ),
+        unsafe=True,
+    )
+    return JSONResponse(outcome.payload, status_code=outcome.status)
+
+
 @router.get("")
 @router.get("/export")
 def listing(

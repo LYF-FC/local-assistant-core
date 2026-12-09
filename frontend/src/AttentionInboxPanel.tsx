@@ -8,7 +8,7 @@ const SOURCE_NAME: Record<SourceKey, string> = {
   notifications_failed: "failed notifications", notifications_unknown: "notifications with unconfirmed delivery",
   documents: "documents needing review", reminders: "delivered reminders", tasks: "overdue open tasks",
 };
-const LINK_LABEL: Partial<Record<Card["kind"], string>> = { filing: "Open related document", notification: "Open related reminder" };
+const LINK_LABEL: Partial<Record<Card["kind"], string>> = { approval: "Open in Approvals", filing: "Open related document", notification: "Open related reminder" };
 const IDLE = "Choose a scope, then refresh the inbox. Nothing is read until you do.";
 
 export default function AttentionInboxPanel({ session, onUnauthorized, onOpen, onSearch }: { session: Session; onUnauthorized: () => void; onOpen: (open: Open) => void; onSearch: () => void }) {
@@ -114,7 +114,7 @@ export default function AttentionInboxPanel({ session, onUnauthorized, onOpen, o
         {group.notices.map(note => <p key={note} className="hint">{note}</p>)}
         {group.more && <p>{MORE_TEXT[group.id]}{group.pageable && <> <button disabled={busy} onClick={() => void loadMoreApprovals()}>Load more approvals</button></>}</p>}
         {!group.unavailable.length && !group.cards.length && <p>None in this first page.</p>}
-        {group.id === "approvals" && group.cards.length > 0 && <p className="hint">Approvals are shown for awareness only. No approvals screen is available in this release; nothing here can approve, reject, cancel or consume a request.</p>}
+        {group.id === "approvals" && group.cards.length > 0 && <p className="hint">Approvals are shown for awareness here; nothing in the inbox can approve, reject, cancel or consume a request. Open one in the Approvals screen to review and decide it.</p>}
         <ul>{group.cards.map(item => <Item key={item.key} item={item} onOpen={open} />)}</ul>
       </section>)}
     </>}
