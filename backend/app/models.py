@@ -1220,7 +1220,7 @@ class RoutineOccurrence(Base):
         UniqueConstraint("task_id", name="uq_routine_task"),
         CheckConstraint("routine_revision>=1", name="ck_routine_occurrence_revision"),
         CheckConstraint(
-            "(outcome='created' AND task_id IS NOT NULL AND due_at IS NOT NULL) OR (outcome='missed' AND task_id IS NULL AND due_at IS NOT NULL) OR (outcome='dst_gap' AND task_id IS NULL AND due_at IS NULL)",
+            "(outcome='created' AND task_id IS NOT NULL AND due_at IS NOT NULL) OR (outcome='missed' AND task_id IS NULL AND due_at IS NOT NULL) OR (outcome='dst_gap' AND task_id IS NULL AND due_at IS NULL) OR (outcome='holiday' AND task_id IS NULL)",
             name="ck_routine_outcome",
         ),
     )
@@ -1236,6 +1236,26 @@ class RoutineOccurrence(Base):
     )
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class RoutineHoliday(Base):
+    """One declared holiday date of a task scope (spec 097); at most 64 per scope."""
+
+    __tablename__ = "routine_holidays"
+    __table_args__ = (
+        UniqueConstraint("scope_key", "holiday_date", name="uq_routine_holiday"),
+        CheckConstraint(
+            "scope_key IN ('household_shared','member_a_private','member_b_private')",
+            name="ck_routine_holiday_scope",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    scope_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    holiday_date: Mapped[date] = mapped_column(Date, nullable=False)
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class InvoiceReview(Base):

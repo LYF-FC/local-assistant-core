@@ -8,7 +8,7 @@ from uuid import uuid5
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity, routines, worker_heartbeats
+from app import identity, routine_holidays, routines, worker_heartbeats
 from app import manual_tasks as tasks
 from app import routine_contracts as contract
 from app import task_reminders as reminders
@@ -103,7 +103,8 @@ def process(db, candidate):
         end += 1
     # Leave following future gap slots unconsumed so a correction can replace them.
     end = latest + 1
-    created, missed = None, 0
+    holidays = routine_holidays.holiday_dates(db, row.scope_key)
+    created, missed, skipped = None, 0, 0
     blocked = False
     position = row.position
     for index in range(row.position, end):
@@ -116,7 +117,9 @@ def process(db, candidate):
             break
         due = datetime.fromisoformat(item["due_at"]) if item["due_at"] else None
         outcome = (
-            "dst_gap"
+            "holiday"
+            if item["day"] in holidays
+            else "dst_gap"
             if due is None
             else "created"
             if index == latest and now - due <= timedelta(hours=24)
@@ -168,6 +171,8 @@ def process(db, candidate):
             created = str(task.id)
         elif outcome == "missed":
             missed += 1
+        elif outcome == "holiday":
+            skipped += 1
         db.add(
             RoutineOccurrence(
                 id=uuid5(row.id, "receipt:" + item["day"]),
@@ -192,7 +197,12 @@ def process(db, candidate):
     row.revision += 1
     row.updated_at = now
     routines.record(
-        db, user, row, "processed", system=True, metadata={"task_id": created, "missed": missed}
+        db,
+        user,
+        row,
+        "processed",
+        system=True,
+        metadata={"task_id": created, "missed": missed, "holidays": skipped},
     )
     return "generated" if created else "advanced"
 

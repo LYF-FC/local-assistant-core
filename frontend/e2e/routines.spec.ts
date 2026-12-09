@@ -20,6 +20,18 @@ test("monthly preview shows short months and exception dates and invalidates on 
  await page.setViewportSize({width:390,height:844});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.getByRole("button",{name:`Remove exception ${year}-03-31`,exact:true}).click();await expect(result).toHaveCount(0);
 });
 
+test("yearly preview selects months and days, and holiday dates are added and removed",async({page})=>{
+ await login(page);await page.getByRole("button",{name:"New routine",exact:true}).click();await page.getByLabel("Routine title",{exact:true}).fill("Synthetic yearly preview");await page.getByLabel("Repeat pattern",{exact:true}).selectOption("yearly");
+ await page.getByLabel("December",{exact:true}).uncheck();await page.getByLabel("February",{exact:true}).check();await page.getByLabel("Day 1",{exact:true}).uncheck();await page.getByLabel("Day 28",{exact:true}).check();
+ const year=new Date().getUTCFullYear()+1;await page.getByLabel("First date",{exact:true}).fill(`${year}-01-01`);await page.getByLabel("Last date",{exact:true}).fill(`${year}-03-31`);await preview(page);
+ const result=page.getByRole("region",{name:"Routine plan preview",exact:true});await expect(result).toContainText("1 eligible dates");await expect(result.locator("ol")).toContainText(`${year}-02-28`);
+ await page.getByLabel("February",{exact:true}).uncheck();await expect(result).toHaveCount(0);
+ const day=`${year}-02-28`,holidays=page.getByRole("region",{name:"Holiday dates",exact:true}),declared=holidays.getByRole("list",{name:"Declared holiday dates",exact:true});
+ await holidays.getByRole("button",{name:"Load holiday dates",exact:true}).click();await expect(declared).toBeVisible();
+ await holidays.getByLabel("Holiday date",{exact:true}).fill(day);await holidays.getByRole("button",{name:"Add holiday date",exact:true}).click();await expect(declared).toContainText(day);
+ await holidays.getByRole("button",{name:`Remove holiday ${day}`,exact:true}).click();await expect(declared).not.toContainText(day);
+});
+
 test("actual generated task completion, aggregate forget and late preview scope clearing",async({page})=>{
  await login(page);await page.getByRole("button",{name:"Reload routines",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Inspect occurrences and completion",exact:true}).click();await expect(page.getByRole("region",{name:"Routine occurrences",exact:true})).toContainText("open");
  await page.getByRole("button",{name:"Tasks and agenda",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Mark done",exact:true}).click();await routines(page);await page.getByRole("button",{name:"Reload routines",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Inspect occurrences and completion",exact:true}).click();await expect(page.getByRole("region",{name:"Routine occurrences",exact:true})).toContainText("done");

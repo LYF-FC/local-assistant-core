@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app import routine_contracts as contract
+from app import routine_holidays as holidays
 from app import routines
 from app.auth_routes import get_db
 from app.manual_tasks import RoutineDelegate, Scoped
@@ -122,3 +123,22 @@ def export(
             'attachment; filename="butler-routine-page-v1.json"'
         )
     return response
+
+
+@router.post("/holidays/query")
+def holiday_query(body: Scoped, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: holidays.listing(db, token, csrf, body))
+
+
+@router.post("/holidays/add")
+def holiday_add(body: holidays.Change, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: holidays.change(db, token, csrf, body, "added"))
+
+
+@router.post("/holidays/remove")
+def holiday_remove(
+    body: holidays.Change, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(
+        db, request, lambda token, csrf: holidays.change(db, token, csrf, body, "removed")
+    )

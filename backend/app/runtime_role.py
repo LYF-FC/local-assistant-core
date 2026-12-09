@@ -175,6 +175,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 097: members declare and remove holiday dates; rows are never updated or truncated.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT, DELETE ON public.routine_holidays TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 084: recorded recovery observations are read-only to the application.
         cursor.execute(
             sql.SQL("GRANT SELECT ON public.recovery_observations TO {}").format(

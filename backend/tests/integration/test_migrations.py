@@ -44,6 +44,7 @@ def test_schema_round_trip_and_synthetic_record_survival():
             "work_confirmation_requests",
             "recovery_observations",
             "worker_heartbeats",
+            "routine_holidays",
         } <= set(inspect(engine).get_table_names())
         assert {
             "validation_records",
@@ -233,6 +234,13 @@ def test_schema_round_trip_and_synthetic_record_survival():
                 {"id": legacy_id},
             ).one()
             assert row == ("pending", None, None)
+        # Spec 097: 0045 downgrades and upgrades on its own, removing only its own table.
+        migrate("downgrade", "0044_worker_heartbeats")
+        assert "routine_holidays" not in inspect(engine).get_table_names()
+        assert "worker_heartbeats" in inspect(engine).get_table_names()
+        migrate("upgrade", "head")
+        migrate("check")
+        assert "routine_holidays" in inspect(engine).get_table_names()
         # Spec 095: 0044 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0043_routine_delegation")
         assert "worker_heartbeats" not in inspect(engine).get_table_names()
