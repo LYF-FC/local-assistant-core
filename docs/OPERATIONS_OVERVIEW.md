@@ -8,7 +8,7 @@ A successful authenticated API request and its database transaction were reachab
 
 The software inventory shows the declared API build, running Python version and installed FastAPI/SQLAlchemy/psycopg/Pydantic package metadata. Missing or unsupported metadata is unknown. Installed versions are distinct from latest available, supported stable and approved versions; no approval, license, advisory, compatibility or exception assessment is inferred. Full RND-01 catalogue, model/container/database/host inventory and dated official-source scouting remain required.
 
-Worker heartbeat, storage/NAS headroom, backup integrity, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. Recorded backup age and last restore are reported only by the separate **Recovery observation** view below. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
+Storage/NAS headroom, backup integrity, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. This request observes no worker heartbeat; recorded heartbeats are reported only by the separate **Worker status** view below. Recorded backup age and last restore are reported only by the separate **Recovery observation** view below. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
 
 ## Bounded private job sample
 
@@ -47,10 +47,21 @@ A technical administrator can choose **Load recovery observation**. Nothing load
 - **Source:** the append-only table `recovery_observations` (migration 0041): kind, outcome and time only. The database sets the time itself and refuses a supplied one; one kind cannot have two rows at the same time. The runtime role can only SELECT it, and this change adds no way for the application to record anything. Until a separately authorized recorder exists, rows come only from synthetic test fixtures.
 - **Backup age:** `none_observed`, `fresh` (newest backup with outcome `succeeded` is at most 48 hours old) or `stale`. Failed or quarantined backups never count.
 - **Last restore:** `none_observed`, or `recorded` with the latest restore's outcome (`succeeded`, `failed`, `quarantined`) and age (`within_48h`, `within_30d`, `older`). Rows dated more than 5 seconds in the future are ignored.
-- **Not observed:** worker heartbeat, NAS headroom, certificate validity, remote hardware and independent alerting.
+- **Not observed:** NAS headroom, certificate validity, remote hardware and independent alerting.
 - **Request, audit and client:** protected POST `/api/v1/operations/recovery-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.recovery_status` event (an operations read in the audit summary) is committed before release; failure withholds the response. Strict parsing, 60-second validity, cleared on hidden tab or session change, nothing persisted.
 - **Operator notes:** a restored database carries the source's observations, so it can show `fresh` or an earlier restore result that says nothing about the restore just performed. After upgrading, rerun `app.runtime_role`, or this view answers 503. Downgrading deletes every recorded observation.
 - **What it cannot show:** that a backup exists, is intact or can be restored. The 48-hour and 30-day bounds are engineering bounds, not a freshness, retention or recovery policy. No gate or register status changes.
+
+## Worker status (spec 095; branch engineering, synthetic-only)
+
+A technical administrator can choose **Load worker status**. Nothing loads with the overview and nothing polls. See [spec 095](../specs/095-worker-heartbeat/spec.md).
+
+- **Source:** the table `worker_heartbeats` (migration 0044): one row per worker with the database time of its latest beat. The routine, reminder, notification, filing and calendar workers record at the start of each `--loop` iteration; a `--once` run records nothing. A failed write prints one fixed line and the pass still runs.
+- **States:** `alive` (at most 360 seconds old), `stale` or `never_observed`. A time more than 5 seconds ahead of the server is `stale` with no age.
+- **Not observed:** the one-shot job runner and the three Work workers.
+- **Request and audit:** protected POST `/api/v1/operations/worker-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.worker_status` event (an operations read in the audit summary) is committed before release; failure withholds the response.
+- **Operator notes:** after upgrading, rerun `app.runtime_role` and restart the workers; until then this view answers 503 and beats are not recorded. A restored database carries the source's rows, which can read as `alive` for up to 360 seconds. In the default Compose stack no worker is started, so each reads `never_observed`, and the shipped calendar worker command is one-shot (`--once`), so it reads `never_observed` there even when run. Downgrading deletes every recorded heartbeat. Two processes with one worker name cannot be told apart.
+- **What it cannot show:** that a pass succeeded or that a worker is healthy; the pause plus the pass duration must stay under 360 seconds (the filing worker's largest pause is 300 seconds), or the worker reads as `stale`. The bound is an engineering bound, not alerting. No gate or register status changes.
 
 ## Privacy and failure
 

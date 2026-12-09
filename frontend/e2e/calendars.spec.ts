@@ -212,6 +212,20 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   let release!:()=>void,started!:()=>void;const held=new Promise<void>(r=>release=r),seen=new Promise<void>(r=>started=r);await page.route('**/api/v1/operations/recovery-status',async route=>{const real=await route.fetch();started();await held;try{await route.fulfill({response:real});}catch{/* Navigation cancelled this observation. */}});await button.click();await seen;await page.getByRole('button',{name:'Memory',exact:true}).click();release();await page.unroute('**/api/v1/operations/recovery-status');await page.getByRole('button',{name:'Operations overview',exact:true}).click();await expect(events).toHaveCount(0);
   await page.route('**/api/v1/operations/recovery-status',route=>route.fulfill({status:403,body:'Synthetic private denial'}));await button.click();await expect(recoveryStatus(page)).toContainText('access is no longer available');await expect(events).toHaveCount(0);await expect(panel(page)).not.toContainText('Synthetic private denial');
  });
+ test('worker status loads on request, words each state and clears when hidden',async({page})=>{
+  await enter(page);const region=panel(page).getByRole('region',{name:'Worker status',exact:true}),list=region.getByRole('list',{name:'Worker heartbeats',exact:true}),button=region.getByRole('button',{name:'Load worker status',exact:true});
+  await expect(list).toHaveCount(0);
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/v1/operations/worker-status'));await button.click();const result=await response;
+  expect(result.status()).toBe(200);expect(result.headers()['cache-control']).toBe('no-store');
+  const body=await result.json();expect(Object.keys(body).sort()).toEqual(['actor_id','alive_within_seconds','checked_at','clock_skew_seconds','not_observed','schema_version','scope','valid_until','workers']);
+  // The browser stack starts no resident (--loop) worker.
+  expect(body.workers.map((w:{state:string})=>w.state)).toEqual(Array(5).fill('never_observed'));
+  await expect(list).toContainText('Routine worker: No heartbeat has been recorded.');await expect(region).toContainText('This is not alerting');
+  await page.route('**/api/v1/operations/worker-status',async route=>{const real=await route.fetch(),value=await real.json(),at=(s:number)=>new Date(Date.parse(value.checked_at)-s*1000).toISOString();value.workers[0]={key:'routine_worker',state:'alive',last_heartbeat_at:at(20),age_seconds:20};value.workers[1]={key:'reminder_worker',state:'stale',last_heartbeat_at:at(900),age_seconds:900};await route.fulfill({json:value});});
+  await button.click();await expect(list).toContainText('Routine worker: Alive. Last heartbeat 20 seconds before the check');await expect(list).toContainText('Reminder worker: Stale. Last heartbeat 900 seconds before the check');await page.unroute('**/api/v1/operations/worker-status');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(region.getByRole('status')).toContainText('Worker status hidden');await expect(list).toHaveCount(0);
+ });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);
   await page.route('**/api/v1/operations/read',async route=>{const response=await route.fetch(),body=await response.json();body.actor_id='99999999-9999-4999-8999-999999999999';await route.fulfill({json:body});});await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(overviewStatus(page)).toContainText('unavailable or invalid');await expect(panel(page).getByRole('region',{name:'Service observations',exact:true})).toHaveCount(0);await page.unroute('**/api/v1/operations/read');
@@ -220,7 +234,7 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   expect((await post(page,csrf,'/api/v1/auth/logout',{})).status).toBe(200);await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();await expect(panel(page)).toHaveCount(0);
  });
  test('finance membership alone exposes no operations view and server denies access',async({page})=>{
-  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/recovery-status',{scope:'technical_admin'})).status).toBe(403);
+  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/recovery-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/worker-status',{scope:'technical_admin'})).status).toBe(403);
  });
 });
 

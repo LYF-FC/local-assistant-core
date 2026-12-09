@@ -3,6 +3,7 @@ import type { Session } from "./api";
 import AuditSummarySection from "./AuditSummarySection";
 import WorkStatusSection from "./WorkStatusSection";
 import RecoveryStatusSection from "./RecoveryStatusSection";
+import WorkerStatusSection from "./WorkerStatusSection";
 import { jobStates, OperationsError, readOperations, type Snapshot } from "./operations-api";
 
 const labels = {
@@ -50,10 +51,11 @@ export default function OperationsPanel({ session, onUnauthorized }: { session: 
     <AuditSummarySection session={session} onUnauthorized={onUnauthorized} />
     <WorkStatusSection session={session} onUnauthorized={onUnauthorized} />
     <RecoveryStatusSection session={session} onUnauthorized={onUnauthorized} />
+    <WorkerStatusSection session={session} onUnauthorized={onUnauthorized} />
     {snapshot && <>
       <p>Checked {snapshot.checked_at}. Valid no later than {snapshot.valid_until}.</p>
       <section aria-label="Service observations"><h3>Service observations</h3><ul>{snapshot.components.map(row => <li key={row.key}><strong>{labels[row.key]}</strong>: {stateLabels[row.state]}</li>)}</ul>
-        <p>Configuration is not reachability or integrity. Job rows do not prove a worker is running. Database/API success cannot detect an application outage; independent alerts and actual host/recovery checks remain required.</p>
+        <p>Configuration is not reachability or integrity. Job rows do not prove a worker is running; recorded worker heartbeats are shown only by the separate Worker status view. Database/API success cannot detect an application outage; independent alerts and actual host/recovery checks remain required.</p>
       </section>
       <section aria-label="Runtime software inventory"><h3>Runtime software inventory</h3><ul>{snapshot.software.map(row => <li key={row.key}><strong>{row.key}</strong>: {row.version ?? "Unknown version"} ({row.source === "declared_build" ? "declared build" : "runtime package metadata"})</li>)}</ul>
         <p>Installed or declared versions are not approved/stable versions. License, support, advisories, compatibility and exception expiry are not assessed. Container images, database server and model versions are not inventoried here.</p>
@@ -61,7 +63,7 @@ export default function OperationsPanel({ session, onUnauthorized }: { session: 
       <section aria-label="Own technical activity"><h3>Your recent technical jobs</h3>
         <p>Only your technical_admin activity from {snapshot.window_start} to {snapshot.window_end}. Latest 25 jobs; no household, financial or Work activity, other administrators or payloads. Not global totals or a scheduled audit.</p>
         <h4>Job activity is not an audit review</h4><p>This sample does not read the audit log. Use the separate audit summary above for count-only security and administrative events; periodic reports, overdue-job and capacity reporting remain open.</p>
-        <h4>Job sample</h4><p>{snapshot.jobs.sampled} shown. {snapshot.jobs.has_more ? "Additional jobs exist in this window." : "No additional jobs in this sample window."} Overdue work, leases and consumer heartbeat are not assessed.</p>
+        <h4>Job sample</h4><p>{snapshot.jobs.sampled} shown. {snapshot.jobs.has_more ? "Additional jobs exist in this window." : "No additional jobs in this sample window."} Overdue work, leases and consumer heartbeat are not assessed by this sample.</p>
         <ul>{jobStates.map(key => <li key={key}>{key}: {snapshot.jobs.counts[key]}</li>)}</ul>
       </section>
     </>}

@@ -21,7 +21,14 @@ import time
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import filing, folder_authority, folder_destination, identity, synthetic_ledger
+from app import (
+    filing,
+    folder_authority,
+    folder_destination,
+    identity,
+    synthetic_ledger,
+    worker_heartbeats,
+)
 from app import queue_eligibility as eligible
 from app.config import settings
 from app.db import SessionLocal
@@ -488,6 +495,8 @@ def main():
     else:
         destination = filing.SyntheticDestination()
     while True:
+        if args.loop:
+            worker_heartbeats.beat("filing_worker")
         result = run_once(destination, reconcile_only=args.reconcile_only)
         print(
             "Synthetic filing pass: " + ", ".join(f"{k}={v}" for k, v in result.items()),
