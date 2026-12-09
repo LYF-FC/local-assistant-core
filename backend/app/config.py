@@ -8,6 +8,23 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.local_answer_transport import INVOICE_RELAY_URL, LOCAL_HOSTS
+
+
+def local_runtime_address(value: str) -> str:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in LOCAL_HOSTS
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        raise ValueError("Only the approved local runtime address is supported")
+    return value.rstrip("/")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -49,6 +66,11 @@ class Settings(BaseSettings):
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
+    # Spec 082 invoice drafting has its own switch and pin; enabling answers never enables it.
+    invoice_draft_url: str = "http://host.docker.internal:11434"
+    invoice_drafts_enabled: bool = False
+    invoice_draft_model: str = ""
+    invoice_draft_digest: str = ""
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
@@ -60,19 +82,23 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def answer_model_configuration(self):
-        if self.document_answer_model and not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_./-]{0,96}:[A-Za-z0-9_.-]{1,30}", self.document_answer_model
+    def local_model_configuration(self):
+        for enabled, model, digest in (
+            (
+                self.document_answers_enabled,
+                self.document_answer_model,
+                self.document_answer_digest,
+            ),
+            (self.invoice_drafts_enabled, self.invoice_draft_model, self.invoice_draft_digest),
         ):
-            raise ValueError("An explicit local model tag is required")
-        if self.document_answer_digest and not re.fullmatch(
-            r"[a-f0-9]{64}", self.document_answer_digest
-        ):
-            raise ValueError("An exact local model manifest digest is required")
-        if self.document_answers_enabled and not (
-            self.document_answer_model and self.document_answer_digest
-        ):
-            raise ValueError("Local document answers require explicit model configuration")
+            if model and not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_./-]{0,96}:[A-Za-z0-9_.-]{1,30}", model
+            ):
+                raise ValueError("An explicit local model tag is required")
+            if digest and not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise ValueError("An exact local model manifest digest is required")
+            if enabled and not (model and digest):
+                raise ValueError("A local model profile requires explicit model configuration")
         return self
 
     @field_validator("postgres_password")
@@ -86,18 +112,13 @@ class Settings(BaseSettings):
     @field_validator("ollama_url")
     @classmethod
     def local_runtime_only(cls, value: str) -> str:
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme != "http"
-            or parsed.hostname not in {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-            or parsed.path not in {"", "/"}
-        ):
-            raise ValueError("Only the approved local runtime address is supported")
-        return value.rstrip("/")
+        return local_runtime_address(value)
+
+    @field_validator("invoice_draft_url")
+    @classmethod
+    def invoice_runtime_only(cls, value: str) -> str:
+        # The exact spec 082 relay address is accepted here and nowhere else.
+        return value if value == INVOICE_RELAY_URL else local_runtime_address(value)
 
     @field_validator("auth_origin")
     @classmethod

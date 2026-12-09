@@ -21,9 +21,27 @@ def configuration():
     )
 
 
+def invoice_configuration():
+    return (
+        settings.invoice_drafts_enabled,
+        settings.invoice_draft_url,
+        settings.invoice_draft_model,
+        settings.invoice_draft_digest,
+    )
+
+
 def select_passages(question, language, sources):
+    return _select(configuration(), "answers", question, language, sources)
+
+
+def select_invoice_lines(question, sources):
+    return _select(invoice_configuration(), "invoice", question, "en", sources)
+
+
+def _select(profile, task, question, language, sources):
+    """Both profiles share one slot: at most one local transport per API process, never queued."""
     outcome = {"status": "unavailable", "invoked": False, "selection": None}
-    enabled, endpoint, model, digest = configuration()
+    enabled, endpoint, model, digest = profile
     if not enabled or not model or not digest or not _slots.acquire(blocking=False):
         return outcome
     try:
@@ -39,6 +57,7 @@ def select_passages(question, language, sources):
                 "question": question,
                 "language": language,
                 "sources": references,
+                "task": task,
             },
             ensure_ascii=False,
             separators=(",", ":"),

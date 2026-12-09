@@ -31,3 +31,14 @@ def work_status(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: operations.work_status(db, token, csrf, body))
+
+
+@router.post("/recovery-status")
+def recovery_status(
+    body: operations.RecoveryStatusRead,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: operations.recovery_status(db, token, csrf, body)
+    )

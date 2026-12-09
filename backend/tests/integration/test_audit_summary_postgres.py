@@ -45,6 +45,8 @@ CASES = [
     ("operations.audit_summary", "success", "operations_read", "success"),
     # Spec 073 / owner decision D3 (migration 0038): the work-status view is an operations read.
     ("operations.work_status", "success", "operations_read", "success"),
+    # Spec 084 (migration 0041).
+    ("operations.recovery_status", "success", "operations_read", "success"),
     ("auth.scope_read", "success", "other_security", "success"),
     ("auth.brand_new_event", "success", "other_security", "success"),
     ("operations.brand_new_event", "success", "other_security", "success"),
