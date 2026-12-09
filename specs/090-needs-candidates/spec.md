@@ -1,6 +1,6 @@
 # Spec 090: deterministic needs candidates in the scoped briefing
 
-ORG-02 / MVP-02, Gate 4 synthetic subset. Computed on read from existing records. No migration, table, write path, provider, network or model call. Synthetic data only. This contract changes no register or gate status.
+ORG-02 / MVP-02, Gate 4 synthetic subset. Computed on read from existing records. No migration, table, write path, provider, network or model call. Synthetic data only. Status records are updated in the same pull request, as branch engineering, without changing any status word.
 
 ## Version gate
 
@@ -28,7 +28,7 @@ All rules also require the requested scope.
 |---|---|---|---|---|
 | `task_due` | active, open manual task shown in this briefing with `due_at` at or after the start of day 1 and before the end of the last day | `manual_task` | as the briefing's tasks | yes |
 | `routine_window_ending` | routine in state `active` or `finished` whose `ends_on` is one of the requested days | `routine` | as routines (own, or any in household shared) | yes |
-| `document_review` | active document with `reviewed = false` | `document` | as documents (own, or any in household shared) | current state |
+| `document_review` | active document with `reviewed = false` | `document` | the viewer's own documents only, also in household shared (a viewer cannot review another member's) | current state |
 | `filing_failed` | filing execution in state `failed`, not scrubbed, for an active document, with no execution for a later plan revision of that document | `filing_execution`, `document` | record owner only | current state |
 | `notification_failed` | notification delivery in state `failed` whose reminder is still on the same cycle and `scheduled` or `delivered` | `notification_delivery` | record owner only | current state |
 
@@ -47,6 +47,8 @@ Both briefing views show a labelled "Needs candidates (unconfirmed)" list with t
 
 ## Deviations and limits
 
+- Only the briefing's task list (the first 26 open dated tasks by due time, overdue first) is examined for `task_due`. With 25 or more overdue tasks, tasks due inside the horizon may not be examined; `truncated` is then true.
+- The browser requests a one-day horizon; longer horizons are reachable through the API only.
 - `ends_on` is a calendar date in the routine's own timezone and is compared with the requested dates as dates, without conversion.
 - `document_review`, `filing_failed` and `notification_failed` are not date-bound. They report the state at the time of the request, whichever day is asked for.
 - The candidate reads take no row locks. Only identifiers leave, and locking routines after tasks would invert the routine lifecycle's lock order. A record changed concurrently can appear until the next refresh.

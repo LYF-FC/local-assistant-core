@@ -383,7 +383,7 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
     """
     due = [
         _candidate("task_due", ("manual_task", r.id))
-        for r in tasks[:25]
+        for r in tasks[:NEEDS_PER_RULE]
         if identity.aware(r.due_at) >= start  # the task query already ends at the horizon
     ]
     ending = []
@@ -404,6 +404,8 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
             select(DocumentRecord.id)
             .where(
                 *documents.visible(user, scope),
+                # A viewer cannot review another member's document.
+                DocumentRecord.owner_id == user.id,
                 DocumentRecord.state == "active",
                 DocumentRecord.reviewed.is_(False),
             )
@@ -411,7 +413,7 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
             .limit(NEEDS_PER_RULE + 1)
         )
     ]
-    # Filing and notification records are owner-only, also in the shared scope.
+    # Document review, filing and notification records are the viewer's own, also in the shared scope.
     later = aliased(FilingExecution)
     filings = [
         _candidate("filing_failed", ("filing_execution", identifier), ("document", document))
@@ -453,7 +455,8 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
     rules = (due, ending, unreviewed, filings, notifications)
     return {
         "items": [item for found in rules for item in found[:NEEDS_PER_RULE]],
-        "truncated": len(tasks) > 25 or any(len(found) > NEEDS_PER_RULE for found in rules),
+        "truncated": len(tasks) > NEEDS_PER_RULE
+        or any(len(found) > NEEDS_PER_RULE for found in rules),
     }
 
 
