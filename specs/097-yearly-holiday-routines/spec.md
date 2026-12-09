@@ -15,7 +15,7 @@ Extend the finite routine rules of [spec 055](../055-recurring-routines/spec.md)
 - **Holiday semantics: skip and record, never shift.** When the worker reaches a planned date that is a holiday of the routine's scope, it creates no task and no reminder and writes the usual one receipt per routine/local date with the new outcome `holiday`. Nothing is moved to another day. The receipt appears in the occurrence page, the history export and the briefing like any other outcome, so a skip is never silent. A holiday wins over `created`, `missed` and `dst_gap` for that date.
 - **When a holiday applies.** Holidays are read when the worker processes the date, not when the routine is saved, so the current list decides. A holiday added after a date was processed does not change that receipt (receipts are sealed). Previews do not mark holidays; the screen says so.
 - **Holiday list.** One list per scope key (`household_shared`, `member_a_private`, `member_b_private`), so the shared list is the household's and a private list is that member's only. Any current member of the scope may add or remove dates: the same authority as the other routine routes (session, CSRF, current scope grant). Technical administrators gain nothing.
-- **Holiday caps and states.** At most 64 dates per scope. A date must lie between yesterday and 1830 days ahead (UTC calendar date). Errors use the existing bounded `Access denied` body: 422 `routines.invalid_holiday` (out of range), 409 `routines.holiday_exists`, 404 `routines.holiday_not_found`, 429 `routines.holiday_limit`, plus the usual 401/403 session, CSRF and scope denials.
+- **Holiday caps and states.** At most 64 dates per scope. A date must lie between yesterday and 1830 days ahead (UTC calendar date). Errors use the existing bounded bodies (`Access denied`, or `Too many attempts` for 429): 422 `routines.invalid_holiday` (out of range), 409 `routines.holiday_exists`, 404 `routines.holiday_not_found`, 429 `routines.holiday_limit`, plus the usual 401/403 session, CSRF and scope denials.
 - **Audit.** Every add and remove writes one `routines.holiday_added` / `routines.holiday_removed` audit event with the date and the resulting count, in the same transaction.
 - **Existing routines.** Unchanged. Plans saved before this change lack `months` and are read as an empty list. No backfill. Existing routines are not re-planned; the holiday list affects them from the next worker pass.
 
@@ -32,6 +32,6 @@ Migration `0045_routine_holidays` adds table `routine_holidays` (scope key, date
 
 ## Not in scope
 
-Delegation, calendar coupling beyond the new outcome label, external channels, real holiday data, shifting to the next working day, preview marking of holidays, status records.
+Delegation, calendar coupling beyond the new outcome label, external channels, real holiday data, shifting to the next working day, preview marking of holidays.
 
 Plan and tasks are in [tasks.md](tasks.md); results and limits in [convergence.md](convergence.md).

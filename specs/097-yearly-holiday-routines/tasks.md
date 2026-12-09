@@ -7,7 +7,7 @@
 - New `routine_holidays.py` (service and request models) and three routes appended to `routine_routes.py`, so the shared `routines.py` is untouched.
 - `routine_worker.py process()`: load the scope's holiday dates once per pass and make `holiday` the first outcome test.
 - Browser: `routines-api.ts` (types, `months` parsing, `holiday` receipt, holiday list calls), `RoutinesPanel.tsx` (yearly option, month checkboxes, holiday section), and the `holiday` outcome accepted in `calendars-api.ts` and labelled in `daily-overview.ts` so a holiday receipt cannot make the briefing unreadable.
-- Docs: `docs/RECURRING_ROUTINES.md` only. No status record is edited.
+- Docs: `docs/RECURRING_ROUTINES.md`. The register row and gate entry are edited in the separate documentation step.
 - Rollback limit: before rolling code back past spec 097, forget every yearly routine; downgrading `0045` fails while `holiday` receipts exist.
 
 ## Tasks
@@ -23,4 +23,4 @@
 
 ## Analyze (spec, plan and tasks against each other)
 
-Every clarification maps to a task: yearly selector, interval, 29 February, exception precedence and all-frequency holidays to the first two; caps, states, audit and scope to the third; the grant and trigger to the fourth; the new outcome in the briefing to the fifth. One dependency is outside this slice: migration number `0045` must not be claimed by another open pull request first; convergence records what was checked.
+Every clarification maps to a task: yearly selector, interval, 29 February, exception precedence and all-frequency holidays to the first two; caps, states, audit and scope to the third; the grant and trigger to the fourth; the new outcome in the briefing to the fifth. One dependency is outside this slice: migration number `0045` must not be claimed by another open pull request first; convergence records that this has not been coordinated.

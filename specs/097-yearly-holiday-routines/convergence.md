@@ -1,6 +1,6 @@
 # Spec 097 — convergence
 
-Branch engineering on `codex/muse-spec097-durable`. Synthetic data only. Not pushed, not merged, not verified on a host and not accepted. No status record (master, register, roadmap, decisions) was edited; the owner decisions listed under "Needs the owner" remain open.
+Branch engineering on `codex/muse-spec097-durable`. Synthetic data only. Not pushed, not merged, not verified on a host and not accepted. The register row and gate entry are edited in the separate documentation step; the owner decisions listed under "Needs the owner" remain open.
 
 ## Implemented
 
@@ -10,7 +10,7 @@ Branch engineering on `codex/muse-spec097-durable`. Synthetic data only. Not pus
 - Migration `0045_routine_holidays` (table, cap trigger with advisory lock, widened outcome check), runtime-role grant, head references in existing tests and `scripts/test-db-restore.sh`.
 - Browser: yearly option, month and day selectors, holiday section, `holiday` receipts and briefing items parsed and labelled (`routines-api.ts`, `RoutinesPanel.tsx`, `calendars-api.ts`, `daily-overview.ts`).
 - Leakage inventory: the three holiday routes are classified as credited to the scope-denial test (`backend/tests/mvp_leakage_inventory.py`).
-- Documentation: `docs/RECURRING_ROUTINES.md` only.
+- Feature documentation: `docs/RECURRING_ROUTINES.md`.
 
 ## Settled against the open questions
 
@@ -39,4 +39,4 @@ Run in this worktree:
 - The browser shows the generic 409 message for a duplicate holiday ("The routine changed…"), which is inaccurate for this case.
 - Past holidays are never pruned; members remove them by hand when the 64-date cap is reached.
 - Any member of a scope can change that scope's list; there is no per-date ownership or approval.
-- Not done: delegation, shifting a skipped date, external holiday data, calendar writes, status records.
+- Not done: delegation, shifting a skipped date, external holiday data, calendar writes.
