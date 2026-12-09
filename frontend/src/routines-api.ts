@@ -1,7 +1,7 @@
 import {parseTask,taskScopes,type TaskScope,type Task} from "./tasks-api";
 export {taskScopes as routineScopes};
 export type RoutineScope=TaskScope;
-export type Values={scope:RoutineScope;title:string;details:string;source_reference:string;timezone:string;local_time:string;frequency:"daily"|"weekly";interval:number;weekdays:number[];starts_on:string;ends_on:string;remind:boolean};
+export type Values={scope:RoutineScope;title:string;details:string;source_reference:string;timezone:string;local_time:string;frequency:"daily"|"weekly"|"monthly";interval:number;weekdays:number[];month_days:number[];exceptions:string[];starts_on:string;ends_on:string;remind:boolean};
 export type Data={values:Values;plan:{day:string;due_at:string|null}[]};
 export type Routine={id:string;owner_id:string;scope:RoutineScope;state:"active"|"paused"|"finished"|"blocked"|"forgotten";revision:number;changes:number;position:number;next_at:string|null;data:Data|null;created_at:string;updated_at:string;can_edit:boolean};
 export type Preview={schema_version:1;scope:RoutineScope;data:Data;checked_at:string;valid_until:string};
@@ -19,9 +19,13 @@ const states=["active","paused","finished","blocked","forgotten"];
 function invalid():never{throw new Error("Invalid routine response");}
 export function parseData(v:unknown,scope:RoutineScope):Data{
  if(!obj(v)||!obj(v.values)||!Array.isArray(v.plan)||v.plan.length<1||v.plan.length>366)invalid();const a=v.values;
- if(a.scope!==scope||!text(a.title,160,1)||!a.title.trim()||!text(a.details,2000)||!text(a.source_reference,512,1)||!a.source_reference.trim()||!zone(a.timezone)||!text(a.local_time,5,5)||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(a.local_time)||!["daily","weekly"].includes(a.frequency as string)||!int(a.interval,4,1)||!Array.isArray(a.weekdays)||a.weekdays.length>7||a.weekdays.some((d,i)=>!int(d,7,1)||(i>0&&d<=Number((a.weekdays as unknown[])[i-1])))||((a.frequency==="weekly")!==(a.weekdays.length>0))||!date(a.starts_on)||!date(a.ends_on)||a.ends_on<a.starts_on||Date.parse(a.ends_on)-Date.parse(a.starts_on)>365*86400000||typeof a.remind!=="boolean")invalid();
- const values:Values={scope,title:a.title,details:a.details,source_reference:a.source_reference,timezone:a.timezone,local_time:a.local_time,frequency:a.frequency as Values["frequency"],interval:a.interval,weekdays:a.weekdays as number[],starts_on:a.starts_on,ends_on:a.ends_on,remind:a.remind};
- const plan=v.plan.map((p,i)=>{if(!obj(p)||!date(p.day)||p.day<values.starts_on||p.day>values.ends_on||!(p.due_at===null||instant(p.due_at))||(i>0&&p.day<=String((v.plan as Record<string,unknown>[])[i-1].day)))invalid();return {day:p.day,due_at:p.due_at as string|null};});
+ // Plans saved before spec 086 carry neither field; absence means none.
+ const monthDays=a.month_days===undefined?[]:a.month_days,exceptions=a.exceptions===undefined?[]:a.exceptions;
+ if(a.scope!==scope||!text(a.title,160,1)||!a.title.trim()||!text(a.details,2000)||!text(a.source_reference,512,1)||!a.source_reference.trim()||!zone(a.timezone)||!text(a.local_time,5,5)||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(a.local_time)||!["daily","weekly","monthly"].includes(a.frequency as string)||!int(a.interval,4,1)||!Array.isArray(a.weekdays)||a.weekdays.length>7||a.weekdays.some((d,i)=>!int(d,7,1)||(i>0&&d<=Number((a.weekdays as unknown[])[i-1])))||((a.frequency==="weekly")!==(a.weekdays.length>0))||!date(a.starts_on)||!date(a.ends_on)||a.ends_on<a.starts_on||Date.parse(a.ends_on)-Date.parse(a.starts_on)>365*86400000||typeof a.remind!=="boolean")invalid();
+ const from=a.starts_on,to=a.ends_on;
+ if(!Array.isArray(monthDays)||monthDays.length>31||monthDays.some((d,i)=>!int(d,31,1)||(i>0&&d<=Number(monthDays[i-1])))||((a.frequency==="monthly")!==(monthDays.length>0))||!Array.isArray(exceptions)||exceptions.length>366||exceptions.some((d,i)=>!date(d)||d<from||d>to||(i>0&&d<=String(exceptions[i-1]))))invalid();
+ const values:Values={scope,title:a.title,details:a.details,source_reference:a.source_reference,timezone:a.timezone,local_time:a.local_time,frequency:a.frequency as Values["frequency"],interval:a.interval,weekdays:a.weekdays as number[],month_days:monthDays as number[],exceptions:exceptions as string[],starts_on:a.starts_on,ends_on:a.ends_on,remind:a.remind};
+ const plan=v.plan.map((p,i)=>{if(!obj(p)||!date(p.day)||p.day<values.starts_on||p.day>values.ends_on||!(p.due_at===null||instant(p.due_at))||values.exceptions.includes(p.day)||(values.frequency==="monthly"&&!values.month_days.includes(Number(p.day.slice(8))))||(i>0&&p.day<=String((v.plan as Record<string,unknown>[])[i-1].day)))invalid();return {day:p.day,due_at:p.due_at as string|null};});
  if(!plan.some(p=>p.due_at))invalid();return {values,plan};
 }
 export function parseRoutine(v:unknown,scope:RoutineScope,historical=false):Routine{
@@ -35,6 +39,12 @@ export function parsePreview(v:unknown,values:Values):Preview{
  if(!obj(v)||v.schema_version!==1||v.scope!==values.scope||!instant(v.checked_at)||!instant(v.valid_until)||Date.parse(v.valid_until)<=Date.now()||Date.parse(v.valid_until)-Date.parse(v.checked_at)>60000||Date.parse(v.checked_at)>Date.now()+5000)invalid();
  const data=parseData(v.data,values.scope);for(const k of Object.keys(values) as (keyof Values)[])if(JSON.stringify(data.values[k])!==JSON.stringify(values[k]))invalid();
  return {schema_version:1,scope:values.scope,data,checked_at:v.checked_at,valid_until:v.valid_until};
+}
+// Aligned months inside the rule dates that are too short for a selected day.
+export function missingMonthDays(v:Values):{month:string;day:number}[]{
+ if(v.frequency!=="monthly")return [];const out:{month:string;day:number}[]=[];const year=Number(v.starts_on.slice(0,4)),month=Number(v.starts_on.slice(5,7))-1;
+ for(let n=0;n<=12;n+=v.interval){const last=new Date(Date.UTC(year,month+n+1,0)),end=last.toISOString().slice(0,10);if(end>v.ends_on)break;for(const day of v.month_days)if(day>last.getUTCDate())out.push({month:end.slice(0,7),day});}
+ return out;
 }
 export class RoutineError extends Error{constructor(public status:number){super(status===409?"The routine changed. Your draft is kept; discard and reload before trying again.":status===429?"This routine or account reached its safety limit. Pause or forget remains available; review its history.":status===422?"Check the rule, dates, timezone and explicit scheduling authorization. At least one future occurrence is required.":[401,403,404,410].includes(status)?"Routine access is no longer available. Reload your session or list.":"Routines are unavailable. Reload before repeating a change.");}}
 async function request(path:string,body:object,csrf:string,signal:AbortSignal):Promise<unknown>{const r=await fetch(`/api/v1/routines${path}`,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},signal,body:JSON.stringify(body)});if(!r.ok)throw new RoutineError(r.status);return r.json();}

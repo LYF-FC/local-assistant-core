@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -18,32 +19,157 @@ LIMITS = {
     "currency": 3,
 }
 CURRENCIES = {"EUR", "USD", "GBP", "CHF", "CAD"}
+# Bump when the extraction rules change; clients keep reading records saved under older versions.
+EXTRACTOR = "invoice-labels-v2"
+# Whole labels only: subtotals, tax lines, a bare "date" and mail headers stay unlisted.
 LABELS = {
     "issuer": (
         "issuer",
         "supplier",
         "vendor",
+        "seller",
+        "issued by",
         "fournisseur",
+        "vendeur",
         "émetteur",
         "emetteur",
+        "émis par",
         "proveedor",
         "emisor",
+        "emitido por",
     ),
     "invoice_number": (
         "invoice number",
         "invoice no",
-        "n° facture",
-        "numéro facture",
+        "invoice #",
+        "invoice n°",
         "facture n°",
+        "facture no",
+        "n° facture",
+        "n° de facture",
+        "numéro facture",
+        "numéro de facture",
+        "numero de facture",
         "número de factura",
         "numero de factura",
+        "n° de factura",
+        "factura n°",
     ),
-    "issued_on": ("invoice date", "date de facture", "fecha de factura"),
-    "due_on": ("due date", "échéance", "echeance", "fecha de vencimiento"),
-    "total": ("total", "total ttc", "montant ttc", "importe total"),
-    "currency": ("currency", "devise", "moneda"),
+    "issued_on": (
+        "invoice date",
+        "issue date",
+        "date of issue",
+        "date de facture",
+        "date de la facture",
+        "date d'émission",
+        "fecha de factura",
+        "fecha de la factura",
+        "fecha de emisión",
+    ),
+    "due_on": (
+        "due date",
+        "payment due date",
+        "échéance",
+        "echeance",
+        "date d'échéance",
+        "date limite de paiement",
+        "fecha de vencimiento",
+    ),
+    "total": (
+        "total",
+        "total amount",
+        "grand total",
+        "total due",
+        "total amount due",
+        "amount due",
+        "total ttc",
+        "montant ttc",
+        "montant total ttc",
+        "total à payer",
+        "net à payer",
+        "importe total",
+        "total a pagar",
+    ),
+    "currency": ("currency", "invoice currency", "devise", "moneda"),
 }
 BY_LABEL = {label: field for field, labels in LABELS.items() for label in labels}
+MONTHS = {
+    name: number
+    for names in (
+        "january february march april may june july august september october november december",
+        "jan feb mar apr may jun jul aug sep oct nov dec",
+        "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+        "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+    )
+    for number, name in enumerate(names.split(), 1)
+} | {"sept": 9, "fevrier": 2, "aout": 8, "decembre": 12, "setiembre": 9}
+DAY_FIRST = re.compile(
+    r"([0-9]{1,2})(?:er|st|nd|rd|th)?(?: de |[ -])([^\W\d_]+)\.?(?: del? |,? |-)([0-9]{4})"
+)
+MONTH_FIRST = re.compile(r"([^\W\d_]+)\.? ([0-9]{1,2})(?:st|nd|rd|th)?,? ([0-9]{4})")
+MARKER = r"(?:EUR|USD|GBP|CHF|CAD|€|£|\$)"
+AMOUNT = re.compile(
+    rf"(?P<sign>-?) *(?P<before>{MARKER})? *(?P<inner>-?)"
+    r"(?P<whole>[0-9]{1,3}(?P<group>[ ,.'’])[0-9]{3}(?:(?P=group)[0-9]{3})*|[0-9]+)"
+    rf"(?P<point>[.,])(?P<cents>[0-9]{{2}}) *(?P<after>{MARKER})?",
+    re.IGNORECASE,
+)
+SPACES = dict.fromkeys((0x00A0, 0x2009, 0x202F), " ")  # no-break and thin spaces
+
+
+def label_key(label):
+    """Matching form of a label. Evidence always keeps the original line."""
+    text = unicodedata.normalize("NFC", label).replace("’", "'").replace("º", "°")
+    return " ".join(text.split()).casefold().removesuffix(".").rstrip()
+
+
+def written_date(raw):
+    """ISO form of a date with one possible reading; anything else is returned unchanged."""
+    text = " ".join(unicodedata.normalize("NFC", raw).split()).casefold()
+    if match := re.fullmatch(r"([0-9]{4})/([0-9]{2})/([0-9]{2})", text):
+        year, month, day = int(match[1]), int(match[2]), int(match[3])
+    elif match := re.fullmatch(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})", text):
+        first, second, year = int(match[1]), int(match[3]), int(match[4])
+        # Day/month order is never guessed from a language or locale.
+        if first <= 12 and second <= 12 and first != second:
+            return raw
+        day, month = (second, first) if second > 12 else (first, second)
+    elif (match := DAY_FIRST.fullmatch(text)) and match[2] in MONTHS:
+        day, month, year = int(match[1]), MONTHS[match[2]], int(match[3])
+    elif (match := MONTH_FIRST.fullmatch(text)) and match[1] in MONTHS:
+        month, day, year = MONTHS[match[1]], int(match[2]), int(match[3])
+    else:
+        return raw
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return raw
+
+
+def written_amount(raw):
+    """Plain form of a two-decimal amount with consistent grouping and at most one marker."""
+    # Only single spaces group digits; a wider gap may separate two layout columns.
+    match = AMOUNT.fullmatch(raw.translate(SPACES))
+    if (
+        not match
+        or (match["before"] and match["after"])
+        or (match["sign"] and match["inner"])
+        or match["group"] == match["point"]
+    ):
+        return raw
+    whole = re.sub("[^0-9]", "", match["whole"])
+    return f"{match['sign'] or match['inner']}{whole}.{match['cents']}"
+
+
+def read(field, raw):
+    """Interpret one extracted value. Human decisions still go through the strict normalize()."""
+    if field in {"issued_on", "due_on"}:
+        raw = written_date(raw)
+    elif field == "total":
+        raw = written_amount(raw)
+    elif field in {"issuer", "invoice_number"} and re.search(r"\s{3}", raw):
+        raise ValueError("Several layout columns on one line")
+    return normalize(field, raw)
 
 
 def normalize(field, value):
@@ -96,7 +222,7 @@ def prepare(source):
         label, separator, raw = line.lstrip("\ufeff").partition(":")
         if not separator:
             label, separator, raw = line.partition("=")
-        field = BY_LABEL.get(label.strip().casefold())
+        field = BY_LABEL.get(label_key(label))
         if not separator or not field:
             continue
         if len(candidates[field]) >= 3:
@@ -104,14 +230,14 @@ def prepare(source):
             continue
         raw = raw.strip()
         try:
-            value, issue = normalize(field, raw), None
+            value, issue = read(field, raw), None
         except ValueError:
             value, issue = None, "unsupported_format"
         candidates[field].append(
             {"raw": raw, "value": value, "issue": issue, "evidence": evidence(source, number)}
         )
     return {
-        "extractor": "invoice-labels-v1",
+        "extractor": EXTRACTOR,
         "source": {
             "revision": source.revision,
             "sha256": source.sha256,

@@ -27,3 +27,7 @@ Open a pending document to reread its current version in Documents. The overview
 [Spec062](../specs/062-daily-overview/spec.md) defines bounds/negative cases; [convergence](../specs/062-daily-overview/convergence.md) records verification. New tests cover protected bounded reads, private actor/owner/scope mismatch, authority denial, ordinary failure, abort/expiry limits, local date handling and document attention states. Synthetic trusted HTTPS covers real records, other-owner privacy, shared read-only records, current-source navigation, scoped destination context, pagination limits, service failures, delayed selection/view responses, hidden/expired state, no polling and revoked-session sign-in.
 
 No backend/schema/grant change or new migration/restore claim. Existing source read audit and deterministic stores are reused. Interface changes require frontend/container coverage plus scope/final gate under the unchanged CI policy. All 155 references and the original 99 cohort are preserved; the approved review/refactoring programme and REV additions remain deferred after existing scope. Open branch work is not counted as a merged feature or a full retained-contract completion.
+
+## Needs candidates (spec 090)
+
+The briefing view lists unconfirmed, identifier-only needs candidates computed from existing records: five rules, at most 25 per rule, no control and no ranking. Calendar coverage is never an input and an empty list does not mean nothing is needed. See [spec 090](../specs/090-needs-candidates/spec.md).
