@@ -1,6 +1,6 @@
 # Spec 096 — convergence
 
-Branch engineering on `codex/muse-spec096-durable`, based on `1d9dc03`. Synthetic data only. Not merged, verified or accepted.
+Branch engineering on `codex/muse-spec096-durable`, based on `50c74f2`. Synthetic data only. Not merged, verified or accepted.
 
 ## Contract to evidence
 
