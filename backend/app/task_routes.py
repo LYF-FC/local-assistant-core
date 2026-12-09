@@ -85,6 +85,20 @@ def transition(
     )
 
 
+@router.post("/{identifier}/delegate")
+def delegate(
+    identifier: UUID,
+    body: tasks.Delegate,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db,
+        request,
+        lambda token, csrf: tasks.operate(db, token, csrf, identifier, body, "delegate"),
+    )
+
+
 @router.post("/{identifier}/forget")
 def forget(
     identifier: UUID,

@@ -15,11 +15,16 @@ const date = (v: unknown): v is string => typeof v === "string" && Number.isFini
 const nullableDate = (v: unknown) => v === null || date(v);
 const text = (v: unknown, max: number): v is string => typeof v === "string" && Array.from(v).length <= max;
 function invalid(): never { throw new Error("Invalid task response"); }
+export function assigneeText(task: { assignee_id: string | null; owner_id: string }, userId: string) {
+  if (!task.assignee_id) return "Assignment unknown.";
+  if (task.assignee_id === userId) return task.assignee_id === task.owner_id ? "Assigned to record owner." : "Assigned to you.";
+  return task.assignee_id === task.owner_id ? "Assigned to record owner." : "Assigned to another member.";
+}
 export function parseTask(v: unknown, history = false): Task {
   if (!object(v) || !uuid(v.id) || !uuid(v.owner_id) || typeof v.scope !== "string" || !Object.hasOwn(taskScopes, v.scope) || !integer(v.revision) || !date(v.created_at) || !date(v.updated_at) || (!history && typeof v.can_edit !== "boolean")) invalid();
   const meta: Meta = { id: v.id, owner_id: v.owner_id, scope: v.scope as TaskScope, revision: v.revision, created_at: v.created_at, updated_at: v.updated_at, state: "active", can_edit: history ? false : v.can_edit as boolean };
   if (v.state === "forgotten") return { ...meta, state: "forgotten" };
-  if (v.state !== "active" || !text(v.title, 160) || !v.title.trim() || !text(v.details, 4000) || !text(v.source_reference, 512) || !v.source_reference.trim() || !["open", "done", "cancelled"].includes(v.status as string) || !(v.assignee_id === null || v.assignee_id === v.owner_id) || !nullableDate(v.due_at) || !nullableDate(v.completed_at) || !nullableDate(v.cancelled_at)) invalid();
+  if (v.state !== "active" || !text(v.title, 160) || !v.title.trim() || !text(v.details, 4000) || !text(v.source_reference, 512) || !v.source_reference.trim() || !["open", "done", "cancelled"].includes(v.status as string) || !(v.assignee_id === null || uuid(v.assignee_id)) || (v.assignee_id !== null && v.assignee_id !== v.owner_id && v.scope !== "household_shared") || !nullableDate(v.due_at) || !nullableDate(v.completed_at) || !nullableDate(v.cancelled_at)) invalid();
   if ((v.status === "open" && (v.completed_at !== null || v.cancelled_at !== null)) || (v.status === "done" && (!date(v.completed_at) || v.cancelled_at !== null)) || (v.status === "cancelled" && (!date(v.cancelled_at) || v.completed_at !== null))) invalid();
   return { ...meta, state: "active", title: v.title, details: v.details, source_reference: v.source_reference, status: v.status as TaskStatus, assignee_id: v.assignee_id as string | null, due_at: v.due_at as string | null, completed_at: v.completed_at as string | null, cancelled_at: v.cancelled_at as string | null };
 }
@@ -65,9 +70,9 @@ export async function taskHistory(task: ActiveTask, after: number, csrf: string,
   const v = await request(`/${task.id}/history`, { scope: task.scope, after }, csrf, signal);
   if (!object(v) || v.schema_version !== 1 || v.task_id !== task.id || !integer(v.current_revision) || !["active", "forgotten"].includes(v.state as string) || !Array.isArray(v.items) || v.items.length > 25 || !(v.next_cursor === null || integer(v.next_cursor))) invalid();
   const items = v.items.map((item: unknown, i: number) => {
-    if (!object(item) || item.revision !== after + i + 1 || !uuid(item.actor_id) || !date(item.created_at) || !["created", "corrected", "completed", "cancelled", "reopened", "forgotten"].includes(item.operation as string)) invalid();
+    if (!object(item) || item.revision !== after + i + 1 || !uuid(item.actor_id) || !date(item.created_at) || !["created", "corrected", "delegated", "completed", "cancelled", "reopened", "forgotten"].includes(item.operation as string)) invalid();
     const snapshot = item.snapshot === null ? null : parseTask(item.snapshot, true);
-    if ((snapshot && (snapshot.id !== task.id || snapshot.scope !== task.scope || snapshot.owner_id !== task.owner_id || snapshot.revision !== item.revision || snapshot.state !== "active")) || (v.state === "forgotten" ? snapshot !== null : snapshot === null) || item.actor_id !== task.owner_id) invalid();
+    if ((snapshot && (snapshot.id !== task.id || snapshot.scope !== task.scope || snapshot.owner_id !== task.owner_id || snapshot.revision !== item.revision || snapshot.state !== "active")) || (v.state === "forgotten" ? snapshot !== null : snapshot === null) || (item.actor_id !== task.owner_id && !(["completed", "cancelled"].includes(item.operation as string) && (snapshot === null || (snapshot.state === "active" && snapshot.assignee_id === item.actor_id))))) invalid();
     return { revision: item.revision as number, actor_id: item.actor_id, created_at: item.created_at, operation: item.operation as string, snapshot };
   });
   if (items.some(item => item.revision > (v.current_revision as number)) || (v.next_cursor !== null && (items.length !== 25 || v.next_cursor !== items[24].revision))) invalid();

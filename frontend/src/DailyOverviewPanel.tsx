@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import NeedsCandidates from "./NeedsCandidates";
 import type { Session } from "./api";
-import { taskScopes, type TaskScope } from "./tasks-api";
+import { assigneeText, taskScopes, type TaskScope } from "./tasks-api";
 import { displayTimezone, documentAttention, eventMarks, limitNotes, loadOverview, localDay, OverviewDenied, routineNote, sourceNote, type Destination, type Overview, type Selection } from "./daily-overview";
 
 export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: { session: Session; onUnauthorized: () => void; onOpen: (destination: Destination) => void }) {
@@ -82,7 +82,7 @@ export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: 
             <p>From your own routines, not calendar events. Only occurrences already recorded by the routine worker are listed; later planned dates are not.</p>
             <ul>{briefing.routines.map(row => <li key={row.id}><strong>{row.title}</strong> · {routineNote(row)}</li>)}</ul>
           </>}
-          <h4>Open due tasks shown: {briefing.tasks.length}</h4><ul>{briefing.tasks.map(row => <li key={row.id}>{row.title} · {row.overdue ? "Overdue before this day" : "Due in this day"} · {row.due_at}. {row.assignee_id ? "Assigned to record owner." : "Assignment unknown."}</li>)}</ul>
+          <h4>Open due tasks shown: {briefing.tasks.length}</h4><ul>{briefing.tasks.map(row => <li key={row.id}>{row.title} · {row.overdue ? "Overdue before this day" : "Due in this day"} · {row.due_at}. {assigneeText(row, session.user.id)}</li>)}</ul>
           {briefing.needs_candidates && <NeedsCandidates needs={briefing.needs_candidates} />}
           <p>Undated and later tasks are outside this day view. Memory details and job health are not aggregated here.</p>
         </>}

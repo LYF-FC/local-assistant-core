@@ -354,7 +354,8 @@ class ManualTask(Base):
         ),
         CheckConstraint("state IN ('active','forgotten')", name="ck_manual_task_state"),
         CheckConstraint(
-            "assignee_id IS NULL OR assignee_id=owner_id", name="ck_manual_task_assignee"
+            "assignee_id IS NULL OR assignee_id=owner_id OR scope_key='household_shared'",
+            name="ck_manual_task_assignee",
         ),
         CheckConstraint(
             "(state='active' AND title IS NOT NULL AND length(trim(title)) BETWEEN 1 AND 160 AND details IS NOT NULL AND source_reference IS NOT NULL AND length(trim(source_reference)) BETWEEN 1 AND 512 AND status IN ('open','done','cancelled') AND status IS NOT NULL AND ((status='open' AND completed_at IS NULL AND cancelled_at IS NULL) OR (status='done' AND completed_at IS NOT NULL AND cancelled_at IS NULL) OR (status='cancelled' AND cancelled_at IS NOT NULL AND completed_at IS NULL))) OR (state='forgotten' AND title IS NULL AND details IS NULL AND source_reference IS NULL AND status IS NULL AND due_at IS NULL AND assignee_id IS NULL AND completed_at IS NULL AND cancelled_at IS NULL)",
@@ -389,7 +390,7 @@ class ManualTaskRevision(Base):
         UniqueConstraint("task_id", "revision", name="uq_manual_task_revision"),
         CheckConstraint("revision >= 1", name="ck_manual_task_history_revision"),
         CheckConstraint(
-            "operation IN ('created','corrected','completed','cancelled','reopened','forgotten')",
+            "operation IN ('created','corrected','delegated','completed','cancelled','reopened','forgotten')",
             name="ck_manual_task_operation",
         ),
     )
