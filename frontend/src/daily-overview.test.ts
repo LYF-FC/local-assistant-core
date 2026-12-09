@@ -43,12 +43,31 @@ it("states how many are shown and the lower bound omitted, and falls back to the
 it("marks recurring, changed, multi-day and possible duplicate events without merging them",()=>{expect(eventMarks({recurring:true,exception:"modified",continues:true,days:["a","b"],possible_duplicate_of:["x"]} as unknown as AgendaEvent)).toBe("recurring; changed instance; continues across 2 days; possible duplicate of 1 other event (not merged)");expect(eventMarks({} as AgendaEvent)).toBe("");});
 it("requests the one-day version 2 briefing from the overview",async()=>{const fetch=mock();await loadOverview(session,choice,new AbortController().signal);const call=(fetch.mock.calls as unknown as [string,RequestInit][]).find(([path])=>path.endsWith("/briefing"))!;expect(JSON.parse(call[1].body as string)).toMatchObject({horizon_days:1});});
 
+// ---- Routine-derived agenda items (spec 092) -------------------------------------------------------
+import { routineNote } from "./daily-overview";
+import { type RoutineItem } from "./calendars-api";
+const routine:RoutineItem={id,origin:"routine",routine_id:other,owner_id:owner,title:"Synthetic routine",local_date:choice.day,due_at:"2026-10-25T09:00:00+00:00",outcome:"created",task_id:id,task_status:"open"};
+function withRoutines(rows:object[]=[routine],omitted=0,unreadable=0){const none={shown:0,truncated:false,omitted_at_least:0};return {...briefing(),needs_candidates:{items:[],truncated:false},schema_version:2,horizon_days:1,days:[{day:choice.day,start_at:"2026-10-25T00:00:00Z",end_at:"2026-10-26T00:00:00Z",events:0}],cancelled_count:0,limits:{sources:none,events:none,tasks:none,memories:none,unreadable_items:0,routines:{shown:rows.length,truncated:omitted>0,omitted_at_least:omitted},unreadable_routine_items:unreadable},routines:rows};}
+const parsed=(value:unknown)=>parseBriefing(value,choice.scope,choice.day,choice.timezone);
+it("keeps routine items in their own section with limit and unreadable notes",()=>{const value=parsed(withRoutines([routine],3,1));expect(value.routines).toEqual([routine]);expect(value.events).toEqual([]);expect(limitNotes(value)).toEqual(["Showing 1 routine occurrences; at least 3 more exist and are not shown.","1 stored routine occurrence could not be read; the agenda may be incomplete."]);});
+it.each([
+ [{},/^Routine · 2026-10-25T09:00:00\+00:00 · Task open\.$/],
+ [{task_status:"done"},/Task completed/],
+ [{task_status:"cancelled"},/Task cancelled/],
+ [{task_status:null},/Task no longer available/],
+ [{outcome:"missed",task_id:null,task_status:null},/Missed; no task was created/],
+ [{outcome:"dst_gap",due_at:null,task_id:null,task_status:null},/local time skipped.*Skipped/],
+])("labels routine item %o",(change,expected)=>{const [row]=parsed(withRoutines([{...routine,...change}])).routines!;expect(routineNote(row)).toMatch(expected);});
+it.each([{origin:"calendar"},{due_at:null},{due_at:"2026-10-27T09:00:00Z"},{outcome:"missed"},{task_status:"unknown"},{title:""}])("rejects malformed routine item %o",change=>{expect(()=>parsed(withRoutines([{...routine,...change}]))).toThrow();});
+it.each(["member_a_private","household_shared"] as const)("withholds another owner's routine in the %s briefing",async scope=>{mock(path=>path.includes("calendars")?new Response(JSON.stringify({...withRoutines([{...routine,owner_id:other,title:"Forbidden routine marker"}]),scope})):undefined);const result=await loadOverview({...session,user:{...session.user,scopes:[scope]}},{...choice,scope},new AbortController().signal);expect(result.briefing).toEqual({state:"unavailable"});expect(JSON.stringify(result)).not.toContain("Forbidden routine marker");});
+it("accepts the caller's own routine section",async()=>{mock(path=>path.includes("calendars")?new Response(JSON.stringify(withRoutines())):undefined);expect((await loadOverview(session,choice,new AbortController().signal)).briefing.state).toBe("available");});
+
 // ---- Needs candidates (spec 090) -------------------------------------------------------------------
 import { needText } from "./daily-overview";
 import { parseBriefing } from "./calendars-api";
 const docNeed={code:`document_review:${id}`,rule:"document_review" as const,label:"candidate" as const,confirmed:false as const,sources:[{type:"document",id}]};
 const filingNeed={code:`filing_failed:${other}`,rule:"filing_failed" as const,label:"candidate" as const,confirmed:false as const,sources:[{type:"filing_execution",id:other},{type:"document",id}]};
-function withNeeds(needs:unknown){const none={shown:0,truncated:false,omitted_at_least:0};return {...briefing(),schema_version:2,horizon_days:1,cancelled_count:0,days:[{day:choice.day,start_at:"2026-10-25T00:00:00Z",end_at:"2026-10-26T00:00:00Z",events:0}],limits:{sources:none,events:none,tasks:none,memories:none,unreadable_items:0},needs_candidates:needs};}
+function withNeeds(needs:unknown){return {...withRoutines([]),needs_candidates:needs};}
 const parseNeeds=(needs:unknown)=>parseBriefing(withNeeds(needs),choice.scope,choice.day,choice.timezone);
 it("keeps identifier-only candidates in server order and drops anything else",()=>{const result=parseNeeds({items:[{...docNeed,title:"Private payload"},filingNeed],truncated:true});expect(result.needs_candidates).toEqual({items:[docNeed,filingNeed],truncated:true});});
 it.each([
@@ -64,3 +83,11 @@ it.each([
  {items:[{...docNeed,rule:"task_due",code:`task_due:${id}`,sources:[{type:"manual_task",id}]}],truncated:false},
 ])("refuses missing or overstated candidates %#",needs=>{expect(()=>parseNeeds(needs)).toThrow();});
 it("words every candidate as unconfirmed with its source references",()=>{expect(needText(docNeed)).toBe(`Candidate, not confirmed: A document is marked as not reviewed. Source: document ${id}.`);expect(needText(filingNeed)).toBe(`Candidate, not confirmed: A filing is recorded as failed. Source: filing execution ${other}, document ${id}.`);});
+
+it("leaves routine limit notes out of the Calendar panel, which never shows routine items",()=>{const value=parsed(withRoutines([routine],3,1));expect(limitNotes(value,{routines:false})).toEqual([]);});
+it.each([
+ ["a duplicate item id",()=>({...withRoutines([routine,routine]),limits:{...withRoutines([routine,routine]).limits,routines:{shown:2,truncated:false,omitted_at_least:0}}})],
+ ["a shown count that differs from the items",()=>({...withRoutines([routine]),limits:{...withRoutines([routine]).limits,routines:{shown:2,truncated:false,omitted_at_least:0}}})],
+ ["a missing routine section",()=>{const {routines:_omitted,...rest}=withRoutines();return rest;}],
+ ["a missing unreadable count",()=>{const v=withRoutines();const {unreadable_routine_items:_omitted,...limits}=v.limits;return {...v,limits};}],
+])("refuses a version 2 briefing with %s",(_name,make)=>{expect(()=>parsed(make())).toThrow();});

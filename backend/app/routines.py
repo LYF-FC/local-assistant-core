@@ -1,11 +1,11 @@
 """Human-authorized finite routines and aggregate lifecycle. No provider/model I/O."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity
+from app import calendar_contracts, identity
 from app import manual_tasks as tasks
 from app import routine_contracts as contract
 from app import task_reminders as reminders
@@ -248,6 +248,111 @@ def occurrence_page(db, row, user, after=None):
             for r in rows[:25]
         ],
         "next_date": rows[24].local_date if len(rows) > 25 else None,
+    }
+
+
+def briefing_items(db, user, scope, day, bounds, limit):
+    """Recorded occurrences of the caller's own routines inside a briefing window. Read-only.
+
+    Creator-only, like ``occurrence_page``: sharing a routine does not share its receipts.
+    ``bounds`` holds the display-day instants. Only rows the worker already wrote are read.
+    """
+    owned = {
+        r.id: r
+        for r in db.scalars(
+            select(Routine)
+            .where(*visible(user, scope), Routine.owner_id == user.id, Routine.state != "forgotten")
+            .order_by(Routine.id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    first, last = day.toordinal(), day.toordinal() + len(bounds) - 2
+    # A routine's local date can differ from the display date by its timezone, never by over 2 days.
+    rows = list(
+        db.scalars(
+            select(RoutineOccurrence)
+            .where(
+                RoutineOccurrence.routine_id.in_(list(owned)),
+                RoutineOccurrence.local_date >= date.fromordinal(max(1, first - 2)).isoformat(),
+                RoutineOccurrence.local_date
+                <= date.fromordinal(min(date.max.toordinal(), last + 2)).isoformat(),
+            )
+            .order_by(RoutineOccurrence.id)
+        )
+    )
+    linked = {
+        t.id: t
+        for t in db.scalars(
+            select(ManualTask)
+            .where(
+                ManualTask.id.in_([r.task_id for r in rows if r.task_id]),
+                ManualTask.owner_id == user.id,
+                ManualTask.scope_key == scope,
+            )
+            .order_by(ManualTask.id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    placed, unreadable = [], 0
+    for r in rows:
+        try:
+            local = date.fromisoformat(r.local_date)
+            due = identity.aware(r.due_at) if r.due_at else None
+            if due is None:  # A skipped local time has no instant; its date places it.
+                if not first <= local.toordinal() <= last:
+                    continue
+                order = {
+                    "kind": "all_day",
+                    "start_date": r.local_date,
+                    "end_date": (local + timedelta(days=1)).isoformat(),
+                }
+            else:
+                if not bounds[0] <= due < bounds[-1]:
+                    continue
+                order = {"kind": "timed", "start": due.isoformat(), "end": due.isoformat()}
+            task = linked.get(r.task_id)
+            if task is not None and task.state != "active":
+                task = None
+            title = task.title if task else owned[r.routine_id].data["values"]["title"]
+            if not isinstance(title, str) or not 1 <= len(title) <= 160:
+                raise ValueError("Unreadable routine title")
+            key = calendar_contracts.agenda_key({**order, "id": str(r.id)})
+        except (ValueError, KeyError, TypeError, OverflowError):
+            unreadable += 1  # Counted, never dropped silently.
+            continue
+        item = {
+            "id": str(r.id),
+            "origin": "routine",
+            "routine_id": str(r.routine_id),
+            "owner_id": str(user.id),
+            "title": title,
+            "local_date": r.local_date,
+            "due_at": tasks.stamp(r.due_at),
+            "outcome": r.outcome,
+            "task_id": str(r.task_id) if r.task_id else None,
+            "task_status": task.status if task else None,
+        }
+        placed.append((key, item, task))
+    placed.sort(key=lambda entry: entry[0])
+    shown = [item for _, item, _ in placed[:limit]]
+    released = {item["routine_id"] for item in shown}
+    # The linked task's title and status leave with the item, so its revision is recorded too.
+    released_tasks = {task.id: task for _, _, task in placed[:limit] if task is not None}
+    return {
+        "items": shown,
+        "omitted": len(placed) - len(shown),
+        "unreadable": unreadable,
+        "released": [
+            {"id": str(r.id), "revision": r.revision}
+            for r in owned.values()
+            if str(r.id) in released
+        ],
+        "released_tasks": [
+            {"id": str(task.id), "revision": task.revision}
+            for task in sorted(released_tasks.values(), key=lambda row: str(row.id))
+        ],
     }
 
 

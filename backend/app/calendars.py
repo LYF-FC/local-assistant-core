@@ -489,6 +489,10 @@ def briefing(db, token, csrf, body):
             .execution_options(populate_existing=True)
         )
     )
+    # Routine rows before any task row: routine mutations lock in that order.
+    routine = (
+        routines.briefing_items(db, user, body.scope, body.day, bounds, 25) if horizon else None
+    )
     tasks = list(
         db.scalars(
             select(ManualTask)
@@ -663,6 +667,11 @@ def briefing(db, token, csrf, body):
         sources=[{"id": str(r.id), "revision": r.revision} for r in sources[:25]],
         tasks=[{"id": str(r.id), "revision": r.revision} for r in tasks[:25]],
         memories=[{"id": str(r.id), "revision": r.revision} for r in memories[:10]],
+        **(
+            {"routines": routine["released"], "routine_tasks": routine["released_tasks"]}
+            if routine
+            else {}
+        ),
         **({"needs": [item["code"] for item in needs["items"]]} if horizon else {}),
     )
     over_events = max(0, len(events) - 100) + omitted_series
@@ -709,7 +718,10 @@ def briefing(db, token, csrf, body):
     }
     if horizon:
         # Version 1 keeps its exact key set; the counts exist from version 2 on.
+        limits["routines"] = _limit(len(routine["items"]), routine["omitted"])
+        limits["unreadable_routine_items"] = routine["unreadable"]
         body_out["limits"] = limits
+        body_out["routines"] = routine["items"]
         body_out["horizon_days"] = horizon
         body_out["days"] = [
             {

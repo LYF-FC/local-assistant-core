@@ -2,6 +2,8 @@
 
 Recurring routines add finite daily/weekly/monthly task creation to the manual agenda and creator-private in-app reminders. They use structured state and an optional local worker, with no model, external messaging, calendar write or real integration. This is a bounded ORG-03/CORE-11/REM-01 foundation; holiday/yearly/ordinal rules, delegated recipients, calendar coupling and external notification acceptance remain open.
 
+The daily overview also lists the creator's own recorded occurrences for the requested days (one day in the browser; 1 to 7 through the API), labelled as routine items and separate from calendar events ([spec 092](../specs/092-routine-calendar-coupling/spec.md)). It reads receipts the worker already wrote, so planned future dates do not appear, and it writes nothing to any calendar.
+
 ## Preview, authorize and use
 
 Open **Recurring routines**, choose an assigned shared or creator-private task scope, then **New routine**. Enter the template/source, explicit IANA timezone, local HH:MM, daily, weekly or monthly frequency, interval 1–4, inclusive first/last dates, and optional private reminder. Weekly rules select distinct ISO weekdays, aligned to the Monday of the start week. Monthly rules select distinct days of month 1–31 and count the interval in calendar months from the month of the first date. A month without a selected day has no occurrence for it; nothing is clamped or shifted. Any frequency may list distinct exception dates inside the first/last dates; they are left out of the plan and get no receipt. A finite plan spans at most 366 dates. First date must be today or later; save requires at least one future real occurrence.
