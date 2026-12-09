@@ -78,6 +78,20 @@ def process(db, candidate):
         row.updated_at = now
         routines.record(db, user, row, "blocked", system=True, metadata={"reason": reason})
         return "blocked"
+    # A delegate who is no longer an active member of the scope gets no new tasks: the creator does,
+    # and each such task says so. The read takes no lock, so this adds no edge to the lock order.
+    delegate_id = row.delegate_id
+    fallback = False
+    if delegate_id:
+        delegate_user = db.scalar(
+            select(User).where(User.id == delegate_id).execution_options(populate_existing=True)
+        )
+        if (
+            delegate_user is None
+            or not delegate_user.is_active
+            or row.scope_key not in identity.memberships(db, delegate_user)
+        ):
+            delegate_id, fallback = None, True
     plan = row.data["plan"]
     end, latest = row.position, None
     while end < len(plan):
@@ -119,10 +133,10 @@ def process(db, candidate):
                 revision=1,
                 title=values["title"],
                 details=values["details"],
-                source_reference=f"Routine {row.id} · revision {row.revision}",
+                source_reference=f"Routine {row.id} · revision {row.revision}"
+                + (" · delegate unavailable, assigned to creator" if fallback else ""),
                 status="open",
-                # Delegation lasts until the owner changes it; there is no automatic fallback.
-                assignee_id=row.delegate_id or user.id,
+                assignee_id=delegate_id or user.id,
                 due_at=due,
                 created_at=now,
                 updated_at=now,

@@ -15,11 +15,16 @@ const date = (v: unknown): v is string => typeof v === "string" && Number.isFini
 const nullableDate = (v: unknown) => v === null || date(v);
 const text = (v: unknown, max: number): v is string => typeof v === "string" && Array.from(v).length <= max;
 function invalid(): never { throw new Error("Invalid task response"); }
+export function assigneeText(task: { assignee_id: string | null; owner_id: string }, userId: string) {
+  if (!task.assignee_id) return "Assignment unknown.";
+  if (task.assignee_id === userId) return task.assignee_id === task.owner_id ? "Assigned to record owner." : "Assigned to you.";
+  return task.assignee_id === task.owner_id ? "Assigned to record owner." : "Assigned to another member.";
+}
 export function parseTask(v: unknown, history = false): Task {
   if (!object(v) || !uuid(v.id) || !uuid(v.owner_id) || typeof v.scope !== "string" || !Object.hasOwn(taskScopes, v.scope) || !integer(v.revision) || !date(v.created_at) || !date(v.updated_at) || (!history && typeof v.can_edit !== "boolean")) invalid();
   const meta: Meta = { id: v.id, owner_id: v.owner_id, scope: v.scope as TaskScope, revision: v.revision, created_at: v.created_at, updated_at: v.updated_at, state: "active", can_edit: history ? false : v.can_edit as boolean };
   if (v.state === "forgotten") return { ...meta, state: "forgotten" };
-  if (v.state !== "active" || !text(v.title, 160) || !v.title.trim() || !text(v.details, 4000) || !text(v.source_reference, 512) || !v.source_reference.trim() || !["open", "done", "cancelled"].includes(v.status as string) || !(v.assignee_id === null || uuid(v.assignee_id)) || !nullableDate(v.due_at) || !nullableDate(v.completed_at) || !nullableDate(v.cancelled_at)) invalid();
+  if (v.state !== "active" || !text(v.title, 160) || !v.title.trim() || !text(v.details, 4000) || !text(v.source_reference, 512) || !v.source_reference.trim() || !["open", "done", "cancelled"].includes(v.status as string) || !(v.assignee_id === null || uuid(v.assignee_id)) || (v.assignee_id !== null && v.assignee_id !== v.owner_id && v.scope !== "household_shared") || !nullableDate(v.due_at) || !nullableDate(v.completed_at) || !nullableDate(v.cancelled_at)) invalid();
   if ((v.status === "open" && (v.completed_at !== null || v.cancelled_at !== null)) || (v.status === "done" && (!date(v.completed_at) || v.cancelled_at !== null)) || (v.status === "cancelled" && (!date(v.cancelled_at) || v.completed_at !== null))) invalid();
   return { ...meta, state: "active", title: v.title, details: v.details, source_reference: v.source_reference, status: v.status as TaskStatus, assignee_id: v.assignee_id as string | null, due_at: v.due_at as string | null, completed_at: v.completed_at as string | null, cancelled_at: v.cancelled_at as string | null };
 }

@@ -12,14 +12,19 @@ export type Card=SourceMeta&{label:string;status:Status;fetched_at:string|null;s
 export type SourceState="available"|"stale"|"unavailable"|"blocked"|"unknown_coverage"|"limit_reached";
 export const sourceStates:readonly SourceState[]=["available","stale","unavailable","blocked","unknown_coverage","limit_reached"];
 export type Limit={shown:number;truncated:boolean;omitted_at_least:number};
-export type Limits={sources:Limit;events:Limit;tasks:Limit;memories:Limit;unreadable_items:number};
+export type Limits={sources:Limit;events:Limit;tasks:Limit;memories:Limit;unreadable_items:number;routines?:Limit;unreadable_routine_items?:number};
+export type RoutineItem={id:string;origin:"routine";routine_id:string;owner_id:string;title:string;local_date:string;due_at:string|null;outcome:"created"|"missed"|"dst_gap";task_id:string|null;task_status:"open"|"done"|"cancelled"|null};
 export type DaySummary={day:string;start_at:string;end_at:string;events:number};
 export type SyncResult={source_id:string;provider:{status:string;attempts:number;applied_seq:number;last_success_at:string|null;next_attempt_at:string|null;last_error_code:string|null;blocked_reason:string|null};sync?:{outcome:string;reason:string|null;pages:number;changes:number}};
 export type CalendarPage={schema_version:1;scope:CalendarScope;items:Card[];next_cursor:string|null};
 export type History={schema_version:1;source_id:string;scope:CalendarScope;current_revision:number;state:"active"|"forgotten";managed_copy:false|null;items:{revision:number;actor_id:string;created_at:string;snapshot:Data|null}[];next_cursor:number|null};
 export type AgendaEvent=Occurrence&{id:string;source_id:string;source_revision:number;source_label:string;stale:boolean;availability:Status;possible_conflict:boolean;recurring?:boolean;exception?:"none"|"modified";days?:string[];continues?:boolean;possible_duplicate_of?:string[];source_state?:SourceState;as_of?:string|null};
 export type AgendaCalendar=Omit<Card,"mode"|"sync">&{covers_day:boolean;stale:boolean;mode?:"manual"|"provider";source_state?:SourceState;as_of?:string|null;unreadable?:number;blocked_reason?:string|null};
-export type Briefing={schema_version:1|2;scope:CalendarScope;day:string;timezone:string;checked_at:string;valid_until:string;start_at:string;end_at:string;horizon_days?:number;days?:DaySummary[];cancelled_count?:number;limits?:Limits;calendars:AgendaCalendar[];events:AgendaEvent[];tasks:(ActiveTask&{overdue:boolean})[];memories:{id:string;revision:number;title:string;source_reference:string}[];truncated:{calendars:boolean;events:boolean;tasks:boolean;memories:boolean};notice:string};
+export const needRules={task_due:["manual_task"],routine_window_ending:["routine"],document_review:["document"],filing_failed:["filing_execution","document"],notification_failed:["notification_delivery"]} as const;
+export type NeedRule=keyof typeof needRules;
+export type NeedCandidate={code:string;rule:NeedRule;label:"candidate";confirmed:false;sources:{type:string;id:string}[]};
+export type Needs={items:NeedCandidate[];truncated:boolean};
+export type Briefing={schema_version:1|2;scope:CalendarScope;day:string;timezone:string;checked_at:string;valid_until:string;start_at:string;end_at:string;horizon_days?:number;days?:DaySummary[];cancelled_count?:number;limits?:Limits;needs_candidates?:Needs;calendars:AgendaCalendar[];events:AgendaEvent[];routines?:RoutineItem[];tasks:(ActiveTask&{overdue:boolean})[];memories:{id:string;revision:number;title:string;source_reference:string}[];truncated:{calendars:boolean;events:boolean;tasks:boolean;memories:boolean};notice:string};
 const obj=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 const text=(v:unknown,max:number,min=0):v is string=>typeof v==="string"&&Array.from(v).length>=min&&Array.from(v).length<=max;
@@ -70,6 +75,21 @@ function card(v:unknown,scope:CalendarScope):Card{
  return result;
 }
 function limit(v:unknown):Limit{if(!obj(v)||!int(v.shown,100)||typeof v.truncated!=="boolean"||!int(v.omitted_at_least,1000000)||(v.omitted_at_least>0&&!v.truncated))invalid();return {shown:v.shown,truncated:v.truncated,omitted_at_least:v.omitted_at_least};}
+function routineItem(v:unknown,start:number,end:number):RoutineItem{
+ if(!obj(v)||v.origin!=="routine"||!uuid(v.id)||!uuid(v.routine_id)||!uuid(v.owner_id)||!text(v.title,160,1)||!date(v.local_date)||!["created","missed","dst_gap"].includes(v.outcome as string))invalid();
+ if(v.outcome==="dst_gap"?v.due_at!==null:!instant(v.due_at)||Date.parse(v.due_at)<start||Date.parse(v.due_at)>=end)invalid();
+ if(v.outcome==="created"?!uuid(v.task_id)||![null,"open","done","cancelled"].includes(v.task_status as string|null):v.task_id!==null||v.task_status!==null)invalid();
+ return {id:v.id,origin:"routine",routine_id:v.routine_id,owner_id:v.owner_id,title:v.title,local_date:v.local_date,due_at:v.due_at as string|null,outcome:v.outcome as RoutineItem["outcome"],task_id:v.task_id as string|null,task_status:v.task_status as RoutineItem["task_status"]};
+}
+// Identifiers only: extra fields are dropped, anything claiming more than "candidate" is refused.
+function needs(v:unknown,taskIds:Set<string>):Needs{
+ if(!obj(v)||typeof v.truncated!=="boolean"||!Array.isArray(v.items)||v.items.length>125)invalid();
+ const items=v.items.map(n=>{if(!obj(n)||!Object.hasOwn(needRules,n.rule as string)||n.label!=="candidate"||n.confirmed!==false||!Array.isArray(n.sources))invalid();const rule=n.rule as NeedRule,types:readonly string[]=needRules[rule];
+  if(n.sources.length!==types.length)invalid();const sources=n.sources.map((s,i)=>{if(!obj(s)||s.type!==types[i]||!uuid(s.id))invalid();return {type:types[i],id:s.id};});
+  if(n.code!==`${rule}:${sources[0].id}`||(rule==="task_due"&&!taskIds.has(sources[0].id)))invalid();return {code:n.code as string,rule,label:"candidate" as const,confirmed:false as const,sources};});
+ if(new Set(items.map(n=>n.code)).size!==items.length)invalid();
+ return {items,truncated:v.truncated};
+}
 export function parseBriefing(v:unknown,scope:CalendarScope,day:string,tz:string):Briefing{
  if(!obj(v)||![1,2].includes(v.schema_version as number)||v.scope!==scope||v.day!==day||v.timezone!==tz||!date(day)||!timezone(tz)||!instant(v.checked_at)||!instant(v.valid_until)||!instant(v.start_at)||!instant(v.end_at)||Date.parse(v.end_at)<=Date.parse(v.start_at)||Date.parse(v.valid_until)<=Date.now()||Date.parse(v.valid_until)-Date.parse(v.checked_at)>60000||Date.parse(v.checked_at)>Date.now()+5000||!Array.isArray(v.calendars)||v.calendars.length>25||!Array.isArray(v.events)||v.events.length>100||!Array.isArray(v.tasks)||v.tasks.length>25||!Array.isArray(v.memories)||v.memories.length>10||!obj(v.truncated)||!["calendars","events","tasks","memories"].every(k=>typeof (v.truncated as Record<string,unknown>)[k]==="boolean")||!text(v.notice,1000))invalid();
  const v2=v.schema_version===2;
@@ -93,7 +113,12 @@ export function parseBriefing(v:unknown,scope:CalendarScope,day:string,tz:string
   // The version-1 booleans must say exactly what the counts say, and the counts must match what was shown.
   if(flags.calendars!==limits.sources.truncated||flags.events!==limits.events.truncated||flags.tasks!==limits.tasks.truncated||flags.memories!==limits.memories.truncated||limits.sources.shown!==calendars.length||limits.events.shown!==events.length||limits.tasks.shown!==tasks.length||limits.memories.shown!==memories.length||limits.unreadable_items!==calendars.reduce((n,c)=>n+(c.unreadable??0),0))invalid();
   const days:DaySummary[]=v.days.map(d=>{if(!obj(d)||!date(d.day)||!instant(d.start_at)||!instant(d.end_at)||!int(d.events,100))invalid();return {day:d.day,start_at:d.start_at,end_at:d.end_at,events:d.events};});
-  result.horizon_days=v.horizon_days as number;result.days=days;result.cancelled_count=v.cancelled_count as number;result.limits=limits;
+  if(!Array.isArray(v.routines)||v.routines.length>25||!int(l.unreadable_routine_items,1000000))invalid();
+  const routines=v.routines.map(r=>routineItem(r,Date.parse(v.start_at as string),Date.parse(v.end_at as string)));
+  limits.routines=limit(l.routines);limits.unreadable_routine_items=l.unreadable_routine_items;
+  if(limits.routines.shown!==routines.length||new Set(routines.map(r=>r.id)).size!==routines.length)invalid();
+  result.routines=routines;
+  result.horizon_days=v.horizon_days as number;result.days=days;result.cancelled_count=v.cancelled_count as number;result.limits=limits;result.needs_candidates=needs(v.needs_candidates,new Set(tasks.map(t=>t.id)));
  }
  return result;
 }

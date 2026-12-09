@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import SYNTHETIC_PASSWORD, client_for
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from test_manual_tasks import call, create
@@ -149,3 +149,85 @@ def test_0042_downgrade_clears_delegation_and_reupgrades(scenario, postgres_engi
         migrate("upgrade", "head")
     migrate("check")
     assert delegate(client, h, row, other).status_code == 200
+
+
+@pytest.mark.parametrize("operation", ["corrected", "delegated", "reopened"])
+def test_history_rejects_the_assignee_for_anything_but_closing(scenario, runtime_engine, operation):
+    client, h, _, admin, _ = scenario
+    _, other = add_member(admin, {"household_shared"})
+    row = delegate(client, h, create(client, h).json(), other).json()
+    maker = sessionmaker(bind=runtime_engine, expire_on_commit=False)
+    with pytest.raises(DBAPIError, match="Manual task history"), maker.begin() as db:
+        task = db.get(ManualTask, UUID(row["id"]))
+        task.revision += 1
+        task.updated_at = identity.now_utc()
+        task.title = "Synthetic forged"
+        db.flush()
+        db.add(
+            ManualTaskRevision(
+                task_id=task.id,
+                revision=task.revision,
+                actor_id=UUID(other),
+                operation=operation,
+                snapshot=document(task),
+                created_at=task.updated_at,
+            )
+        )
+    assert call(client, h, row, "read").json()["revision"] == row["revision"]
+
+
+def test_assignee_may_cancel_and_history_names_them(scenario, runtime_engine):
+    client, h, _, admin, _uid = scenario
+    slug, other = add_member(admin, {"household_shared"})
+    row = delegate(client, h, create(client, h).json(), other).json()
+    runtime = sessionmaker(bind=runtime_engine, expire_on_commit=False)
+    with client_for(runtime) as recipient:
+        done = call(recipient, login(recipient, slug), row, "transition", status="cancelled")
+        assert done.status_code == 200, done.text
+    items = call(client, h, row, "history").json()["items"]
+    assert [(x["operation"], x["actor_id"]) for x in items][-1] == ("cancelled", other)
+
+
+def test_database_refuses_a_foreign_assignee_on_a_private_task(scenario):
+    _, _, _, admin, uid = scenario
+    _, other = add_member(admin, {"household_shared"})
+    now = identity.now_utc()
+    with pytest.raises(DBAPIError, match="ck_manual_task_assignee"), admin.begin() as db:
+        db.add(
+            ManualTask(
+                owner_id=uid,
+                scope_key="member_a_private",
+                state="active",
+                status="open",
+                revision=1,
+                title="Synthetic private",
+                details="Synthetic",
+                source_reference="Synthetic source",
+                assignee_id=UUID(other),
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+
+def test_delegation_locks_the_recipient_before_the_task_row(scenario, runtime_engine):
+    client, h, _, admin, _ = scenario
+    _, other = add_member(admin, {"household_shared"})
+    row = create(client, h).json()
+    statements = []
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        if "FOR SHARE" in statement or "FOR UPDATE" in statement:
+            statements.append(statement)
+
+    event.listen(runtime_engine, "before_cursor_execute", capture)
+    try:
+        assert delegate(client, h, row, other).status_code == 200
+    finally:
+        event.remove(runtime_engine, "before_cursor_execute", capture)
+    users = [i for i, s in enumerate(statements) if "FROM users" in s]
+    tasks = next(
+        i for i, s in enumerate(statements) if "FROM manual_tasks" in s and "FOR UPDATE" in s
+    )
+    # The actor's own user row comes first; the recipient's is read before the task is locked.
+    assert len([i for i in users if i < tasks]) >= 2

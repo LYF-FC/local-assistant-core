@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import json
 from datetime import timedelta
-from typing import Literal
+from typing import ClassVar, Literal
 from uuid import UUID, uuid4
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
@@ -43,6 +43,15 @@ class Catalogue(work_lifecycle.Contract):
         if self.request_id is not None and (self.section != "requests" or self.after is not None):
             raise ValueError("Recovery is a scoped request lookup")
         return self
+
+
+class Search(work_lifecycle.Contract):
+    """Literal keyword page over note labels; no other Work record type is searched."""
+
+    section: ClassVar[str] = "notes"
+    search: str = Field(default="", max_length=160, pattern=r"^[^\x00]*$")
+    after: UUID | None = None
+    limit: int = Field(strict=True, ge=1, le=25, default=25)
 
 
 def get_interface_engines():
@@ -132,14 +141,15 @@ def _page(connection, db, authority, workspace, body, section, deadlines):
     }
     now = connection.scalar(text("SELECT clock_timestamp()"))
     extra = {}
+    needle = body.search if isinstance(body, Search) and body.search.strip() else ""
     if section == "requests":
         items, extra = _requests(connection, db, values, body, now)
     elif section == "notes":
         rows = connection.execute(
             text(
-                "SELECT m.id,m.revision,m.state,m.retain_until,d.snapshot->>'marker' AS marker FROM work.note_metadata m LEFT JOIN work.drafts d ON d.workspace_id=m.workspace_id AND d.id=m.id AND d.state IN ('draft','confirmed') AND d.retain_until>clock_timestamp() WHERE m.workspace_id=:workspace AND (CAST(:after AS uuid) IS NULL OR m.id>CAST(:after AS uuid)) ORDER BY m.id LIMIT :limit"
+                "SELECT m.id,m.revision,m.state,m.retain_until,d.snapshot->>'marker' AS marker FROM work.note_metadata m LEFT JOIN work.drafts d ON d.workspace_id=m.workspace_id AND d.id=m.id AND d.state IN ('draft','confirmed') AND d.retain_until>clock_timestamp() WHERE m.workspace_id=:workspace AND (CAST(:after AS uuid) IS NULL OR m.id>CAST(:after AS uuid)) AND (CAST(:search AS text)='' OR strpos(lower(substr(d.snapshot->>'marker',11)),lower(CAST(:search AS text)))>0) ORDER BY m.id LIMIT :limit"
             ),
-            values,
+            dict(values, search=needle),
         ).all()
         items = [
             {
@@ -381,6 +391,8 @@ def read(db, token, csrf, workspace, engines, body=None, record=None, export_bod
             db,
             f"work.notes_export_{export_body.purpose}_prepared"
             if export_body
+            else "work.notes_search"
+            if isinstance(body, Search)
             else "work.notes_inspected"
             if record
             else "work.notes_catalogue",
@@ -410,6 +422,8 @@ def read(db, token, csrf, workspace, engines, body=None, record=None, export_bod
                 "schema_version": 1,
                 "mode": "synthetic_notes_export"
                 if export_body
+                else "synthetic_notes_search"
+                if isinstance(body, Search)
                 else "synthetic_note_inspection"
                 if record
                 else "synthetic_notes_catalogue",

@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from "vitest";
 import * as api from "./routines-api";
 const id="11111111-1111-4111-8111-111111111111",owner="22222222-2222-4222-8222-222222222222";
-const values:api.Values={scope:"household_shared",title:"Synthetic routine",details:"<script>inert source</script>",source_reference:"Synthetic source",timezone:"UTC",local_time:"09:00",frequency:"daily",interval:1,weekdays:[],starts_on:"2026-11-09",ends_on:"2026-11-10",remind:true};
+const values:api.Values={scope:"household_shared",title:"Synthetic routine",details:"<script>inert source</script>",source_reference:"Synthetic source",timezone:"UTC",local_time:"09:00",frequency:"daily",interval:1,weekdays:[],month_days:[],exceptions:[],starts_on:"2026-11-09",ends_on:"2026-11-10",remind:true};
 const data={values,plan:[{day:"2026-11-09",due_at:"2026-11-09T09:00:00+00:00"},{day:"2026-11-10",due_at:"2026-11-10T09:00:00+00:00"}]};
 const row={id,owner_id:owner,delegate_id:null,scope:"household_shared",state:"active",revision:1,changes:0,position:0,next_at:data.plan[0].due_at,data,created_at:"2026-11-09T08:00:00Z",updated_at:"2026-11-09T08:00:00Z",can_edit:true};
 const preview=()=>({schema_version:1,scope:"household_shared",data,checked_at:new Date().toISOString(),valid_until:new Date(Date.now()+55000).toISOString()});
@@ -18,3 +18,15 @@ it("delegates a routine with an exact request and rejects a different delegate",
  await expect(api.delegateRoutine(current,member,"synthetic",new AbortController().signal)).rejects.toThrow("Invalid routine");
 });
 it("requires a delegate field on current routines but not on older revisions",()=>{const {delegate_id:_,...old}=row;expect(()=>api.parseRoutine(old,"household_shared")).toThrow();expect(api.parseRoutine(old,"household_shared",true).delegate_id).toBeNull();});
+const monthly:api.Values={...values,frequency:"monthly",month_days:[29,31],exceptions:["2027-03-29"],starts_on:"2027-01-01",ends_on:"2027-04-30"};
+const monthlyData={values:monthly,plan:["2027-01-29","2027-01-31","2027-03-31","2027-04-29"].map(day=>({day,due_at:`${day}T09:00:00+00:00`}))};
+const monthlyRow={...row,next_at:monthlyData.plan[0].due_at,data:monthlyData};
+it("accepts a monthly plan with exceptions and lists short months",()=>{expect(api.parseRoutine(monthlyRow,"household_shared").data?.values.month_days).toEqual([29,31]);expect(api.missingMonthDays(monthly)).toEqual([{month:"2027-02",day:29},{month:"2027-02",day:31},{month:"2027-04",day:31}]);expect(api.missingMonthDays({...monthly,interval:2})).toEqual([]);expect(api.missingMonthDays(values)).toEqual([]);});
+it("reads plans saved before month days and exceptions existed",()=>{const v=structuredClone(row) as unknown as {data:{values:Record<string,unknown>}};delete v.data.values.month_days;delete v.data.values.exceptions;const parsed=api.parseRoutine(v,"household_shared").data?.values;expect(parsed?.month_days).toEqual([]);expect(parsed?.exceptions).toEqual([]);});
+it.each([{month_days:[]},{month_days:[31,29]},{month_days:[29,29]},{month_days:[0,29,31]},{month_days:[29,31,32]},{month_days:null},{weekdays:[1]},{frequency:"daily"},{frequency:"yearly"},{exceptions:["2027-05-01"]},{exceptions:["2026-12-31"]},{exceptions:["2027-03-29","2027-03-29"]},{exceptions:["2027-02-30"]},{exceptions:["2027-01-29"]},{exceptions:null},{month_days:[29]}])("rejects malformed monthly rule %j",patch=>{const v={...monthlyRow,data:{...monthlyData,values:{...monthly,...patch}}};expect(()=>api.parseRoutine(v,"household_shared")).toThrow();});
+it("refuses a delegate on a private routine or one that names the owner",()=>{
+ const member="33333333-3333-4333-8333-333333333333";
+ expect(api.parseRoutine({...row,delegate_id:member},"household_shared").delegate_id).toBe(member);
+ expect(()=>api.parseRoutine({...row,delegate_id:row.owner_id},"household_shared")).toThrow("Invalid routine");
+ expect(()=>api.parseRoutine({...row,scope:"member_a_private",delegate_id:member},"member_a_private")).toThrow("Invalid routine");
+});

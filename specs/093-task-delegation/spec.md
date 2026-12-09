@@ -14,11 +14,13 @@ The owner of an open shared manual task can hand it to another household member.
 - An owner correction with assignment `unknown` keeps an existing delegation; `me` takes the task back.
 - Reminders stay private to the owner and keep their rules. When a delegate closes the task, the owner's reminder is cancelled as before; the reminder history names no actor, and the audit event names the delegate.
 - Migration `0042_task_delegation` drops the owner-only assignee check, adds the `delegated` operation and lets the history seal accept the assignee for a completion or cancellation. Downgrade clears cross-user assignees and relabels `delegated` history as `corrected`.
-- The web client accepts another member as assignee and as the actor of a closure. It has no delegate or delegate-completion control.
+- The web client accepts another member as assignee (shared scope only) and as the actor of a closure. It has no delegate or delegate-completion control. The daily briefing and task detail say "Assigned to another member" or "Assigned to you" for a delegated task; the editor says delegation is API-only and saving keeps it, and the read-only note tells a delegate they can close the task through the API.
+- Migration 0042 replaces the owner-only assignee check with one that allows a foreign assignee only when the scope is `household_shared`, so the database itself refuses a delegated private task.
+- Lock order for delegation: actor user, session and grant rows, then the recipient's user and grant rows, then the task row, so an administrator changing the recipient cannot form a cycle with an open delegation.
 
 ## Out of scope
 
-Delegation screen, routine-level delegation, expiry/revocation/offboarding lifecycle (REV-02), notifications to the delegate, calendar writes and external delivery.
+Delegation screen and routine-level delegation (both added by spec 094), expiry/revocation/offboarding lifecycle (REV-02), notifications to the delegate, calendar writes and external delivery.
 
 ## Acceptance
 

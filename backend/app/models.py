@@ -354,6 +354,10 @@ class ManualTask(Base):
         ),
         CheckConstraint("state IN ('active','forgotten')", name="ck_manual_task_state"),
         CheckConstraint(
+            "assignee_id IS NULL OR assignee_id=owner_id OR scope_key='household_shared'",
+            name="ck_manual_task_assignee",
+        ),
+        CheckConstraint(
             "(state='active' AND title IS NOT NULL AND length(trim(title)) BETWEEN 1 AND 160 AND details IS NOT NULL AND source_reference IS NOT NULL AND length(trim(source_reference)) BETWEEN 1 AND 512 AND status IN ('open','done','cancelled') AND status IS NOT NULL AND ((status='open' AND completed_at IS NULL AND cancelled_at IS NULL) OR (status='done' AND completed_at IS NOT NULL AND cancelled_at IS NULL) OR (status='cancelled' AND cancelled_at IS NOT NULL AND completed_at IS NULL))) OR (state='forgotten' AND title IS NULL AND details IS NULL AND source_reference IS NULL AND status IS NULL AND due_at IS NULL AND assignee_id IS NULL AND completed_at IS NULL AND cancelled_at IS NULL)",
             name="ck_manual_task_content",
         ),
@@ -1168,6 +1172,12 @@ class Routine(Base):
         CheckConstraint(
             "(state='active' AND data IS NOT NULL AND next_at IS NOT NULL) OR (state IN ('paused','finished','blocked') AND data IS NOT NULL AND next_at IS NULL) OR (state='forgotten' AND data IS NULL AND next_at IS NULL)",
             name="ck_routine_content",
+        ),
+        CheckConstraint(
+            "delegate_id IS NULL OR scope_key='household_shared'", name="ck_routine_delegate_scope"
+        ),
+        CheckConstraint(
+            "delegate_id IS NULL OR state<>'forgotten'", name="ck_routine_delegate_state"
         ),
         Index("ix_routine_due", "state", "next_at", "id"),
         Index("ix_routine_scope_owner", "scope_key", "owner_id", "id"),

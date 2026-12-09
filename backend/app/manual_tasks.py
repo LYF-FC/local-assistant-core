@@ -252,7 +252,9 @@ def recipients(db, token, csrf, body):
             .where(ScopeRecord.key == body.scope, User.is_active, User.id != user.id)
             .order_by(User.display_name, User.id)
             .limit(50)
-        ).all()
+        ).all()  # at most 50 names; there is no "more" signal in a household
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "tasks.session_denied", user=user)
     session.last_seen_at = identity.now_utc()
     identity.audit(
         db,
@@ -303,6 +305,14 @@ def operate(db, token, csrf, identifier, body, operation):
     user, session = current
     fenced = operation in {"correct", "transition", "forget"}
     unsafe = fenced or operation == "delegate"
+    # Lock order is user, session, grant, then task. The recipient's user and grant rows are
+    # locked before the task row so that an administrator's change to the recipient cannot
+    # form a cycle with a delegation holding the task.
+    target = None
+    recipient_ok = False
+    if operation == "delegate":
+        target = None if body.assignee_id == user.id else body.assignee_id
+        recipient_ok = bool(target) and eligible_recipient(db, target, body.scope)
     row = db.scalar(
         select(ManualTask)
         .where(ManualTask.id == identifier, *visible(user, body.scope))
@@ -389,8 +399,7 @@ def operate(db, token, csrf, identifier, body, operation):
     elif operation == "delegate":
         if row.status != "open":
             return identity.denied(db, 409, "tasks.invalid_delegation", user=user, scope=body.scope)
-        target = None if body.assignee_id == user.id else body.assignee_id
-        if target and not eligible_recipient(db, target, row.scope_key):
+        if target and not (recipient_ok and row.scope_key == body.scope):
             return identity.denied(db, 409, "tasks.recipient_denied", user=user, scope=body.scope)
         metadata = {"recipient_id": str(target) if target else None}
         if row.assignee_id == target:

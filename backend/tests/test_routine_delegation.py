@@ -4,7 +4,8 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.exc import SQLAlchemyError
 from test_approvals import signin
 from test_manual_tasks import call as task_call
 from test_manual_tasks import query
@@ -85,20 +86,96 @@ def test_history_repeat_correction_and_forget(auth_client, auth_store, people, c
     assert delegate(auth_client, h, row, people["bob"]).status_code == 410
 
 
-def test_deactivated_delegate_stays_until_unassigned(
+@pytest.mark.parametrize("loss", ["deactivated", "scope_revoked"])
+def test_unavailable_delegate_falls_back_to_the_creator(
+    auth_client,
+    auth_store,
+    people,  # noqa: F811
+    clock,  # noqa: F811
+    loss,
+):
+    h = signin(auth_client)
+    row = delegate(auth_client, h, create(auth_client, h).json(), people["bob"]).json()
+    assert row["delegate_id"] == people["bob"]
+    with auth_store.begin() as db:
+        bob = db.get(User, UUID(people["bob"]))
+        if loss == "deactivated":
+            bob.is_active = False
+        else:
+            set_scope(db, bob, "household_shared", False)
+    generate(auth_store, clock)
+    with auth_store() as db:
+        task = db.scalar(select(ManualTask))
+        assert str(task.assignee_id) == people["alice"]
+        assert task.source_reference.endswith("delegate unavailable, assigned to creator")
+        # The delegation itself is untouched: the creator decides when to change it.
+        assert str(db.get(Routine, UUID(row["id"])).delegate_id) == people["bob"]
+
+
+def test_available_delegate_keeps_a_plain_source_reference(
     auth_client,
     auth_store,
     people,  # noqa: F811
     clock,  # noqa: F811
 ):
     h = signin(auth_client)
-    row = delegate(auth_client, h, create(auth_client, h).json(), people["bob"]).json()
-    assert row["delegate_id"] == people["bob"]
-    with auth_store.begin() as db:
-        db.get(User, UUID(people["bob"])).is_active = False
+    delegate(auth_client, h, create(auth_client, h).json(), people["bob"])
     generate(auth_store, clock)
     with auth_store() as db:
-        assert str(db.scalar(select(ManualTask)).assignee_id) == people["bob"]
+        assert "delegate unavailable" not in db.scalar(select(ManualTask)).source_reference
+
+
+def test_owner_without_the_grant_and_a_foreign_scope_body_are_refused(
+    auth_client,
+    auth_store,
+    people,  # noqa: F811
+    clock,  # noqa: F811
+):
+    h = signin(auth_client)
+    row = create(auth_client, h).json()
+    with auth_store.begin() as db:
+        set_scope(db, db.get(User, UUID(people["alice"])), "member_a_private", True)
+    wrong = delegate(auth_client, h, dict(row, scope="member_a_private"), people["bob"])
+    assert wrong.status_code == 404
+    with auth_store.begin() as db:
+        set_scope(db, db.get(User, UUID(people["alice"])), "household_shared", False)
+    assert delegate(auth_client, h, row, people["bob"]).status_code == 403
+    with auth_store() as db:
+        assert db.get(Routine, UUID(row["id"])).delegate_id is None
+    assert events(auth_store, row) == []
+
+
+def test_recipient_who_lost_the_grant_is_refused(auth_client, auth_store, people, clock):  # noqa: F811
+    h = signin(auth_client)
+    row = create(auth_client, h).json()
+    with auth_store.begin() as db:
+        set_scope(db, db.get(User, UUID(people["bob"])), "household_shared", False)
+    assert delegate(auth_client, h, row, people["bob"]).status_code == 409
+    assert read(auth_client, h, row)["revision"] == 1 and events(auth_store, row) == []
+
+
+def test_audit_failure_rolls_back_a_delegation(
+    auth_client,
+    auth_store,
+    auth_engine,
+    people,  # noqa: F811
+    clock,  # noqa: F811
+):
+    h = signin(auth_client)
+    row = create(auth_client, h).json()
+
+    def fail(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO audit_events"):
+            raise SQLAlchemyError("Synthetic audit failure")
+
+    event.listen(auth_engine, "before_cursor_execute", fail)
+    try:
+        assert delegate(auth_client, h, row, people["bob"]).status_code == 503
+    finally:
+        event.remove(auth_engine, "before_cursor_execute", fail)
+    with auth_store() as db:
+        stored = db.get(Routine, UUID(row["id"]))
+        assert stored.delegate_id is None and stored.revision == 1
 
 
 @pytest.mark.parametrize("recipient", ["dave", "inactive", "unknown"])

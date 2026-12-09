@@ -179,3 +179,42 @@ def test_delegate_request_is_strict_and_csrf_bound(auth_client, auth_store, peop
     assert delegate(auth_client, h, row, people["bob"], expected_revision=1).status_code == 422
     with auth_store() as db:
         assert db.get(ManualTask, UUID(row["id"])).assignee_id is None
+
+
+def test_assignee_closing_needs_the_current_revision(auth_client, people):
+    h = signin(auth_client)
+    row = delegate(auth_client, h, create(auth_client, h).json(), people["bob"]).json()
+    with member("bob") as (bob, bh):
+        stale = dict(row, revision=row["revision"] - 1)
+        assert call(bob, bh, stale, "transition", status="done").status_code == 409
+        assert call(bob, bh, row, "transition", status="done").status_code == 200
+
+
+@pytest.mark.parametrize("who", ["dave", "admin"])
+def test_actor_without_the_scope_grant_cannot_delegate_or_close(
+    auth_client, auth_store, people, who
+):
+    h = signin(auth_client)
+    row = delegate(auth_client, h, create(auth_client, h).json(), people["bob"]).json()
+    with auth_store.begin() as db:
+        provision(db, "synthetic-admin", "Synthetic admin", SYNTHETIC_PASSWORD, {"technical_admin"})
+    slug = "dave" if who == "dave" else "synthetic-admin"
+    with TestClient(
+        app, base_url="https://localhost:8443", headers={"Origin": "https://localhost:8443"}
+    ) as other:
+        oh = signin(other, slug)
+        assert delegate(other, oh, row, people["carol"]).status_code == 403
+        assert call(other, oh, row, "transition", status="done").status_code == 403
+    assert call(auth_client, h, row, "read").json()["assignee_id"] == people["bob"]
+
+
+def test_body_scope_that_does_not_match_the_task_is_not_found(auth_client, auth_store, people):
+    with auth_store.begin() as db:
+        set_scope(db, db.get(User, UUID(people["alice"])), "member_a_private", True)
+    h = signin(auth_client)
+    row = create(auth_client, h).json()
+    assert (
+        delegate(auth_client, h, dict(row, scope="member_a_private"), people["bob"]).status_code
+        == 404
+    )
+    assert call(auth_client, h, row, "read").json()["assignee_id"] is None

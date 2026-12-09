@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createTask, delegateTask, listRecipients, listTasks, parseTask, parseTaskPage, taskAction, TaskError, taskHistory } from "./tasks-api";
+import { assigneeText, createTask, delegateTask, listRecipients, listTasks, parseTask, parseTaskPage, taskAction, TaskError, taskHistory } from "./tasks-api";
 import { filters, page, task } from "./test-support/tasks";
 const signal=()=>new AbortController().signal;
 const response=(v:unknown)=>new Response(JSON.stringify(v));
@@ -30,16 +30,30 @@ it("validates sequential owner history and redacted forgotten snapshots",async()
  expect((await taskHistory(task,0,"synthetic",signal())).items[0].snapshot).toMatchObject({title:task.title});expect((await taskHistory(task,0,"synthetic",signal())).items[0].snapshot).toBeNull();await expect(taskHistory(task,0,"synthetic",signal())).rejects.toThrow("Invalid task");
 });
 it("accepts another member as history actor only for their own completion or cancellation",async()=>{
- const delegate="33333333-3333-4333-8333-333333333333";const {can_edit:_,...base}=task;const snapshot={...base,assignee_id:delegate,status:"done",completed_at:task.created_at};const row={revision:1,actor_id:delegate,operation:"completed",created_at:task.created_at,snapshot};const history={schema_version:1,task_id:task.id,current_revision:1,state:"active",items:[row],next_cursor:null};const fetch=vi.fn().mockResolvedValueOnce(response(history)).mockResolvedValueOnce(response({...history,items:[{...row,operation:"delegated"}]})).mockResolvedValueOnce(response({...history,items:[{...row,snapshot:{...snapshot,assignee_id:null}}]}));vi.stubGlobal("fetch",fetch);
- expect((await taskHistory(task,0,"synthetic",signal())).items[0].actor_id).toBe(delegate);await expect(taskHistory(task,0,"synthetic",signal())).rejects.toThrow("Invalid task");await expect(taskHistory(task,0,"synthetic",signal())).rejects.toThrow("Invalid task");
+ const delegate="33333333-3333-4333-8333-333333333333";const shared={...task,scope:"household_shared" as const};const {can_edit:_,...base}=shared;const snapshot={...base,assignee_id:delegate,status:"done",completed_at:task.created_at};const row={revision:1,actor_id:delegate,operation:"completed",created_at:task.created_at,snapshot};const history={schema_version:1,task_id:task.id,current_revision:1,state:"active",items:[row],next_cursor:null};const fetch=vi.fn().mockResolvedValueOnce(response(history)).mockResolvedValueOnce(response({...history,items:[{...row,operation:"delegated"}]})).mockResolvedValueOnce(response({...history,items:[{...row,snapshot:{...snapshot,assignee_id:null}}]}));vi.stubGlobal("fetch",fetch);
+ expect((await taskHistory(shared,0,"synthetic",signal())).items[0].actor_id).toBe(delegate);await expect(taskHistory(shared,0,"synthetic",signal())).rejects.toThrow("Invalid task");await expect(taskHistory(shared,0,"synthetic",signal())).rejects.toThrow("Invalid task");
 });
 it("propagates aborts with no retry",async()=>{const fetch=vi.fn().mockRejectedValue(new DOMException("Aborted","AbortError"));vi.stubGlobal("fetch",fetch);await expect(listTasks(filters,"synthetic",signal())).rejects.toMatchObject({name:"AbortError"});expect(fetch).toHaveBeenCalledTimes(1);});
 it("delegates with an owner-bound request and rejects a different assignment",async()=>{
- const member="33333333-3333-4333-8333-333333333333";const fetch=vi.fn().mockResolvedValueOnce(response({...task,assignee_id:member,revision:task.revision+1})).mockResolvedValueOnce(response({...task,assignee_id:null})).mockResolvedValueOnce(response({...task,assignee_id:null}));vi.stubGlobal("fetch",fetch);
- expect(await delegateTask(task,member,"synthetic",signal())).toMatchObject({assignee_id:member});expect(fetch.mock.calls[0][0]).toBe(`/api/v1/tasks/${task.id}/delegate`);expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:task.scope,assignee_id:member});
- expect(await delegateTask(task,task.owner_id,"synthetic",signal())).toMatchObject({assignee_id:null});await expect(delegateTask(task,member,"synthetic",signal())).rejects.toThrow("Invalid task");
+ const shared={...task,scope:"household_shared" as const};
+ const member="33333333-3333-4333-8333-333333333333";const fetch=vi.fn().mockResolvedValueOnce(response({...shared,assignee_id:member,revision:shared.revision+1})).mockResolvedValueOnce(response({...shared,assignee_id:null})).mockResolvedValueOnce(response({...shared,assignee_id:null}));vi.stubGlobal("fetch",fetch);
+ expect(await delegateTask(shared,member,"synthetic",signal())).toMatchObject({assignee_id:member});expect(fetch.mock.calls[0][0]).toBe(`/api/v1/tasks/${shared.id}/delegate`);expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:shared.scope,assignee_id:member});
+ expect(await delegateTask(shared,shared.owner_id,"synthetic",signal())).toMatchObject({assignee_id:null});await expect(delegateTask(shared,member,"synthetic",signal())).rejects.toThrow("Invalid task");
 });
 it("accepts only a bounded recipient directory for the requested scope",async()=>{
  const page={schema_version:1,scope:"household_shared",items:[{id:"33333333-3333-4333-8333-333333333333",display_name:"Synthetic member"}]};vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(response(page)).mockResolvedValueOnce(response({...page,scope:"member_a_private"})).mockResolvedValueOnce(response({...page,items:[{id:"bad",display_name:"x"}]})));
  expect(await listRecipients("household_shared","synthetic",signal())).toHaveLength(1);await expect(listRecipients("household_shared","synthetic",signal())).rejects.toThrow("Invalid task");await expect(listRecipients("household_shared","synthetic",signal())).rejects.toThrow("Invalid task");
+});
+it("lets only a household_shared task name a member other than its owner",()=>{
+ const other="44444444-4444-4444-8444-444444444444";
+ expect(parseTask({...task,scope:"household_shared",assignee_id:other})).toMatchObject({assignee_id:other});
+ expect(parseTask({...task,assignee_id:task.owner_id})).toMatchObject({assignee_id:task.owner_id});
+ expect(()=>parseTask({...task,scope:"member_a_private",assignee_id:other})).toThrow("Invalid task response");
+});
+it("words the assignment without calling a delegate the record owner",()=>{
+ const other="44444444-4444-4444-8444-444444444444";
+ expect(assigneeText({owner_id:task.owner_id,assignee_id:null},other)).toBe("Assignment unknown.");
+ expect(assigneeText({owner_id:task.owner_id,assignee_id:task.owner_id},other)).toBe("Assigned to record owner.");
+ expect(assigneeText({owner_id:task.owner_id,assignee_id:other},other)).toBe("Assigned to you.");
+ expect(assigneeText({owner_id:task.owner_id,assignee_id:other},task.owner_id)).toBe("Assigned to another member.");
 });

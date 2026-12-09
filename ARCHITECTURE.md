@@ -36,7 +36,7 @@ Two local tables retain bounded full calendar windows and sealed revisions. Opti
 
 ## Recurring routines — spec 055
 
-Finite daily/weekly IANA plans, sealed routine history and unique local-date receipts extend existing tasks/private reminders. The optional local worker holds current owner/grant/routine authority while committing task/history/reminder/cursor/receipt and metadata system audit atomically. No provider effect, new executor platform or independent completion store. The data-network-only worker profile remains opt-in. [Contract](docs/RECURRING_ROUTINES.md).
+Finite daily/weekly/monthly IANA plans with exception dates, sealed routine history and unique local-date receipts extend existing tasks/private reminders. The optional local worker holds current owner/grant/routine authority while committing task/history/reminder/cursor/receipt and metadata system audit atomically. No provider effect, new executor platform or independent completion store. The data-network-only worker profile remains opt-in. [Contract](docs/RECURRING_ROUTINES.md).
 
 ## Invoice field review — spec 056
 
