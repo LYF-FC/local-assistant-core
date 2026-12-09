@@ -431,7 +431,7 @@ def test_a_removed_holiday_no_longer_skips(auth_client, auth_store, clock):
 # ---- Migration ------------------------------------------------------------------------------------
 
 
-def test_migration_0045_renders_upgrade_and_downgrade_sql():
+def test_migration_0046_renders_upgrade_and_downgrade_sql():
     """Offline rendering only; applying it is covered by the PostgreSQL suites."""
     backend = Path(__file__).resolve().parents[1]
 
@@ -442,7 +442,7 @@ def test_migration_0045_renders_upgrade_and_downgrade_sql():
         getattr(command, direction)(config, revisions, sql=True)
         return output.getvalue()
 
-    older, newer = "0044_worker_heartbeats", "0045_routine_holidays"
+    older, newer = "0045_capacity_observations", "0046_routine_holidays"
     up = render("upgrade", f"{older}:{newer}")
     assert "CREATE TABLE public.routine_holidays" in up and "outcome='holiday'" in up
     assert "pg_advisory_xact_lock" in up and ">= 64" in up

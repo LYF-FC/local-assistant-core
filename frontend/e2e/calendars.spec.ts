@@ -226,6 +226,20 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
   await expect(region.getByRole('status')).toContainText('Worker status hidden');await expect(list).toHaveCount(0);
  });
+ test('capacity status loads on request, words each state and clears when hidden',async({page})=>{
+  await enter(page);const region=panel(page).getByRole('region',{name:'Capacity status',exact:true}),list=region.getByRole('list',{name:'Capacity samples',exact:true}),button=region.getByRole('button',{name:'Load capacity status',exact:true});
+  await expect(list).toHaveCount(0);
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/v1/operations/capacity-status'));await button.click();const result=await response;
+  expect(result.status()).toBe(200);expect(result.headers()['cache-control']).toBe('no-store');
+  const body=await result.json();expect(Object.keys(body).sort()).toEqual(['actor_id','categories','checked_at','clock_skew_seconds','fresh_within_seconds','schema_version','scope','valid_until']);
+  // The browser stack has no capacity writer.
+  expect(body.categories.map((c:{state:string})=>c.state)).toEqual(['not_observed','not_observed']);
+  await expect(list).toContainText('Disk headroom (recorded bytes): Not observed. No sample has been recorded.');await expect(region).toContainText('This is not alerting');
+  await page.route('**/api/v1/operations/capacity-status',async route=>{const real=await route.fetch(),value=await real.json(),at=(s:number)=>new Date(Date.parse(value.checked_at)-s*1000).toISOString();value.categories[0]={key:'database_storage',state:'observed',recorded_at:at(20),value_bytes:4096,age_seconds:20};value.categories[1]={key:'disk_headroom',state:'stale',recorded_at:at(172800),value_bytes:1024,age_seconds:172800};await route.fulfill({json:value});});
+  await button.click();await expect(list).toContainText('Database storage (recorded bytes): Observed. 4096 bytes, recorded 20 seconds before the check');await expect(list).toContainText('Disk headroom (recorded bytes): Stale. 1024 bytes, recorded 172800 seconds before the check');await page.unroute('**/api/v1/operations/capacity-status');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(region.getByRole('status')).toContainText('Capacity status hidden');await expect(list).toHaveCount(0);
+ });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);
   await page.route('**/api/v1/operations/read',async route=>{const response=await route.fetch(),body=await response.json();body.actor_id='99999999-9999-4999-8999-999999999999';await route.fulfill({json:body});});await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(overviewStatus(page)).toContainText('unavailable or invalid');await expect(panel(page).getByRole('region',{name:'Service observations',exact:true})).toHaveCount(0);await page.unroute('**/api/v1/operations/read');
@@ -234,7 +248,7 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   expect((await post(page,csrf,'/api/v1/auth/logout',{})).status).toBe(200);await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();await expect(panel(page)).toHaveCount(0);
  });
  test('finance membership alone exposes no operations view and server denies access',async({page})=>{
-  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/recovery-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/worker-status',{scope:'technical_admin'})).status).toBe(403);
+  const csrf=await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);expect((await post(page,csrf,'/api/v1/operations/read',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/work-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/recovery-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/worker-status',{scope:'technical_admin'})).status).toBe(403);expect((await post(page,csrf,'/api/v1/operations/capacity-status',{scope:'technical_admin'})).status).toBe(403);
  });
 });
 

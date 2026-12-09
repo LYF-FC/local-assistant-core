@@ -27,7 +27,7 @@ test("yearly preview selects months and days, and holiday dates are added and re
  const result=page.getByRole("region",{name:"Routine plan preview",exact:true});await expect(result).toContainText("1 eligible dates");await expect(result.locator("ol")).toContainText(`${year}-02-28`);
  await page.getByLabel("February",{exact:true}).uncheck();await expect(result).toHaveCount(0);
  const day=`${year}-02-28`,holidays=page.getByRole("region",{name:"Holiday dates",exact:true}),declared=holidays.getByRole("list",{name:"Declared holiday dates",exact:true});
- await holidays.getByRole("button",{name:"Load holiday dates",exact:true}).click();await expect(declared).toBeVisible();
+ await holidays.getByRole("button",{name:"Load holiday dates",exact:true}).click();await expect(holidays.getByText(/^\d+ of 64 holiday dates\.$/)).toBeVisible();
  await holidays.getByLabel("Holiday date",{exact:true}).fill(day);await holidays.getByRole("button",{name:"Add holiday date",exact:true}).click();await expect(declared).toContainText(day);
  await holidays.getByRole("button",{name:`Remove holiday ${day}`,exact:true}).click();await expect(declared).not.toContainText(day);
 });

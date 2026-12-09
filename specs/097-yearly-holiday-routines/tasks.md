@@ -3,7 +3,7 @@
 ## Plan
 
 - `routine_contracts.py`: `frequency` gains `yearly`; `months` field and validator; cross-validation as in spec.md; `eligible()` gets the yearly branch. No other change to resolve, preview or the plan format.
-- `models.py`: `RoutineHoliday`; `ck_routine_outcome` gains `holiday`. Migration `0045_routine_holidays` mirrors both and adds the cap trigger; `runtime_role.py` grants the three privileges.
+- `models.py`: `RoutineHoliday`; `ck_routine_outcome` gains `holiday`. Migration `0046_routine_holidays` mirrors both and adds the cap trigger; `runtime_role.py` grants the three privileges.
 - New `routine_holidays.py` (service and request models) and three routes appended to `routine_routes.py`, so the shared `routines.py` is untouched.
 - `routine_worker.py process()`: load the scope's holiday dates once per pass and make `holiday` the first outcome test.
 - Browser: `routines-api.ts` (types, `months` parsing, `holiday` receipt, holiday list calls), `RoutinesPanel.tsx` (yearly option, month checkboxes, holiday section), and the `holiday` outcome accepted in `calendars-api.ts` and labelled in `daily-overview.ts` so a holiday receipt cannot make the briefing unreadable.

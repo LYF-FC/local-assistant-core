@@ -35,10 +35,14 @@ docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -
 # Spec 084: observations are timed by the database and must survive a restore unchanged.
 docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "INSERT INTO worker_heartbeats (worker,last_heartbeat_at) VALUES ('routine_worker','2026-01-02T03:04:05Z');"
 docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "INSERT INTO recovery_observations (id,kind,outcome) VALUES ('99999999-9999-4999-8999-000000000841','backup_recorded','succeeded'), ('99999999-9999-4999-8999-000000000842','restore_recorded','failed');"
+docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "ALTER TABLE capacity_observations DISABLE TRIGGER butler_capacity_observations_clock; INSERT INTO capacity_observations (category,recorded_at,value_bytes) VALUES ('disk_headroom','2026-01-02T03:04:05Z',4096); ALTER TABLE capacity_observations ENABLE TRIGGER butler_capacity_observations_clock;"
 # Synthetic interrupted delivery: backup/restore must preserve the queue state.
 docker exec -i "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users (id,slug,display_name,is_active,created_at,updated_at)
 VALUES ('22222222-2222-4222-8222-222222222222','synthetic-queue-restore','Synthetic',true,now(),now());
+-- Spec 097: a declared holiday date must survive the restore with its scope and creator.
+INSERT INTO routine_holidays (id,scope_key,holiday_date,created_by,created_at)
+VALUES ('99999999-9999-4999-8999-000000000971','household_shared','2026-12-25','22222222-2222-4222-8222-222222222222',now());
 INSERT INTO approvals (id,scope_key,action_type,status,requested_by,request_payload,payload_hash,policy_version,expires_at,requested_at)
 VALUES ('33333333-3333-4333-8333-333333333333','technical_admin','validation.noop','pending','22222222-2222-4222-8222-222222222222','{}',repeat('a',64),'v0.1-record-only-1',now()+interval '15 minutes',now());
 UPDATE approvals SET status='approved',approved_by='22222222-2222-4222-8222-222222222222',resolved_at=now() WHERE id='33333333-3333-4333-8333-333333333333';
@@ -282,7 +286,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0045_routine_holidays ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0046_routine_holidays ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.
@@ -291,6 +295,8 @@ RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -At
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT result_status FROM audit_events WHERE event_type='recovery.sentinel'")" == success ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT string_agg(kind || ':' || outcome, ',' ORDER BY kind) FROM recovery_observations WHERE id::text LIKE '99999999-9999-4999-8999-00000000084%'")" == backup_recorded:succeeded,restore_recorded:failed ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT worker FROM worker_heartbeats WHERE last_heartbeat_at='2026-01-02T03:04:05Z'")" == routine_worker ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT category || ':' || value_bytes FROM capacity_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == disk_headroom:4096 ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT scope_key || ':' || holiday_date FROM routine_holidays WHERE id='99999999-9999-4999-8999-000000000971'")" == household_shared:2026-12-25 ]]
 for statement in "UPDATE recovery_observations SET outcome='succeeded'" "INSERT INTO recovery_observations (id,kind,outcome,recorded_at) VALUES ('99999999-9999-4999-8999-000000000843','backup_recorded','succeeded',now()-interval '1 day')"; do
   if docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -v ON_ERROR_STOP=1 -c "$statement" >/dev/null 2>&1; then
     echo "Restored recovery observation guard did not reject a write" >&2
@@ -345,6 +351,14 @@ SQL
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'worker_heartbeats', 'INSERT')")" == t ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'worker_heartbeats', 'UPDATE')")" == t ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'worker_heartbeats', 'DELETE,TRUNCATE')")" == f ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'capacity_observations', 'SELECT')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'capacity_observations', 'INSERT')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'capacity_observations', 'UPDATE')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'capacity_observations', 'DELETE,TRUNCATE')")" == f ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'routine_holidays', 'SELECT')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'routine_holidays', 'INSERT')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'routine_holidays', 'DELETE')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'routine_holidays', 'UPDATE,TRUNCATE')")" == f ]]
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python -m app.work_storage --environment test --workspace synthetic-work-restore)
 BUTLER_CI_WORK_RESTORE_ROLE=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT 'butler_work_' || oid::text || '_88888888888848888888888888888888' FROM pg_database WHERE datname=current_database()")
 [[ "$BUTLER_CI_WORK_RESTORE_ROLE" =~ ^butler_work_[0-9]+_88888888888848888888888888888888$ && "$BUTLER_CI_WORK_SOURCE_ROLE" != "$BUTLER_CI_WORK_RESTORE_ROLE" ]]

@@ -28,7 +28,7 @@ Extend the finite routine rules of [spec 055](../055-recurring-routines/spec.md)
 
 ## Persistence
 
-Migration `0045_routine_holidays` adds table `routine_holidays` (scope key, date, creator, creation time; unique per scope and date; scope check), a trigger capping a scope at 64 rows under an advisory lock, and widens the receipt outcome check with `holiday` (no task). The runtime role is granted SELECT, INSERT and DELETE on the new table only (no UPDATE, no TRUNCATE). That grant is a new database authority and needs the owner's approval before merge; see convergence. Downgrade drops the table and restores the old outcome check, which the database refuses while any `holiday` receipt exists.
+Migration `0046_routine_holidays` adds table `routine_holidays` (scope key, date, creator, creation time; unique per scope and date; scope check), a trigger capping a scope at 64 rows under an advisory lock, and widens the receipt outcome check with `holiday` (no task). The runtime role is granted SELECT, INSERT and DELETE on the new table only (no UPDATE, no TRUNCATE). That grant is a new database authority and needs the owner's approval before merge; see convergence. Downgrade drops the table and restores the old outcome check, which the database refuses while any `holiday` receipt exists.
 
 ## Not in scope
 

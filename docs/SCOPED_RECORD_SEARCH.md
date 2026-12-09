@@ -8,7 +8,7 @@ Results are grouped by library, at most25 per library page, with independent exp
 
 Only the selected granted scope is searched. Shared records can belong to another member and remain read-only; private records must belong to the current actor. Finance, approvals (pending spec 088) and other libraries are outside this view. Technical administration alone grants no supported search scope. Original pending-approval/unified inbox and broader search requirements remain retained.
 
-## Memory and Work notes — spec091 branch engineering, not merged
+## Memory and Work notes — spec091, merged PR #121
 
 [Spec091](../specs/091-all-library-search/spec.md) adds two literal-search operations to the same view. It is still not semantic or model search.
 

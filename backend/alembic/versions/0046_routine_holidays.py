@@ -13,8 +13,8 @@ and so deletes every declared holiday.
 
 from alembic import op
 
-revision = "0045_routine_holidays"
-down_revision = "0044_worker_heartbeats"
+revision = "0046_routine_holidays"
+down_revision = "0045_capacity_observations"
 branch_labels = None
 depends_on = None
 
@@ -23,7 +23,7 @@ OUTCOME_0027 = (
     "OR (outcome='missed' AND task_id IS NULL AND due_at IS NOT NULL) "
     "OR (outcome='dst_gap' AND task_id IS NULL AND due_at IS NULL)"
 )
-OUTCOME_0045 = OUTCOME_0027 + " OR (outcome='holiday' AND task_id IS NULL)"
+OUTCOME_0046 = OUTCOME_0027 + " OR (outcome='holiday' AND task_id IS NULL)"
 
 TABLE = """
 CREATE TABLE public.routine_holidays (
@@ -60,7 +60,7 @@ def replace_outcome(check):
 
 def upgrade():
     op.execute(TABLE)
-    replace_outcome(OUTCOME_0045)
+    replace_outcome(OUTCOME_0046)
 
 
 def downgrade():

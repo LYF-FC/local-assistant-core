@@ -175,6 +175,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 096: a recorder overwrites the latest sample per category; nothing deletes rows.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.capacity_observations TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 097: members declare and remove holiday dates; rows are never updated or truncated.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, DELETE ON public.routine_holidays TO {}").format(

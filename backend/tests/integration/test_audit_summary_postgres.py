@@ -49,6 +49,8 @@ CASES = [
     ("operations.recovery_status", "success", "operations_read", "success"),
     # Spec 095 (migration 0044).
     ("operations.worker_status", "success", "operations_read", "success"),
+    # Spec 096 (migration 0045).
+    ("operations.capacity_status", "success", "operations_read", "success"),
     ("auth.scope_read", "success", "other_security", "success"),
     ("auth.brand_new_event", "success", "other_security", "success"),
     ("operations.brand_new_event", "success", "other_security", "success"),
