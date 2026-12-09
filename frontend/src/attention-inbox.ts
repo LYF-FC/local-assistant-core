@@ -13,7 +13,7 @@ import { listTasks, TaskError, taskScopes, type TaskScope } from "./tasks-api";
 export const SOURCES = ["approvals", "filing_failed", "filing_unknown", "notifications_failed", "notifications_unknown", "documents", "reminders", "tasks"] as const;
 export type SourceKey = (typeof SOURCES)[number];
 export type Kind = "approval" | "filing" | "notification" | "document" | "reminder" | "task";
-export type Open = { type: "source"; target: SourceTarget } | { type: "destination"; destination: Destination } | { type: "document"; target: DocumentIdentity } | { type: "reminder"; scope: TaskScope; task_id: string };
+export type Open = { type: "source"; target: SourceTarget } | { type: "destination"; destination: Destination } | { type: "document"; target: DocumentIdentity } | { type: "reminder"; scope: TaskScope; task_id: string } | { type: "approval"; scope: TaskScope; id: string };
 export type Card = {
   key: string; kind: Kind; id: string; scope: TaskScope; revision: number;
   title: string; status: string; labels: string[]; evidence: string[]; uncertainty: string[];
@@ -25,8 +25,6 @@ export class InboxDenied extends Error {
   constructor(public status: number) { super("Inbox access is no longer available. Refresh your session before retrying."); }
 }
 export const VIEW_LIFETIME_MS = 60_000;
-const NO_APPROVAL_SCREEN = "No approvals screen is available in this release; this card cannot be opened or acted on here.";
-
 function statusOf(error: unknown): number | null {
   return error instanceof AttentionError || error instanceof TaskError || error instanceof DocumentError || error instanceof ReminderError ? error.status : null;
 }
@@ -42,7 +40,7 @@ function approvalCards(page: ApprovalPage, scope: TaskScope): Card[] {
     labels: [row.requested_by_you ? "Requested by you" : "Requested by another member of this scope"],
     evidence: [`Requested ${row.requested_at}`, `Expires ${row.expires_at}`],
     uncertainty: ["The stored status is read-only here and may change before it is opened elsewhere."],
-    openNote: NO_APPROVAL_SCREEN, expiresAt: row.expires_at,
+    open: { type: "approval", scope, id: row.id }, expiresAt: row.expires_at,
   }));
 }
 

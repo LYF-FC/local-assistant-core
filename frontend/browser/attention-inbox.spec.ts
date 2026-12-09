@@ -33,7 +33,7 @@ const panel = (page: Page) => page.getByRole("region", { name: "Attention inbox"
 const refresh = (page: Page) => panel(page).getByRole("button", { name: "Refresh inbox", exact: true }).click();
 async function open(page: Page) { await page.goto("/test-harness/inbox.html"); }
 
-test("reads nothing until refresh, then composes eight read-only queries without approval controls", async ({ page }) => {
+test("reads nothing until refresh, then composes eight read-only queries without approval decision controls", async ({ page }) => {
   const { calls, other } = await mock(page);
   await open(page);
   await expect(panel(page).getByRole("status").first()).toContainText("Nothing is read until you do.");
@@ -48,8 +48,9 @@ test("reads nothing until refresh, then composes eight read-only queries without
   await expect(approvals).toContainText("Requested by you");
   await expect(approvals).toContainText("Requested by another member of this scope");
   await expect(approvals).toContainText("Awaiting a decision");
-  await expect(approvals).toContainText("No approvals screen is available in this release");
-  await expect(approvals.getByRole("button")).toHaveCount(0);
+  await expect(approvals).toContainText("Open one in the Approvals screen");
+  await expect(approvals.getByRole("button")).toHaveCount(2);
+  await expect(approvals.getByRole("button", { name: "Open in Approvals", exact: true })).toHaveCount(2);
   await expect(panel(page)).not.toContainText(SECRET);
   await expect(panel(page)).not.toContainText("payload_hash");
   await expect(panel(page).getByRole("region", { name: "Failures: filing", exact: true })).toContainText("Filing failed");
