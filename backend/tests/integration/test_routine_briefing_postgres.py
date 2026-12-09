@@ -78,7 +78,9 @@ def test_runtime_briefing_locks_routines_first_audits_and_hides_them_from_a_memb
     with admin() as db:
         audit = db.scalars(
             select(AuditEvent)
-            .where(AuditEvent.event_type == "calendar.briefing", AuditEvent.actor_id == uid)
+            .where(
+                AuditEvent.event_type == "calendar.briefing", AuditEvent.initiator_id == str(uid)
+            )
             .order_by(AuditEvent.occurred_at.desc())
         ).first()
         assert audit.metadata_json["routines"][0]["id"] == row["id"]
