@@ -66,6 +66,21 @@ export async function taskAction(task: ActiveTask, operation: "read" | "correct"
   if (result.id !== task.id || result.scope !== task.scope || result.owner_id !== task.owner_id || (operation !== "read" && result.revision !== task.revision + 1) || (operation === "forget" ? result.state !== "forgotten" : result.state !== "active")) invalid();
   return result;
 }
+export type Recipient = { id: string; display_name: string };
+export async function listRecipients(scope: TaskScope, csrf: string, signal: AbortSignal): Promise<Recipient[]> {
+  const v = await request("/recipients", { scope }, csrf, signal);
+  if (!object(v) || v.schema_version !== 1 || v.scope !== scope || !Array.isArray(v.items) || v.items.length > 50) invalid();
+  return v.items.map((item: unknown) => {
+    if (!object(item) || !uuid(item.id) || !text(item.display_name, 128) || !item.display_name.trim()) invalid();
+    return { id: item.id, display_name: item.display_name };
+  });
+}
+// Naming the owner unassigns. A repeated assignment keeps the revision.
+export async function delegateTask(task: ActiveTask, assigneeId: string, csrf: string, signal: AbortSignal): Promise<Task> {
+  const result = parseTask(await request(`/${task.id}/delegate`, { scope: task.scope, assignee_id: assigneeId }, csrf, signal));
+  if (result.id !== task.id || result.scope !== task.scope || result.owner_id !== task.owner_id || result.state !== "active" || result.revision < task.revision || result.assignee_id !== (assigneeId === task.owner_id ? null : assigneeId)) invalid();
+  return result;
+}
 export async function taskHistory(task: ActiveTask, after: number, csrf: string, signal: AbortSignal): Promise<TaskHistory> {
   const v = await request(`/${task.id}/history`, { scope: task.scope, after }, csrf, signal);
   if (!object(v) || v.schema_version !== 1 || v.task_id !== task.id || !integer(v.current_revision) || !["active", "forgotten"].includes(v.state as string) || !Array.isArray(v.items) || v.items.length > 25 || !(v.next_cursor === null || integer(v.next_cursor))) invalid();

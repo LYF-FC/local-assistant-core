@@ -335,6 +335,7 @@ group(
         ("POST", "/{identifier}/export", swept("routines", "export_one")),
         ("POST", "/{identifier}/occurrences", swept("routines", "by_id:occurrences")),
         ("POST", "/{identifier}/correct", swept("routines", "mutation:correct")),
+        ("POST", "/{identifier}/delegate", swept("routines", "mutation:delegate")),
         ("POST", "/{identifier}/action", swept("routines", "mutation:pause")),
         (
             "POST",
@@ -376,6 +377,14 @@ group(
         ("POST", "/{identifier}/transition", swept("tasks", "mutation:transition")),
         ("POST", "/{identifier}/forget", swept("tasks", "mutation:forget")),
         ("POST", "/{identifier}/delegate", swept("tasks", "mutation:delegate")),
+        (
+            "POST",
+            "/recipients",
+            excluded(
+                "a name directory of shared-scope holders for delegation; reads no stored record "
+                "and is covered by test_routine_delegation.py"
+            ),
+        ),
     ],
 )
 

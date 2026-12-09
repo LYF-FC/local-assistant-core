@@ -20,7 +20,7 @@ The owner of an open shared manual task can hand it to another household member.
 
 ## Out of scope
 
-Delegation screen, routine-level delegation, expiry/revocation/offboarding lifecycle (REV-02), notifications to the delegate, calendar writes and external delivery.
+Delegation screen and routine-level delegation (both added by spec 094), expiry/revocation/offboarding lifecycle (REV-02), notifications to the delegate, calendar writes and external delivery.
 
 ## Acceptance
 

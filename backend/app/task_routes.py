@@ -44,6 +44,11 @@ def export(body: tasks.Export, request: Request, db: Annotated[Session, Depends(
     return response
 
 
+@router.post("/recipients")
+def recipients(body: tasks.Read, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: tasks.recipients(db, token, csrf, body))
+
+
 @router.post("/{identifier}/read")
 def read(
     identifier: UUID, body: tasks.Read, request: Request, db: Annotated[Session, Depends(get_db)]

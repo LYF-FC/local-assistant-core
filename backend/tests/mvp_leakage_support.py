@@ -392,6 +392,9 @@ class Adapter:
 class Tasks(Adapter):
     name = "tasks"
     mutations = ("correct", "transition", "forget", "delegate")
+    # A holder of the shared scope may read a shared task but never delegate it: the request names
+    # the owner, a real recipient for anyone else, so a missing owner check would change the task.
+    shared_mutations = (("delegate", 403),)
     page_size = 26  # the page limit is 25
 
     def create(self, actor, scope, label):
@@ -593,7 +596,8 @@ class Finance(Adapter):
 
 class Routines(Adapter):
     name = "routines"
-    mutations = ("correct", "pause", "forget")
+    mutations = ("correct", "pause", "forget", "delegate")
+    shared_mutations = (("delegate", 403),)  # as for Tasks: the owner is a real recipient to a peer
     extra_by_id = ("occurrences",)
 
     def occurrences(self, caller, rec):
@@ -642,6 +646,8 @@ class Routines(Adapter):
         if name == "correct":
             body = self.values(rec.scope, "hijack", title="Synthetic hijacked title")
             return self._post(caller, rec, "correct", **body, expected_revision=revision)
+        if name == "delegate":
+            return self._post(caller, rec, "delegate", delegate_id=rec.row["owner_id"])
         action = "pause" if name == "pause" else "forget"
         return self._post(caller, rec, "action", expected_revision=revision, action=action)
 

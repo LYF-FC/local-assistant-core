@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app import routine_contracts as contract
 from app import routines
 from app.auth_routes import get_db
-from app.manual_tasks import Scoped
+from app.manual_tasks import RoutineDelegate, Scoped
 from app.task_routes import execute
 
 router = APIRouter(prefix="/api/v1/routines", tags=["recurring routines"])
@@ -60,6 +60,20 @@ def action(
         db,
         request,
         lambda token, csrf: routines.operate(db, token, csrf, identifier, body, "action"),
+    )
+
+
+@router.post("/{identifier}/delegate")
+def delegate(
+    identifier: UUID,
+    body: RoutineDelegate,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db,
+        request,
+        lambda token, csrf: routines.operate(db, token, csrf, identifier, body, "delegate"),
     )
 
 

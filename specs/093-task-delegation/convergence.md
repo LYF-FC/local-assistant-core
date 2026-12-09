@@ -16,7 +16,7 @@ Sensitivity: mutating the history seal to accept the assignee for any operation,
 
 ## Known gaps and notes
 
-- No delegation screen and no delegate-side control; delegation and the delegate's closure are API-only.
+- No delegation screen and no delegate-side control in this slice; delegation and the delegate's closure are API-only here. Spec 094 adds the screens and routine-level delegation.
 - No routine-level delegation, no notification to the delegate, no expiry or offboarding lifecycle (REV-02).
 - The leakage sweep delegates to the owner (self-unassign), so it proves denial to non-owners but does not assign to another member; the delegation tests do.
 - For a forgotten task the history parser cannot check the assignee (the snapshot is gone), so it accepts any actor for a completion or cancellation row.

@@ -1173,12 +1173,21 @@ class Routine(Base):
             "(state='active' AND data IS NOT NULL AND next_at IS NOT NULL) OR (state IN ('paused','finished','blocked') AND data IS NOT NULL AND next_at IS NULL) OR (state='forgotten' AND data IS NULL AND next_at IS NULL)",
             name="ck_routine_content",
         ),
+        CheckConstraint(
+            "delegate_id IS NULL OR scope_key='household_shared'", name="ck_routine_delegate_scope"
+        ),
+        CheckConstraint(
+            "delegate_id IS NULL OR state<>'forgotten'", name="ck_routine_delegate_state"
+        ),
         Index("ix_routine_due", "state", "next_at", "id"),
         Index("ix_routine_scope_owner", "scope_key", "owner_id", "id"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    delegate_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id")
     )
     scope_key: Mapped[str] = mapped_column(String(96), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
