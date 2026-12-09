@@ -2,16 +2,33 @@
 
 import itertools
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from uuid import uuid5
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy.orm import aliased
 
 from app import calendar_codes as codes
 from app import calendar_contracts as contract
 from app import calendar_recurrence as rec
-from app import calendar_sync, calendar_view, identity, manual_tasks
-from app.models import CalendarRevision, CalendarSource, ManualTask, MemoryRecord
+from app import calendar_sync, calendar_view, documents, identity, manual_tasks, routines
+from app.models import (
+    CalendarRevision,
+    CalendarSource,
+    DocumentRecord,
+    FilingExecution,
+    ManualTask,
+    MemoryRecord,
+    NotificationDelivery,
+    Routine,
+    TaskReminder,
+)
+
+NEEDS_PER_RULE = 25
+NEEDS_NOTICE = (
+    " Needs candidates are unconfirmed and come only from existing records; missing, unknown or"
+    " stale coverage never produces one, and an empty list does not mean nothing is needed."
+)
 
 
 def visible(model, user, scope):
@@ -348,6 +365,101 @@ def listing(db, token, csrf, body):
     )
 
 
+def _candidate(rule, *sources):
+    return {
+        "code": f"{rule}:{sources[0][1]}",
+        "rule": rule,
+        "label": "candidate",
+        "confirmed": False,
+        "sources": [{"type": kind, "id": str(identifier)} for kind, identifier in sources],
+    }
+
+
+def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
+    """Spec 090: positive records only, identifiers only. Calendar coverage is never an input.
+
+    The reads take no row locks: only identifiers leave, and locking routines after tasks
+    would invert the routine lifecycle's lock order.
+    """
+    due = [
+        _candidate("task_due", ("manual_task", r.id))
+        for r in tasks[:NEEDS_PER_RULE]
+        if identity.aware(r.due_at) >= start  # the task query already ends at the horizon
+    ]
+    ending = []
+    for identifier, data in db.execute(
+        select(Routine.id, Routine.data)
+        .where(*routines.visible(user, scope), Routine.state.in_(("active", "finished")))
+        .order_by(Routine.id)
+    ):
+        try:
+            ends_on = date.fromisoformat(data["values"]["ends_on"])
+        except (ValueError, KeyError, TypeError):
+            continue  # an unreadable plan is not evidence
+        if first_day <= ends_on <= last_day:
+            ending.append(_candidate("routine_window_ending", ("routine", identifier)))
+    unreviewed = [
+        _candidate("document_review", ("document", identifier))
+        for identifier in db.scalars(
+            select(DocumentRecord.id)
+            .where(
+                *documents.visible(user, scope),
+                # A viewer cannot review another member's document.
+                DocumentRecord.owner_id == user.id,
+                DocumentRecord.state == "active",
+                DocumentRecord.reviewed.is_(False),
+            )
+            .order_by(DocumentRecord.id)
+            .limit(NEEDS_PER_RULE + 1)
+        )
+    ]
+    # Document review, filing and notification records are the viewer's own, also in the shared scope.
+    later = aliased(FilingExecution)
+    filings = [
+        _candidate("filing_failed", ("filing_execution", identifier), ("document", document))
+        for identifier, document in db.execute(
+            select(FilingExecution.id, FilingExecution.document_id)
+            .join(DocumentRecord, DocumentRecord.id == FilingExecution.document_id)
+            .where(
+                FilingExecution.owner_id == user.id,
+                FilingExecution.scope_key == scope,
+                FilingExecution.state == "failed",
+                FilingExecution.scrubbed_at.is_(None),
+                DocumentRecord.scope_key == scope,
+                DocumentRecord.state == "active",
+                ~exists().where(
+                    later.document_id == FilingExecution.document_id,
+                    later.plan_revision > FilingExecution.plan_revision,
+                ),
+            )
+            .order_by(FilingExecution.id)
+            .limit(NEEDS_PER_RULE + 1)
+        )
+    ]
+    notifications = [
+        _candidate("notification_failed", ("notification_delivery", identifier))
+        for identifier in db.scalars(
+            select(NotificationDelivery.id)
+            .join(TaskReminder, TaskReminder.id == NotificationDelivery.reminder_id)
+            .where(
+                NotificationDelivery.owner_id == user.id,
+                NotificationDelivery.scope_key == scope,
+                NotificationDelivery.state == "failed",
+                TaskReminder.cycle == NotificationDelivery.cycle,
+                TaskReminder.state.in_(("scheduled", "delivered")),
+            )
+            .order_by(NotificationDelivery.id)
+            .limit(NEEDS_PER_RULE + 1)
+        )
+    ]
+    rules = (due, ending, unreviewed, filings, notifications)
+    return {
+        "items": [item for found in rules for item in found[:NEEDS_PER_RULE]],
+        "truncated": len(tasks) > NEEDS_PER_RULE
+        or any(len(found) > NEEDS_PER_RULE for found in rules),
+    }
+
+
 def briefing(db, token, csrf, body):
     current = manual_tasks.authority(db, token, csrf, body.scope, event_prefix="briefing")
     if isinstance(current, identity.Result):
@@ -529,6 +641,13 @@ def briefing(db, token, csrf, body):
             latest_event, latest_end = event, b
     if horizon:
         calendar_view.duplicate_notes(events)
+    needs = (
+        needs_candidates(
+            db, user, body.scope, body.day, body.day + timedelta(days=count - 1), start, tasks
+        )
+        if horizon
+        else None
+    )
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "briefing.session_denied", user=user)
     checked = identity.now_utc()
@@ -544,6 +663,7 @@ def briefing(db, token, csrf, body):
         sources=[{"id": str(r.id), "revision": r.revision} for r in sources[:25]],
         tasks=[{"id": str(r.id), "revision": r.revision} for r in tasks[:25]],
         memories=[{"id": str(r.id), "revision": r.revision} for r in memories[:10]],
+        **({"needs": [item["code"] for item in needs["items"]]} if horizon else {}),
     )
     over_events = max(0, len(events) - 100) + omitted_series
     limits = {
@@ -605,6 +725,8 @@ def briefing(db, token, csrf, body):
             for i in range(count)
         ]
         body_out["cancelled_count"] = cancelled_total
+        body_out["needs_candidates"] = needs
+        body_out["notice"] += NEEDS_NOTICE
     return identity.Result(200, body_out)
 
 

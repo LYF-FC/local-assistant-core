@@ -42,3 +42,25 @@ it("reports unreadable stored items in the source note and the limit notes",()=>
 it("states how many are shown and the lower bound omitted, and falls back to the version 1 booleans",()=>{const limits={sources:{shown:25,truncated:true,omitted_at_least:1},events:{shown:100,truncated:true,omitted_at_least:20},tasks:{shown:0,truncated:false,omitted_at_least:0},memories:{shown:0,truncated:false,omitted_at_least:0},unreadable_items:0};expect(limitNotes({truncated:{},limits} as unknown as Briefing)).toEqual(["Showing 25 calendar sources; at least 1 more exist and are not shown.","Showing 100 calendar occurrences; at least 20 more exist and are not shown."]);expect(limitNotes({truncated:{calendars:false,events:true,tasks:false,memories:false}} as unknown as Briefing)).toEqual(["More events exist than this briefing can show."]);});
 it("marks recurring, changed, multi-day and possible duplicate events without merging them",()=>{expect(eventMarks({recurring:true,exception:"modified",continues:true,days:["a","b"],possible_duplicate_of:["x"]} as unknown as AgendaEvent)).toBe("recurring; changed instance; continues across 2 days; possible duplicate of 1 other event (not merged)");expect(eventMarks({} as AgendaEvent)).toBe("");});
 it("requests the one-day version 2 briefing from the overview",async()=>{const fetch=mock();await loadOverview(session,choice,new AbortController().signal);const call=(fetch.mock.calls as unknown as [string,RequestInit][]).find(([path])=>path.endsWith("/briefing"))!;expect(JSON.parse(call[1].body as string)).toMatchObject({horizon_days:1});});
+
+// ---- Needs candidates (spec 090) -------------------------------------------------------------------
+import { needText } from "./daily-overview";
+import { parseBriefing } from "./calendars-api";
+const docNeed={code:`document_review:${id}`,rule:"document_review" as const,label:"candidate" as const,confirmed:false as const,sources:[{type:"document",id}]};
+const filingNeed={code:`filing_failed:${other}`,rule:"filing_failed" as const,label:"candidate" as const,confirmed:false as const,sources:[{type:"filing_execution",id:other},{type:"document",id}]};
+function withNeeds(needs:unknown){const none={shown:0,truncated:false,omitted_at_least:0};return {...briefing(),schema_version:2,horizon_days:1,cancelled_count:0,days:[{day:choice.day,start_at:"2026-10-25T00:00:00Z",end_at:"2026-10-26T00:00:00Z",events:0}],limits:{sources:none,events:none,tasks:none,memories:none,unreadable_items:0},needs_candidates:needs};}
+const parseNeeds=(needs:unknown)=>parseBriefing(withNeeds(needs),choice.scope,choice.day,choice.timezone);
+it("keeps identifier-only candidates in server order and drops anything else",()=>{const result=parseNeeds({items:[{...docNeed,title:"Private payload"},filingNeed],truncated:true});expect(result.needs_candidates).toEqual({items:[docNeed,filingNeed],truncated:true});});
+it.each([
+ undefined,
+ {items:[docNeed]},
+ {items:[{...docNeed,confirmed:true}],truncated:false},
+ {items:[{...docNeed,label:"confirmed"}],truncated:false},
+ {items:[{...docNeed,rule:"inferred_need"}],truncated:false},
+ {items:[{...docNeed,code:`document_review:${other}`}],truncated:false},
+ {items:[{...docNeed,sources:[]}],truncated:false},
+ {items:[{...docNeed,sources:[{type:"memory",id}]}],truncated:false},
+ {items:[docNeed,docNeed],truncated:false},
+ {items:[{...docNeed,rule:"task_due",code:`task_due:${id}`,sources:[{type:"manual_task",id}]}],truncated:false},
+])("refuses missing or overstated candidates %#",needs=>{expect(()=>parseNeeds(needs)).toThrow();});
+it("words every candidate as unconfirmed with its source references",()=>{expect(needText(docNeed)).toBe(`Candidate, not confirmed: A document is marked as not reviewed. Source: document ${id}.`);expect(needText(filingNeed)).toBe(`Candidate, not confirmed: A filing is recorded as failed. Source: filing execution ${other}, document ${id}.`);});

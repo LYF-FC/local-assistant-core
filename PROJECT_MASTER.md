@@ -175,6 +175,7 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 ### Gate 4 — Calendar and briefing (MVP-02)
 - **Delivered (subset, synthetic):** bounded normalized snapshot reconciliation and day briefing (spec 054, [PR #8](https://github.com/LYF-FC/local-assistant-core/pull/8)); recurrence expansion, a synthetic cursor-based provider-mode sync and a 1–7 day briefing (spec 070, [PR #28](https://github.com/LYF-FC/local-assistant-core/pull/28), merge `b0a5a67`).
 - **Testing evidence:** `test_calendar_*.py`, `test_calendars.py`, `test_calendar_briefing_v2.py`, `integration/test_calendars_postgres.py`, `test_calendar_sync_postgres.py`, `test_calendar_provider_schema_postgres.py`.
+- **Branch engineering (spec 090, [PR #118](https://github.com/LYF-FC/local-assistant-core/pull/118), not merged):** five identifier-only, unconfirmed needs-candidate rules in the scoped briefing (version 2); synthetic evidence only; no migration; no status, gate, verification or acceptance change ([convergence](specs/090-needs-candidates/convergence.md)).
 - **Outstanding:** a real sandbox provider (live read adapter) and provider acceptance; writes need authority, ownership, conflict and ambiguous-write tests first; unified briefing dashboard.
 - **Blockers:** real provider requires a separately approved sandbox account and data-flow declaration. **Next:** calendar connector spike (first spike, see §7).
 
@@ -273,6 +274,7 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 | 081 | Local delivery branch | 7 and MVP-01 (bounded test-folder evidence) |
 | 074 | #39 (specification, docs), #40, #42 and #43 (Phase C), #47, #50, #51, #52, #53 (evidence, docs), #54 (overlap clarification/guards), #67 (docstring/wording, docs), #72 (reviewer handoff, docs) | 11 (the owner's proposed mapping for this reconciliation; not an acceptance of Gate 11) |
 | 089 | #117 (not merged) | 1 |
+| 090 | #118 (not merged) | 4 |
 
 ## 6. Missing acceptance evidence
 
