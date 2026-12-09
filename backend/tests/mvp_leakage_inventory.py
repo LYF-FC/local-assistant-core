@@ -311,6 +311,7 @@ group(
         ("POST", "/work-status", swept("operations", "admin")),
         ("POST", "/recovery-status", swept("operations", "admin")),
         ("POST", "/worker-status", swept("operations", "admin")),
+        ("POST", "/capacity-status", swept("operations", "admin")),
     ],
 )
 group(

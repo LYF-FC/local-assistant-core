@@ -51,3 +51,14 @@ def worker_status(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: operations.worker_status(db, token, csrf, body))
+
+
+@router.post("/capacity-status")
+def capacity_status(
+    body: operations.CapacityStatusRead,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: operations.capacity_status(db, token, csrf, body)
+    )

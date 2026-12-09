@@ -1442,3 +1442,24 @@ class WorkerHeartbeat(Base):
     last_heartbeat_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class CapacityObservation(Base):
+    """Spec 096: latest capacity sample; one row per catalogue category."""
+
+    __tablename__ = "capacity_observations"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('database_storage','disk_headroom')",
+            name="ck_capacity_observation_category",
+        ),
+        CheckConstraint(
+            "value_bytes BETWEEN 0 AND 9007199254740991", name="ck_capacity_observation_value"
+        ),
+    )
+
+    category: Mapped[str] = mapped_column(Text, primary_key=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    value_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)

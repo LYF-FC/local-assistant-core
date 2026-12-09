@@ -8,7 +8,7 @@ A successful authenticated API request and its database transaction were reachab
 
 The software inventory shows the declared API build, running Python version and installed FastAPI/SQLAlchemy/psycopg/Pydantic package metadata. Missing or unsupported metadata is unknown. Installed versions are distinct from latest available, supported stable and approved versions; no approval, license, advisory, compatibility or exception assessment is inferred. Full RND-01 catalogue, model/container/database/host inventory and dated official-source scouting remain required.
 
-Storage/NAS headroom, backup integrity, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. This request observes no worker heartbeat; recorded heartbeats are reported only by the separate **Worker status** view below. Recorded backup age and last restore are reported only by the separate **Recovery observation** view below. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
+Storage/NAS headroom, backup integrity, independent restore, certificate validity, remote hardware and independent failure alerting remain **unknown**. This request observes no worker heartbeat; recorded heartbeats are reported only by the separate **Worker status** view below. Recorded backup age and last restore are reported only by the separate **Recovery observation** view below. Recorded database-size and disk-headroom samples are reported only by the separate **Capacity status** view below, as recorded values and never as a measurement. Database/API reachability cannot report an outage of the application itself. Independent observation and actual-host procedures are separate retained MVP gates. Overdue and stalled queue work is reported only as queue-level states by the separate **Work status** view below, which is not a worker-health check.
 
 ## Bounded private job sample
 
@@ -40,7 +40,7 @@ A technical administrator can choose **Load work status**. Nothing loads with th
 - **Client:** explicit load, strict parsing (exact keys, fixed queue order, closed states, exact not-observed and excluded lists, 60-second validity); clears on hidden tab, expiry, session or grant change and failure; late responses are discarded; no browser persistence.
 - **What it cannot show:** worker liveness or health, why work is waiting, capacity, backups or restore. Synthetic evidence only; no real-host verification.
 
-## Recovery observation (spec 084; branch engineering, synthetic-only)
+## Recovery observation (spec 084; merged engineering, synthetic-only)
 
 A technical administrator can choose **Load recovery observation**. Nothing loads with the overview and nothing polls. See [spec 084](../specs/084-recovery-observation/spec.md).
 
@@ -52,7 +52,7 @@ A technical administrator can choose **Load recovery observation**. Nothing load
 - **Operator notes:** a restored database carries the source's observations, so it can show `fresh` or an earlier restore result that says nothing about the restore just performed. After upgrading, rerun `app.runtime_role`, or this view answers 503. Downgrading deletes every recorded observation.
 - **What it cannot show:** that a backup exists, is intact or can be restored. The 48-hour and 30-day bounds are engineering bounds, not a freshness, retention or recovery policy. No gate or register status changes.
 
-## Worker status (spec 095; branch engineering, synthetic-only)
+## Worker status (spec 095; merged engineering, synthetic-only)
 
 A technical administrator can choose **Load worker status**. Nothing loads with the overview and nothing polls. See [spec 095](../specs/095-worker-heartbeat/spec.md).
 
@@ -63,9 +63,19 @@ A technical administrator can choose **Load worker status**. Nothing loads with 
 - **Operator notes:** after upgrading, rerun `app.runtime_role` and restart the workers; until then this view answers 503 and beats are not recorded. A restored database carries the source's rows, which can read as `alive` for up to 360 seconds. In the default Compose stack no worker is started, so each reads `never_observed`, and the shipped calendar worker command is one-shot (`--once`), so it reads `never_observed` there even when run. Downgrading deletes every recorded heartbeat. Two processes with one worker name cannot be told apart.
 - **What it cannot show:** that a pass succeeded or that a worker is healthy; the pause plus the pass duration must stay under 360 seconds (the filing worker's largest pause is 300 seconds), or the worker reads as `stale`. The bound is an engineering bound, not alerting. No gate or register status changes.
 
+## Capacity status (spec 096; branch engineering, synthetic-only)
+
+A technical administrator can choose **Load capacity status**. Nothing loads with the overview and nothing polls. See [spec 096](../specs/096-capacity-observation/spec.md).
+
+- **Source:** the table `capacity_observations` (migration 0045): one row per category (`database_storage`, `disk_headroom`) with a byte count and the database time, which a trigger sets itself on every insert and update. No probe ships and nothing in the application records a sample; until a separately authorized writer exists, rows come only from synthetic test fixtures, so every category reads `not_observed`.
+- **States:** `observed` (at most 24 hours old), `stale` or `not_observed`. A time more than 5 seconds ahead of the server is `stale` with no age.
+- **Request and audit:** protected POST `/api/v1/operations/capacity-status`, strict `{scope:"technical_admin"}`, the same path and timeouts as Work status. One metadata-free `operations.capacity_status` event (an operations read in the audit summary) is committed before release; failure withholds the response.
+- **Operator notes:** after upgrading, rerun `app.runtime_role`, or this view answers 503. A restored database carries the source's rows. Downgrading deletes every recorded sample.
+- **What it cannot show:** a verified measurement of any host, disk or NAS, a trend (only the latest sample is kept) or an alert. The overview's disk and NAS headroom row stays unknown. No gate or register status changes.
+
 ## Privacy and failure
 
-Protected POST `/api/v1/operations/read` requires strict `{scope:"technical_admin"}`, HTTPS, exact Host/Origin, current session, CSRF and current grant. Existing installation membership locking prevents grant changes during the transaction; session authority is revalidated after querying. No schema, migration, DB grant, dependency, fixture, production setting or private-deployment change is introduced.
+Protected POST `/api/v1/operations/read` requires strict `{scope:"technical_admin"}`, HTTPS, exact Host/Origin, current session, CSRF and current grant. Existing installation membership locking prevents grant changes during the transaction; session authority is revalidated after querying. This request introduces no schema, migration, DB grant, dependency, fixture, production setting or private-deployment change; the separate views below add their own tables, migrations and grants, each described in its section.
 
 The client strictly validates schema, actor/scope, fixed catalogue IDs, source/state coherence, window/deadline, count bounds and totals. All observations clear after at most 60 seconds from request start, on hidden tab, view/session/membership changes or failure. Late results cannot repopulate a cleared view. Ordinary service failures and malformed responses show sanitized unavailable status; a 401 returns to sign-in. Reload is explicit. Nothing is stored in browser persistence, URLs, downloads or telemetry.
 
