@@ -1,6 +1,6 @@
 # Spec 095 — convergence
 
-Branch engineering on the PR #124 branch. Synthetic data only. Not merged, verified on a host or accepted. Owner approval of the new grant and audit classification is pending (see spec.md).
+Branch engineering on the PR #124 branch. Synthetic data only. Not merged, verified on a host or accepted. The owner approved the new grant and audit classification on 9 December 2026 (see `DECISIONS.md`).
 
 ## Contract to evidence
 
@@ -16,7 +16,6 @@ Run results are recorded in the pull request's checks, not here.
 ## Not done
 
 - No real-host observation, alerting or polling.
-- No decision record yet for the runtime-role write grant and the `operations_read` classification.
 - The wording "Alive" means a heartbeat recorded within 360 s; the section header and footer carry that caveat.
 - The API and workers share `butler_runtime`, so a compromised API process could forge a heartbeat.
 - Compose runs the calendar worker once, so it reads `never_observed` there; see Limits in spec.md.

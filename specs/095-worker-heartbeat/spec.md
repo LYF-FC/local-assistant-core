@@ -1,6 +1,6 @@
 # Spec 095 — worker heartbeat and liveness observation
 
-Synthetic-only Gate 10 / OPS-09 subset (worker portion only). Branch engineering until merged (PR #124). **Owner approval pending** for the new runtime-role insert and update grant on `worker_heartbeats` and the `operations_read` audit classification; unlike spec 084 there is no recorded approval in `DECISIONS.md` yet.
+Synthetic-only Gate 10 / OPS-09 subset (worker portion only). Branch engineering until merged (PR #124). The owner approved the new runtime-role insert and update grant on `worker_heartbeats` and the `operations_read` audit classification on 9 December 2026 (see [DECISIONS.md](../../DECISIONS.md)).
 
 ## Clarifications
 

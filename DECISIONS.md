@@ -474,3 +474,7 @@ This lets the draft proceed to further review. It is not acceptance of an MVP ga
 ## Recovery observation — spec 084, approved 8 December 2026
 
 The owner asked Claude in chat to check this slice and approve it if correct; Claude checked and approved it under that request. Approved: the spec 084 view, migration 0041, and adding the single event `operations.recovery_status` to the `operations_read` category of the audit summary function, on condition that the database sets the observation time itself and that one kind cannot hold two rows at one time. A successful outcome is named `succeeded`. The view may be merged before any recorder exists. This authorizes no recorder or write role, and accepts no gate.
+
+## Worker heartbeat — spec 095, approved 9 December 2026
+
+The owner approved in chat, on Claude's recommendation after an independent review of the slice: the spec 095 view (PR #124), migration `0044_worker_heartbeats`, giving the runtime role INSERT, SELECT and UPDATE (no DELETE or TRUNCATE) on that one table, and adding the single event `operations.worker_status` to the `operations_read` category of the audit summary function. The table holds a worker name and a database-clock time only. The API and the workers share one database role, so a compromised API process could forge a heartbeat; this is accepted and stated in the spec. This authorizes no other write role or table, no alerting, and accepts no gate.
