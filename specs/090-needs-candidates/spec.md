@@ -47,7 +47,7 @@ Both briefing views show a labelled "Needs candidates (unconfirmed)" list with t
 
 ## Deviations and limits
 
-- Only the briefing's task list (the first 26 open dated tasks by due time, overdue first) is examined for `task_due`. With 25 or more overdue tasks, tasks due inside the horizon may not be examined; `truncated` is then true.
+- Only the briefing's task list (the first 25 open dated tasks by due time, overdue first) is examined for `task_due`. With 25 or more overdue tasks, tasks due inside the horizon may not be examined; `truncated` is then true.
 - The browser requests a one-day horizon; longer horizons are reachable through the API only.
 - `ends_on` is a calendar date in the routine's own timezone and is compared with the requested dates as dates, without conversion.
 - `document_review`, `filing_failed` and `notification_failed` are not date-bound. They report the state at the time of the request, whichever day is asked for.
