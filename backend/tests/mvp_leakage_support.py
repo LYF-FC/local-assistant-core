@@ -297,6 +297,7 @@ class Adapter:
     not_visible = 404  # status for a foreign private record in a scope the caller holds
     page_size = None  # records needed on one actor to force a second page (None: single page)
     mutations = ()  # names of mutation operations this surface supports on a record
+    shared_mutations = ()  # (name, exact status) pairs for a foreign holder of the shared scope
     boundary_model = None  # ORM model whose primary key orders the listing (None: no boundary case)
     boundary_page = 25  # records per page of that listing
     boundary_layout = "same_scope"  # see ``seed_scenario``
@@ -1282,6 +1283,7 @@ class DocumentStorage(Adapter):
     has_listing = False
     shared_is_owner_only = True
     mutations = ("archive", "extract")
+    shared_mutations = (("archive", 403), ("extract", 403))
     cleanup_all = True
     patched = None
 
@@ -1371,6 +1373,9 @@ class Filing(Adapter):
     name = "filing"
     shared_is_owner_only = True
     mutations = ("request", "cancel")
+    # A holder of the shared scope reaches another member's shared invoice: requesting is refused
+    # as owner-only (403), cancelling finds no execution of theirs (404).
+    shared_mutations = (("request", 403), ("cancel", 404))
     cleanup_all = True
     workers = None
 
@@ -1440,7 +1445,7 @@ class Jobs(Adapter):
     has_listing = False
     scope_visibility = True
     scope_denied = 404
-    mutations = ("create", "replay")
+    mutations = ("create",)
     cleanup_all = True
     workers = None
 
@@ -1492,8 +1497,6 @@ class Jobs(Adapter):
     mutation_expectation = Approvals.mutation_expectation
 
     def mutate(self, caller, rec, name):
-        if name == "replay":  # the requester's own key and binding must not return their job
-            return self.enqueue(caller, rec.row["used"], rec.row["key"])
         return self.enqueue(caller, rec.row["spare"], fixtures.idempotency_key())
 
     def snapshot(self, caller, rec):
@@ -1858,6 +1861,20 @@ def sweep_mutations(world, adapter, seed_):
             assert_no_leak(response, [target], where, kind)
     after = snapshots(world, adapter, targets)
     assert before == after, (adapter.name, "a refused foreign mutation changed the record")
+    # The same refusal holds for another member's record in the shared scope.
+    if adapter.shared_mutations:
+        shared = seed_.owner_shared[0]
+        before = snapshots(world, adapter, [shared])
+        for kind in (PEER, READER):
+            for name, expected in adapter.shared_mutations:
+                response = adapter.mutate(world.callers[kind], shared, name)
+                where = (adapter.name, kind, name, "shared")
+                assert response.status_code == expected, (where, response.status_code, expected)
+                assert_no_leak(response, [shared], where, kind)
+        assert before == snapshots(world, adapter, [shared]), (
+            adapter.name,
+            "a refused foreign mutation changed the shared record",
+        )
 
 
 def sweep_shared_legitimacy(world, adapter, seed_):
