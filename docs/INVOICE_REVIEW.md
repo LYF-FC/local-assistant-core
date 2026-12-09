@@ -6,7 +6,13 @@
 
 Open a current reviewed document with ready text/PDF/OCR extraction and prepare invoice fields. Fixed English/French/Spanish labels suggest issuer, invoice number, issue date, due date, total and currency. Inspect the original, exact source line, page references and OCR warning. Suggestions never establish truth. Explicitly confirm or leave **each field unknown**, then attest that the original was checked. A confirmed value needs a current source line or a manual original-check note; corrections remain human assertions. Unknown is neither zero nor an absent/paid/unpaid claim.
 
-The scan considers at most 1,000 logical lines, complete evidence lines of 256 Unicode characters/1 KiB, and three candidates per field. Missing, conflicting, unsupported and truncated extraction is disclosed. Dates accept ISO dates; amounts accept signed decimal strings with two fractional digits and no grouping, up to 999,999,999.99 in magnitude. A decimal comma can normalize to a dot. Explicit currencies are EUR/USD/GBP/CHF/CAD; symbols do not imply a currency. A confirmed due date cannot precede a confirmed issue date. There is no tax, currency-conversion or total arithmetic.
+The scan considers at most 1,000 logical lines, complete evidence lines of 256 Unicode characters/1 KiB, and three candidates per field. Missing, conflicting, unsupported and truncated extraction is disclosed. Only whole listed labels followed by `:` or `=` count; subtotals, tax lines, a bare "Date" and mail headers do not. Suggestions read ISO and year-first slash dates, numeric dates with a four-digit year that have only one day/month reading (`01/02/2026` stays manual), and dates with EN/FR/ES month names. Suggested amounts need two decimals and may use consistent thousands grouping and one currency code or symbol. The suggested value is normalized and the quoted line is unchanged. What you type as a confirmed value stays strict: ISO dates, and amounts without grouping or symbols, up to 999,999,999.99 in magnitude, where a decimal comma can normalize to a dot. Repeated labels for one field, such as "Total" and "Amount due", are all shown and left to you; no local draft selects among them. Explicit currencies are EUR/USD/GBP/CHF/CAD; a symbol does not fill the currency field.
+
+A draft review prepared before a change to these rules keeps its saved candidates. Manual review works; the local draft refuses it until the document is revised, or the review is saved and prepared again. A confirmed due date cannot precede a confirmed issue date. There is no tax, currency-conversion or total arithmetic.
+
+## Optional local draft — spec 082
+
+[Spec 082](../specs/082-mvp01-local-invoice-drafting/spec.md) adds an owner-only draft endpoint, disabled by default, with its own manifest-pinned local profile. A local model may only point at lines Butler already extracted, or abstain. It writes no review, plan or filing. Disabled, busy, slow, abstaining, invalid or stale drafts leave manual review as described above. Only the opt-in one-screen prototype build requests it. No installation is activated.
 
 ## Authority, drift and duplicates
 
@@ -27,3 +33,7 @@ Restricted mail intake, email provenance, proposed names/destinations, retry/cra
 ## Reviewed invoice filing plans — spec 057
 
 [Spec 057 filing plans](INVOICE_FILING_PLANS.md) extend reviewed invoice payloads/history with logical folder/name suggestions, manual alternatives and non-executable approval/withdrawal. Every new field review/reset clears the current plan; source drift and aggregate forgetting protect plans with the same source boundary. Approval grants no file/job/network authority. Earlier no-filing statements still describe effects: no actual filing is implemented.
+
+### Optional local drafting deployment
+
+For a synthetic trial, add `-f infra/core/invoice-drafts.override.yml --profile invoice-drafts` to the ordinary core Compose command. Set `BUTLER_INVOICE_DRAFTS_ENABLED=true`, the exact `BUTLER_INVOICE_DRAFT_MODEL` and its local manifest `BUTLER_INVOICE_DRAFT_DIGEST`, and both frontend build flags. The profile starts a narrow relay to the host model runtime; its limits and residual are in the [spec contract](../specs/082-mvp01-local-invoice-drafting/spec.md). Without the profile, drafting is `unavailable`; without the enable flag it is `disabled`. To roll back, stop and remove the `invoice_model_relay` service and recreate `api` and `web` without the override. The model never reads the original bytes, chooses a folder, or files a document.

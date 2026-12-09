@@ -21,7 +21,7 @@ function ordered(ids: string[], after: string | null, next: unknown) {
   if (new Set(ids).size !== ids.length || ids.some((id, i) => (i > 0 && id <= ids[i - 1]) || (after !== null && id <= after))) invalid();
   if (!(next === null || uuid(next)) || (next !== null && (ids.length !== 25 || ids[24] !== next))) invalid();
 }
-async function post(path: string, body: object, session: Session, signal: AbortSignal): Promise<unknown> {
+export async function post(path: string, body: object, session: Session, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(path, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify(body) });
   if (!response.ok) throw new AttentionError(response.status);
   return response.json();

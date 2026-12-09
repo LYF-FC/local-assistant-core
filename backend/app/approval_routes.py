@@ -6,9 +6,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy.orm import Session
 
-from app import approvals, identity
+from app import approvals, history_export, identity
 from app import manual_tasks as tasks
 from app.auth_routes import get_db, run
+from app.task_routes import execute
 
 router = APIRouter(prefix="/api/v1/approvals", tags=["approvals"])
 DB = Annotated[Session, Depends(get_db)]
@@ -32,6 +33,10 @@ class QueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: tasks.Scope
     after: UUID | None = None
+
+
+class ExportRequest(history_export.Acknowledged, QueryRequest):
+    pass
 
 
 class DecisionRequest(BindingRequest):
@@ -63,6 +68,16 @@ def create(body: CreateRequest, request: Request, db: DB):
 def query(body: QueryRequest, request: Request, db: DB):
     token, csrf = credentials(request)
     return perform(request, db, lambda: approvals.listing(db, token, csrf, body.scope, body.after))
+
+
+@router.post("/export")
+def export(body: ExportRequest, request: Request, db: DB):
+    response = execute(
+        db,
+        request,
+        lambda token, csrf: approvals.export(db, token, csrf, body.scope, body.after),
+    )
+    return history_export.download(response, body.format, "butler-approvals-v1", "Approval history")
 
 
 @router.get("/{identifier}")

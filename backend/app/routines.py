@@ -334,10 +334,12 @@ def briefing_items(db, user, scope, day, bounds, limit):
             "task_id": str(r.task_id) if r.task_id else None,
             "task_status": task.status if task else None,
         }
-        placed.append((key, item))
-    placed.sort(key=lambda pair: pair[0])
-    shown = [item for _, item in placed[:limit]]
+        placed.append((key, item, task))
+    placed.sort(key=lambda entry: entry[0])
+    shown = [item for _, item, _ in placed[:limit]]
     released = {item["routine_id"] for item in shown}
+    # The linked task's title and status leave with the item, so its revision is recorded too.
+    released_tasks = {task.id: task for _, _, task in placed[:limit] if task is not None}
     return {
         "items": shown,
         "omitted": len(placed) - len(shown),
@@ -346,6 +348,10 @@ def briefing_items(db, user, scope, day, bounds, limit):
             {"id": str(r.id), "revision": r.revision}
             for r in owned.values()
             if str(r.id) in released
+        ],
+        "released_tasks": [
+            {"id": str(task.id), "revision": task.revision}
+            for task in sorted(released_tasks.values(), key=lambda row: str(row.id))
         ],
     }
 

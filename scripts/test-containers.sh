@@ -137,6 +137,13 @@ PYPDFPARENT
   # Calendar cases share this existing fresh phase, preserving real login rate limits.
   BUTLER_ANSWERS_BROWSER_TESTS=1 BUTLER_CALENDAR_BROWSER_TESTS=1 BUTLER_ROUTINES_BROWSER_TESTS=1 BUTLER_INVOICE_BROWSER_TESTS=1 BUTLER_INSTALLATION_BROWSER_TESTS=1 BUTLER_EMAIL_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh answers.spec.ts calendars.spec.ts routines.spec.ts invoices.spec.ts emails.spec.ts installation.spec.ts
   answers_compose down --volumes --remove-orphans
+  # Approvals screen (spec 088): its own fresh stack, so no other household approval is pending and
+  # the shared login budget is untouched.
+  compose down --volumes --remove-orphans
+  compose up -d --wait --wait-timeout 180
+  compose run --rm -T migrate python - seed < scripts/browser-fixtures.py
+  compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  BUTLER_APPROVALS_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh approvals.spec.ts
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
   # test stack rather than clearing counters, waiting or weakening authentication.

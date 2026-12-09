@@ -38,7 +38,7 @@ async function openInbox(page: Page) {
 }
 const refresh = (page: Page) => panel(page).getByRole("button", { name: "Refresh inbox", exact: true }).click();
 
-test("the real inbox loads every section with representative records and no approval controls", async ({ page }) => {
+test("the real inbox loads every section with representative records and no approval decision controls", async ({ page }) => {
   await login(page);
   const seen = record(page);
   await openInbox(page);
@@ -53,9 +53,10 @@ test("the real inbox loads every section with representative records and no appr
   await expect(section(page, "Failures: notifications")).toContainText("Delivery not confirmed");
   const approvals = section(page, "Pending approvals");
   await expect(approvals.getByRole("listitem")).toHaveCount(25);
-  await expect(approvals).toContainText("No approvals screen is available in this release");
-  // Evidence only: the only buttons in the approvals section load another page.
-  await expect(approvals.getByRole("button")).toHaveCount(1);
+  await expect(approvals).toContainText("Open one in the Approvals screen");
+  // The inbox only links and pages: one link per card plus the next-page button.
+  await expect(approvals.getByRole("button")).toHaveCount(26);
+  await expect(approvals.getByRole("button", { name: "Open in Approvals", exact: true })).toHaveCount(25);
   await expect(approvals.getByRole("button", { name: "Load more approvals", exact: true })).toBeVisible();
   const text = await panel(page).innerText();
   for (const hidden of ["SYNTHETIC-APPROVAL-PAYLOAD-MARKER", "synthetic-policy-1", "synthetic-other-member"]) expect(text).not.toContain(hidden);

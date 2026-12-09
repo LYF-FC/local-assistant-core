@@ -314,6 +314,7 @@ class Adapter:
 
     extra_by_id = ()  # names of further read-only by-ID methods, called as ``method(caller, rec)``
     has_listing = True
+    export_lists_more = False  # True: the export pages a superset of the listing's records
     shared_is_owner_only = False  # True: even in the shared scope only the creator sees a record
 
     def mutations_for(self, kind):
@@ -800,6 +801,15 @@ class Approvals(Adapter):
 
     def listing(self, caller, scope, cursor=None):
         return caller.post("/api/v1/approvals/query", {"scope": scope, "after": cursor})
+
+    # The history export holds every state; the listing holds pending, unexpired records only.
+    export_lists_more = True
+
+    def export(self, caller, scope, cursor=None):
+        return caller.post(
+            "/api/v1/approvals/export",
+            {"scope": scope, "after": cursor, "acknowledge_copy_limits": True},
+        )
 
     def holds(self, kind, rec):
         if rec.shared:
@@ -1533,6 +1543,7 @@ ADMIN_ROUTES = (
     ("/api/v1/operations/read", {"scope": "technical_admin"}),
     ("/api/v1/operations/audit-summary", {"scope": "technical_admin", "window": "24h"}),
     ("/api/v1/operations/work-status", {"scope": "technical_admin"}),
+    ("/api/v1/operations/recovery-status", {"scope": "technical_admin"}),
 )
 
 
@@ -1994,8 +2005,11 @@ def sweep_boundaries(new_world, adapter, only=None):
                     assert_no_leak(response, withheld, where + ("export",), PEER)
                     return adapter.ids(response), adapter.cursor(response), response
 
+                export_tail = tail
+                if adapter.export_lists_more:  # a retained database may hold decided records
+                    export_tail = tails(adapter, sc, kind, fetch_export, [])
                 exported = fetch_pages(fetch_export, sc.start)
-                verify_pages(sc, exported, expected, where + ("export",), tail)
+                verify_pages(sc, exported, expected, where + ("export",), export_tail)
         # A cursor issued to the peer, replayed by every other holder: only that holder's own
         # records after it, exactly.
         cursor = issued[PEER][0] if PEER in issued else None

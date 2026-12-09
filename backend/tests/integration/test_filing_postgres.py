@@ -29,15 +29,21 @@ def forget_owned_test_sources(scenario):
     client, _, _, admin, uid = scenario
     with admin() as db:
         slug = db.get(User, uid).slug
-        rows = [
-            {"id": str(r.id), "scope": r.scope_key, "revision": r.revision}
-            for r in db.scalars(
-                select(DocumentRecord).where(
-                    DocumentRecord.owner_id == uid, DocumentRecord.state == "active"
-                )
+        records = db.scalars(
+            select(DocumentRecord).where(
+                DocumentRecord.owner_id == uid, DocumentRecord.state == "active"
             )
-        ]
-    if rows:
+        ).all()
+        rows = [{"id": str(r.id), "scope": r.scope_key, "revision": r.revision} for r in records]
+        filings = db.scalars(select(FilingExecution).where(FilingExecution.owner_id == uid)).all()
+        latest = max((r.updated_at for r in [*records, *filings]), default=None)
+    if not rows:
+        return
+    real = identity.now_utc
+    with pytest.MonkeyPatch.context() as clock:
+        # A test may have written under a clock ahead of real time, already undone here; the
+        # database seal rejects an update that moves updated_at backwards.
+        clock.setattr(identity, "now_utc", lambda: max(real(), latest))
         response = client.post(
             "/api/v1/auth/login", json={"slug": slug, "password": SYNTHETIC_PASSWORD}
         )

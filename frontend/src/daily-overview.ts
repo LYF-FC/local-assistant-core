@@ -1,5 +1,5 @@
 import type { Session } from "./api";
-import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type RoutineItem } from "./calendars-api";
+import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate, type RoutineItem } from "./calendars-api";
 import { DocumentError, list, type Document, type Page } from "./documents-api";
 import { listReminders, ReminderError, type ReminderPage } from "./reminders-api";
 import { taskScopes, type TaskScope } from "./tasks-api";
@@ -90,15 +90,16 @@ export function sourceNote(row: AgendaCalendar): string {
     case "unknown_coverage": return `coverage unknown${row.covers_day === false ? "; selected day not covered" : ""}; no event here does not mean a free day.${read}`;
   }
 }
-export function limitNotes(briefing: Briefing): string[] {
+// The Calendar panel never shows routine items, so it asks for notes without them.
+export function limitNotes(briefing: Briefing, shows: { routines: boolean } = { routines: true }): string[] {
   const limits = briefing.limits;
   if (!limits) return Object.entries(briefing.truncated).filter(([, flag]) => flag).map(([name]) => `More ${name} exist than this briefing can show.`);
   const notes: string[] = [];
-  for (const [name, limit] of [["calendar sources", limits.sources], ["calendar occurrences", limits.events], ["tasks", limits.tasks], ["memory references", limits.memories], ["routine occurrences", limits.routines]] as const) {
+  for (const [name, limit] of [["calendar sources", limits.sources], ["calendar occurrences", limits.events], ["tasks", limits.tasks], ["memory references", limits.memories], ["routine occurrences", shows.routines ? limits.routines : undefined]] as const) {
     if (limit?.truncated) notes.push(`Showing ${limit.shown} ${name}; at least ${limit.omitted_at_least} more exist and are not shown.`);
   }
   if (limits.unreadable_items) notes.push(`${limits.unreadable_items} stored calendar item${limits.unreadable_items === 1 ? "" : "s"} could not be read; the agenda may be incomplete.`);
-  const routines = limits.unreadable_routine_items;
+  const routines = shows.routines ? limits.unreadable_routine_items : 0;
   if (routines) notes.push(`${routines} stored routine occurrence${routines === 1 ? "" : "s"} could not be read; the agenda may be incomplete.`);
   return notes;
 }
@@ -109,6 +110,16 @@ export function routineNote(row: RoutineItem): string {
     : row.task_status === null ? "Task no longer available"
     : { open: "Task open", done: "Task completed", cancelled: "Task cancelled" }[row.task_status];
   return `Routine · ${when} · ${state}.`;
+}
+export function needText(row: NeedCandidate): string {
+  const rule = {
+    task_due: "An open task is due in this period",
+    routine_window_ending: "A finite routine ends in this period",
+    document_review: "A document is marked as not reviewed",
+    filing_failed: "A filing is recorded as failed",
+    notification_failed: "A notification is recorded as failed",
+  }[row.rule];
+  return `Candidate, not confirmed: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.`;
 }
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];
