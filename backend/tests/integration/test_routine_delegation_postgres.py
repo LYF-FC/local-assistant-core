@@ -199,3 +199,28 @@ def test_delegation_locks_the_recipient_before_the_routine_row(scenario, runtime
     users = [i for i, s in enumerate(statements) if "FROM users" in s]
     # The actor's user row, then the recipient's, then the routine.
     assert len([i for i in users if i < routine]) >= 2
+
+
+@pytest.mark.parametrize("loss", ["deactivated", "scope_revoked"])
+def test_worker_assigns_to_the_creator_when_the_delegate_is_unavailable(
+    scenario, runtime_engine, monkeypatch, loss
+):
+    client, h, _, admin, uid = scenario
+    _, other = add_member(admin, {"household_shared"})
+    row = delegate(client, h, make_routine(client, h), other).json()
+    with admin.begin() as db:
+        member = db.get(User, UUID(other))
+        if loss == "deactivated":
+            member.is_active = False
+        else:
+            set_scope(db, member, "household_shared", False)
+    runtime = sessionmaker(bind=runtime_engine, expire_on_commit=False)
+    due = datetime.fromisoformat(row["next_at"]) + timedelta(minutes=1)
+    with monkeypatch.context() as patched:
+        patched.setattr(identity, "now_utc", lambda: due)
+        assert routine_worker.run_once(runtime)["generated"] >= 1
+    with admin() as db:
+        task = db.scalar(select(ManualTask).where(ManualTask.owner_id == uid))
+        assert task.assignee_id == uid
+        assert task.source_reference.endswith("delegate unavailable, assigned to creator")
+        assert str(db.get(Routine, UUID(row["id"])).delegate_id) == other
