@@ -11,7 +11,6 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import sessionmaker
 from test_routine_delegation_postgres import make_routine
 from test_routine_yearly import holiday, listed
 
@@ -118,30 +117,26 @@ def test_concurrent_inserts_cannot_exceed_the_cap(scenario, runtime_engine, post
         clean(postgres_engine)
 
 
-def test_worker_records_a_holiday_receipt_under_the_runtime_role(
-    scenario, runtime_engine, postgres_engine, monkeypatch
-):
-    client, h, _, admin, _ = scenario
+def test_worker_records_a_holiday_receipt_under_the_runtime_role(ws, monkeypatch):
+    """Runs in its own fresh database: a sealed holiday receipt cannot be deleted, and it would block
+    the downgrade round trips of other tests that share the migrated database."""
+    client, h = ws.client, ws.headers
     row = make_routine(client, h)
     first = row["data"]["plan"][0]["day"]
-    try:
-        assert holiday(client, h, "add", first).status_code == 201
-        assert [i["date"] for i in listed(client, h).json()["items"]] == [first]
-        runtime = sessionmaker(bind=runtime_engine, expire_on_commit=False)
-        due = datetime.fromisoformat(row["next_at"]) + timedelta(minutes=1)
-        with monkeypatch.context() as patched:
-            patched.setattr(identity, "now_utc", lambda: due)
-            assert routine_worker.run_once(runtime)["advanced"] >= 1
-        with admin() as db:
-            receipt = db.scalar(
-                select(RoutineOccurrence).where(
-                    RoutineOccurrence.routine_id == UUID(row["id"]),
-                    RoutineOccurrence.local_date == first,
-                )
+    assert holiday(client, h, "add", first).status_code == 201
+    assert [i["date"] for i in listed(client, h).json()["items"]] == [first]
+    due = datetime.fromisoformat(row["next_at"]) + timedelta(minutes=1)
+    with monkeypatch.context() as patched:
+        patched.setattr(identity, "now_utc", lambda: due)
+        assert routine_worker.run_once(ws.db.runtime)["advanced"] >= 1
+    with ws.db.owner() as db:
+        receipt = db.scalar(
+            select(RoutineOccurrence).where(
+                RoutineOccurrence.routine_id == UUID(row["id"]),
+                RoutineOccurrence.local_date == first,
             )
-            assert receipt.outcome == "holiday" and receipt.task_id is None
-            assert db.scalar(select(ManualTask).where(ManualTask.due_at == receipt.due_at)) is None
-        assert holiday(client, h, "remove", first).status_code == 200
-        assert listed(client, h).json()["items"] == []
-    finally:
-        clean(postgres_engine)
+        )
+        assert receipt.outcome == "holiday" and receipt.task_id is None
+        assert db.scalar(select(ManualTask).where(ManualTask.due_at == receipt.due_at)) is None
+    assert holiday(client, h, "remove", first).status_code == 200
+    assert listed(client, h).json()["items"] == []
