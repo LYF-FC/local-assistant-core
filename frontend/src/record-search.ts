@@ -81,7 +81,11 @@ export async function searchPage(session: Session, selection: SearchSelection, k
   if (!validQuery(selection.query) || (after !== null && !uuid(after))) invalid();
   try {
     if (kind === "memory") return await memoryPage(session, selection, after, signal);
-    if (kind === "work") return await workPage(session, selection, after, signal);
+    if (kind === "work") {
+      // A 404 from the Work query means "this workspace is not searchable", not a withdrawn session:
+      // only the Work section becomes unavailable. 401, 403 and 410 still withdraw the whole search.
+      try { return await workPage(session, selection, after, signal); } catch (error) { if (error instanceof notes.NotesError && error.status === 404) throw new Error("Work workspace is not searchable"); throw error; }
+    }
     if (kind === "task") {
       const page = await tasks.listTasks({ scope: selection.scope, search: selection.query, status: "all", due: "all", after }, session.csrfToken, signal);
       checked(page.checked_at);

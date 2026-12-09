@@ -25,7 +25,9 @@ function Editor({row,mode,busy,conflict,onSave}:{row:api.Document|null;mode:"upl
 }
 // The spec 081 one-screen invoice review is a synthetic prototype: it exists only in a build that asks for it.
 const PROTOTYPE=import.meta.env.VITE_BUTLER_INVOICE_PROTOTYPE==="1";
-export default function DocumentsPanel({session,onUnauthorized,initialDocument,initialScope,initialSourceTarget,initialIdentity,invoicePrototype=PROTOTYPE,invoiceDraft}:{invoicePrototype?:boolean;invoiceDraft?:DraftSetup;session:Session;onUnauthorized:()=>void;initialDocument?:api.Document;initialScope?:api.Scope;initialSourceTarget?:SourceTarget;initialIdentity?:api.DocumentIdentity}) {
+// Spec 082: the prototype replays its sample draft unless a build also asks for the local draft endpoint.
+const LOCAL_DRAFT=import.meta.env.VITE_BUTLER_INVOICE_LOCAL_DRAFT==="1";
+export default function DocumentsPanel({session,onUnauthorized,initialDocument,initialScope,initialSourceTarget,initialIdentity,invoicePrototype=PROTOTYPE,invoiceDraft,invoiceLocalDraft=LOCAL_DRAFT}:{invoiceLocalDraft?:boolean;invoicePrototype?:boolean;invoiceDraft?:DraftSetup;session:Session;onUnauthorized:()=>void;initialDocument?:api.Document;initialScope?:api.Scope;initialSourceTarget?:SourceTarget;initialIdentity?:api.DocumentIdentity}) {
   const scopes=session.user.scopes.filter((s):s is api.Scope=>Object.hasOwn(api.documentScopes,s));
   const searchTarget=useRef(initialSourceTarget?.kind==="document"&&scopes.includes(initialSourceTarget.scope)?initialSourceTarget:undefined);
   const identityTarget=useRef(initialIdentity&&scopes.includes(initialIdentity.scope)?initialIdentity:undefined);
@@ -100,7 +102,7 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
     {row&&row.state==="active"&&!editor&&<article aria-label="Selected document" className="memory-detail" ref={selected}><h3>{row.title}</h3><p>{row.filename} · revision {row.revision} · {row.reviewed?"Reviewed":"Unreviewed"}</p><p>Source: {row.source_reference}</p><p>SHA-256: <code>{row.sha256}</code></p><pre className="document-text">{row.content_text}</pre>
       {row.can_edit&&<EmailProvenancePanel key={`email-${row.id}-${row.revision}`} doc={row} session={session} onUnauthorized={onUnauthorized}/>}
       {invoicePrototype&&<button aria-pressed={oneScreen} onClick={()=>setOneScreen(v=>!v)}>One-screen invoice review (synthetic prototype)</button>}
-      {invoicePrototype&&oneScreen?<InvoiceOneScreen key={`one-${row.id}-${row.revision}`} document={row} session={session} onUnauthorized={onUnauthorized} draft={invoiceDraft} onWithdrawn={withdrawn}/>
+      {invoicePrototype&&oneScreen?<InvoiceOneScreen key={`one-${row.id}-${row.revision}`} document={row} session={session} onUnauthorized={onUnauthorized} draft={invoiceDraft} localDraft={invoiceLocalDraft} onWithdrawn={withdrawn}/>
         :<InvoicePanel key={`${row.id}-${row.revision}`} document={row} session={session} onUnauthorized={onUnauthorized} onOpenSource={open} onWithdrawn={withdrawn}/>}
       {row.extraction&&<section aria-label="PDF extraction"><h4>PDF text extraction</h4><p>Status: {row.extraction.status.replaceAll("_"," ")} · {row.extraction.pages} pages · {row.extraction.engine} <code>{row.extraction.version}</code> · {extractionBadge(row.extraction)}</p><p>{extractionExplanation(row.extraction)} {row.extraction.empty_pages.length>0?`Pages without extracted text: ${row.extraction.empty_pages.join(", ")}.`:""}</p>
         {row.can_edit&&attemptsNeedConfirmation(row.extraction)&&<label className="reminder-toggle"><input aria-label="I started the PDF worker and want to try again" type="checkbox" checked={retryOk} onChange={e=>setRetryOk(e.target.checked)}/>I started the PDF worker and want to try again. Each attempt while it is offline adds a version (quota: 50 versions per document) and needs a new review.</label>}

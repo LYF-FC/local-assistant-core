@@ -15,7 +15,7 @@ Only the selected granted scope is searched. Shared records can belong to anothe
 - `POST /api/v1/memory/query` matches title, content values and entry type of current memory entries in the selected scope, with the default memory listing's visibility. Expired and forgotten entries never match.
 - `POST /api/v1/work/workspaces/{workspace_id}/notes/query` matches note text only, in one assigned synthetic workspace chosen with **Load Work workspaces**. Without a choice, Work is shown as not searched. It needs the Work notes interface opt-in; otherwise it is unavailable.
 
-Both take the query in a CSRF-protected body (160 characters, 25 per page, no total), return metadata only and audit no query text. Memory and Work hits reread the current record inside the search view and have no full-record navigation yet. The rules below on failures, denial and expiry apply; a shorter Work retention deadline shortens the whole search.
+Both take the query in a CSRF-protected body (160 characters, 25 per page, no total), return metadata plus the title (Memory, up to 160 characters) or note text (Work, up to 246 characters) shown in the result list, never bodies or source references, and audit no query text. A 404 from the Work query marks only Work unavailable; other denials withdraw the whole search. Memory and Work hits reread the current record inside the search view and have no full-record navigation yet. The rules below on failures, denial and expiry apply; a shorter Work retention deadline shortens the whole search.
 
 ## Current sources and navigation
 

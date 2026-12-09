@@ -1,7 +1,8 @@
 """Real restricted catalogues/inspection and metadata-only current-session recovery."""
 
 import json
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -291,3 +292,43 @@ def test_note_query_withdraws_results_when_the_workspace_grant_is_revoked(interf
         denied = query(case, body)
         assert denied.status_code == 404 and "pages" not in denied.json()
         assert "review-note" not in denied.text
+
+
+def test_note_query_never_matches_an_expired_note(interface_case):
+    case = interface_case
+    short = case["client"].post(
+        f"/api/v1/work/workspaces/{case['workspace']}/captures",
+        headers=case["headers"],
+        json={
+            "request_id": str(uuid4()),
+            "decision": "capture_draft",
+            "policy_id": str(case["policy"]),
+            "draft": {
+                "kind": "question",
+                "marker": "synthetic:short-lived",
+                "source_ids": [str(case["source"])],
+                "retain_until": (datetime.now(UTC) + timedelta(seconds=3)).isoformat(),
+            },
+        },
+    )
+    assert short.status_code == 202, short.text
+    with connect() as db, db.transaction():
+        work_capture_worker.execute(db, UUID(short.json()["capture_preparation_id"]))
+    assert len(query(case, {"search": "short-lived"}).json()["pages"]["notes"]["items"]) == 1
+    time.sleep(4)
+    assert query(case, {"search": "short-lived"}).json()["pages"]["notes"]["items"] == []
+
+
+def test_each_note_query_writes_exactly_one_audit_event(interface_case):
+    case = interface_case
+
+    def count():
+        with connect() as db:
+            return db.execute(
+                "SELECT count(*) FROM public.audit_events WHERE entity_id=%s AND event_type='work.notes_search'",
+                (str(case["workspace"]),),
+            ).fetchone()[0]
+
+    before = count()
+    assert query(case, {"search": "review"}).status_code == 200
+    assert count() == before + 1

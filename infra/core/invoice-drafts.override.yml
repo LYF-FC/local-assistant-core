@@ -1,0 +1,50 @@
+# Optional Spec 082 profile. Drafting needs the API switch and model pin; the route to the host model
+# additionally needs `--profile invoice-drafts`. Without both, drafting stays disabled or unavailable.
+services:
+  api:
+    environment:
+      BUTLER_INVOICE_DRAFTS_ENABLED: "${BUTLER_INVOICE_DRAFTS_ENABLED:-false}"
+      BUTLER_INVOICE_DRAFT_URL: http://invoice-model-relay:11434
+      BUTLER_INVOICE_DRAFT_MODEL: "${BUTLER_INVOICE_DRAFT_MODEL:-}"
+      BUTLER_INVOICE_DRAFT_DIGEST: "${BUTLER_INVOICE_DRAFT_DIGEST:-}"
+    # Internal only: this adds a path to the relay, not egress.
+    networks:
+      - invoice_model
+  # The relay alone also joins a host-facing network. It forwards only the pinned invoice model's
+  # manifest read and Butler's invoice generation request, to a fixed host address. It publishes no port.
+  invoice_model_relay:
+    profiles:
+      - invoice-drafts
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: [python, -m, app.invoice_model_relay]
+    environment:
+      BUTLER_INVOICE_DRAFTS_ENABLED: "${BUTLER_INVOICE_DRAFTS_ENABLED:-false}"
+      BUTLER_INVOICE_DRAFT_MODEL: "${BUTLER_INVOICE_DRAFT_MODEL:-}"
+      BUTLER_INVOICE_DRAFT_DIGEST: "${BUTLER_INVOICE_DRAFT_DIGEST:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      invoice_model:
+        aliases:
+          - invoice-model-relay
+      invoice_model_host: {}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 128m
+  web:
+    build:
+      args:
+        VITE_BUTLER_INVOICE_PROTOTYPE: "${VITE_BUTLER_INVOICE_PROTOTYPE:-}"
+        VITE_BUTLER_INVOICE_LOCAL_DRAFT: "${VITE_BUTLER_INVOICE_LOCAL_DRAFT:-}"
+networks:
+  invoice_model:
+    internal: true
+  invoice_model_host:
+    internal: false

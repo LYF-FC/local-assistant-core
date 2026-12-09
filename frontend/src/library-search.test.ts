@@ -62,13 +62,21 @@ it.each(["/api/v1/memory/query", "/notes/query"])("isolates a failing %s library
 });
 
 it.each(["/api/v1/memory/query", "/notes/query"])("withdraws the search when %s denies authority", async denying => {
-  for (const status of [401, 403, 404]) {
+  for (const status of denying === "/notes/query" ? [401, 403] : [401, 403, 404]) {
     mock(path => path.endsWith(denying) ? new Response("private denial", { status }) : undefined);
     await expect(api.searchRecords(session, selection, signal())).rejects.toMatchObject({ status });
   }
 });
 
-it.each(["actor", "owner", "scope", "filters", "cursor", "order", "stale", "overflow", "forgotten", "mode"])("rejects a mismatched memory %s", async change => {
+it("marks only Work unavailable when its workspace is not searchable (404)", async () => {
+  mock(path => path.endsWith("/notes/query") ? new Response("private denial", { status: 404 }) : undefined);
+  const result = await api.searchRecords(session, selection, signal());
+  expect(result.work).toEqual({ state: "unavailable" });
+  expect(result.memory.state).toBe("available");
+  expect(JSON.stringify(result)).not.toContain("private denial");
+});
+
+it.each(["actor", "owner", "scope", "filters", "cursor", "order", "stale", "overflow", "forgotten", "mode", "long title", "kind filter", "unknown kind", "duplicate"])("rejects a mismatched memory %s", async change => {
   mock(path => {
     if (path !== "/api/v1/memory/query") return;
     const value = memoryPage();
@@ -82,12 +90,16 @@ it.each(["actor", "owner", "scope", "filters", "cursor", "order", "stale", "over
     if (change === "overflow") value.items = Array(26).fill(entry());
     if (change === "forgotten") value.items = [{ ...entry(), state: "forgotten" }];
     if (change === "mode") value.mode = "memory_page";
+    if (change === "long title") value.items = [{ ...entry(), title: "x".repeat(161) }];
+    if (change === "kind filter") value.filters.kind = "preference" as unknown as null;
+    if (change === "unknown kind") value.items = [{ ...entry(), kind: "unknown" }];
+    if (change === "duplicate") value.items = [entry(), { ...entry(), id }];
     return json(value);
   });
   expect((await api.searchRecords(session, selection, signal())).memory).toEqual({ state: "unavailable" });
 });
 
-it.each(["workspace", "mode", "lifetime", "hidden", "label", "execution", "sections"])("rejects a mismatched work %s", async change => {
+it.each(["workspace", "mode", "lifetime", "hidden", "label", "execution", "sections", "state", "long label", "cursor"])("rejects a mismatched work %s", async change => {
   mock(path => {
     if (!path.endsWith("/notes/query")) return;
     const value = workPage() as Record<string, any>;
@@ -98,6 +110,9 @@ it.each(["workspace", "mode", "lifetime", "hidden", "label", "execution", "secti
     if (change === "label") value.pages.notes.items = [{ ...noteRow(), label: "<script>" }];
     if (change === "execution") value.execution_allowed = true;
     if (change === "sections") value.pages.sources = { items: [], next_cursor: null };
+    if (change === "state") value.pages.notes.items = [{ ...noteRow(), state: "forgotten" }];
+    if (change === "long label") value.pages.notes.items = [{ ...noteRow(), label: "a".repeat(247) }];
+    if (change === "cursor") value.pages.notes.next_cursor = later;
     return json(value);
   });
   expect((await api.searchRecords(session, selection, signal())).work).toEqual({ state: "unavailable" });
