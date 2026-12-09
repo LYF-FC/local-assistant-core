@@ -470,6 +470,19 @@ group(
     ],
 )
 
+# Spec 089: history exports.
+add("POST", "/api/v1/approvals/export", swept("approvals", "export"))
+add(
+    "POST",
+    "/api/v1/notifications/export",
+    credited(
+        "asserts a holder of the same scope and a missing id get the identical 404, a user without the "
+        "scope 403, a revoked session 401 and a bad CSRF 403, with a really delivered notification seeded; "
+        "SQLite only here, restricted role in integration/test_history_portability_postgres.py",
+        "test_history_portability_matrix.py::test_notification_export_scope_denial_parity",
+    ),
+)
+
 
 def classified(operations):
     """The static entries plus every registered Work operation, excluded with the boundary statement.

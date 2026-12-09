@@ -42,6 +42,8 @@ A confirmed result shows the status the server returned. A 409 (expired, already
 
 Evidence is synthetic: unit tests mock the API, and `frontend/e2e/approvals.spec.ts` (gated by `BUTLER_APPROVALS_BROWSER_TESTS=1`) runs on its own disposable stack in the CI containers job. This is not host or owner acceptance.
 
+`POST /api/v1/approvals/export` returns a bounded history page; see [history portability](HISTORY_PORTABILITY.md).
+
 ## Database boundary
 
 Migration 0003 adds binding fields, approval state guards, and audit guards rejecting normal UPDATE/DELETE/TRUNCATE. The API connects as butler_runtime, not a table owner/superuser. It can append audit, perform identity/session/rate operations and update approval states; it cannot administer users/scopes, read audit wholesale, disable guards or run DDL.

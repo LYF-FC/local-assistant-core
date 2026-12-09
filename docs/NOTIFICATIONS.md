@@ -54,3 +54,5 @@ Locks are always taken recipient user first, then delivery row. Disposable Postg
 The synthetic channel defines the adapter contract: `send(key, recipient)` returning accepted, rejected, transient or timeout and idempotent on `key`, and `lookup(key)` returning delivered, absent or unavailable. A time-boxed spike with a throwaway account and invented content must show the real provider honours an idempotency key or exposes an equivalent lookup. If it does not, the path stays at-most-once with visible `unknown` states. Each spike needs its own approval, a stated data flow and no private records. This increment grants none.
 
 No frontend, summaries, urgency levels, per-channel preferences, recurrence or production activation are supplied. CORE-11 remains partial.
+
+`POST /api/v1/notifications/export` returns one delivery's history as a download; see [history portability](HISTORY_PORTABILITY.md).

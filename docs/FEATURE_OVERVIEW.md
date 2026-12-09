@@ -92,7 +92,7 @@ Statuses come from the [register](FEATURE_REGISTER.md). Review recommendations l
 |---|---|---|---|---|
 | CORE-01 | Individual and shared identities | Working foundation · partial | [Generalize](FEATURE_REVIEW.md#core) | Accounts/transport/grants exist; full parent-managed/domain profiles and actual-host acceptance remain. |
 | CORE-02 | Durable local memory | Working foundation · partial | [Keep](FEATURE_REVIEW.md#core) | Explicit memory lifecycle exists; broader automatic/coordinator memory is not delivered. |
-| CORE-03 | History portability | Working foundation · partial | [Consolidate](FEATURE_REVIEW.md#core) | Bounded feature exports exist; not every future domain/original/full-history portability contract. |
+| CORE-03 | History portability | Working foundation · partial | [Consolidate](FEATURE_REVIEW.md#core) | Bounded feature exports exist; not every future domain/original/full-history portability contract. Spec 089 approval and notification history exports: branch engineering; audit history not exported. |
 | CORE-04 | Permissions and approval policies | Working foundation · partial | [Keep](FEATURE_REVIEW.md#core) | Permissions and bounded no-op/synthetic approvals exist; real external actions remain gated. |
 | CORE-05 | Action and decision audit | Working foundation · partial | [Consolidate](FEATURE_REVIEW.md#core) | Transactional audit foundation exists; future recommendations/connectors/model activity need implementation. |
 | CORE-06 | Local conversation | Working foundation · partial | [Validate](FEATURE_REVIEW.md#core) | Scoped lexical evidence and a default-disabled exact-passage selector exist. Real-model quality/activation, multi-turn conversation and free-form synthesis remain open. |
