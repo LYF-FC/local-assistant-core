@@ -497,3 +497,7 @@ Recorded from the owner's answers in chat. Planning and scope only; no gate is a
 ## Yearly routines and holiday dates — spec 097, approved 10 December 2026
 
 The owner approved in chat, on Claude's recommendation and conditional on a clean independent review (given at commit `04f450c`): migration `0046_routine_holidays`, giving the runtime role SELECT, INSERT and DELETE (no UPDATE, no TRUNCATE) on the one table `routine_holidays`, a 64-row-per-scope cap trigger, and the new `holiday` receipt outcome. The table holds a scope, a date and the creating member only. The API and workers share one database role, so a compromised process could add or delete holiday dates directly, without the application's audit event, and so make routine tasks and reminders be skipped or not skipped; this is accepted and stated in the spec. Receipts are sealed, so once a `holiday` receipt exists the downgrade of this migration is refused by the database. This authorizes no holiday import, no shifting of dates, no ordinal rules and no other table or role, and accepts no gate.
+
+## Node toolchain on one major — 10 December 2026
+
+On Claude's question about Dependabot's `@types/node` major update (PR #108), the owner chose to move the toolchain to Node 26 instead of ignoring major `@types/node` updates. CI, the frontend image, `.nvmrc`, `engines`, the readiness pins and `@types/node` now name one major. This changes no runtime behaviour and authorizes nothing else; a later Node major is one change that moves all of those places together.
