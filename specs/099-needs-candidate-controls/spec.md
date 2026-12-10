@@ -12,7 +12,7 @@ Spec 090 stays as merged and is not edited. This slice relaxes three of its stat
 
 ## Clarifications
 
-The scope listed five open items. The slice was handed over as approved including confirm/dismiss/snooze; for the rest the scope's proposed defaults are used. **The owner has not answered items 2 to 5 separately; they are for review in the pull request.**
+The scope listed five open items. The slice was queued by the owner decision of 9 December 2026 (confirm/dismiss/snooze and the two new rules); that decision does not approve the migration or the grant; for the rest the scope's proposed defaults are used. **The owner has not answered items 2 to 5 separately; they are for review in the pull request.**
 
 | # | Question | Taken |
 |---|---|---|

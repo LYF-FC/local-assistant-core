@@ -288,6 +288,22 @@ def test_overdue_cap_counts_only_what_is_still_shown(auth_client, clock):
     assert after["truncated"] is True
 
 
+def test_task_due_cap_is_applied_to_the_briefing_task_list_before_state(auth_client, clock):
+    """The documented exception (spec.md): task_due only examines the briefing's own first 25 tasks, so a
+    dismissed one still uses a place and the 26th is not pulled in. This pins that behaviour."""
+    h = signin(auth_client)
+    for _ in range(26):
+        assert task(auth_client, h, due_at="2026-11-09T09:00:00Z").status_code == 201
+    needs = view(auth_client, h)["needs_candidates"]
+    first = [n["code"] for n in needs["items"] if n["code"].startswith("task_due:")]
+    assert len(first) == 25 and needs["truncated"] is True
+    assert choose(auth_client, h, "dismiss", first[0]).status_code == 200
+    after = view(auth_client, h)["needs_candidates"]
+    shown = [n["code"] for n in after["items"] if n["code"].startswith("task_due:")]
+    assert len(shown) == 24 and first[0] not in shown
+    assert after["truncated"] is True
+
+
 def test_approval_cap_and_truncation(auth_client, clock):
     h = signin(auth_client)
     ids = sorted(approval(auth_client, h).json()["id"] for _ in range(26))

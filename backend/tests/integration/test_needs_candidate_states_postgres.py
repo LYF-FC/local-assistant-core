@@ -1,6 +1,6 @@
 """Spec 099 on PostgreSQL: runtime grants, database constraints and concurrent choices.
 
-Written for the disposable PostgreSQL suite; it was not run where it was written.
+Runs in the disposable PostgreSQL suite.
 """
 
 from concurrent.futures import ThreadPoolExecutor

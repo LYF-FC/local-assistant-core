@@ -380,7 +380,8 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
 
     The reads take no row locks: only identifiers leave, and locking routines after tasks
     would invert the routine lifecycle's lock order. What the viewer dismissed or snoozed is
-    left out before each cap, so it never uses up a rule's places.
+    left out before each cap, so it never uses up a rule's places. The exception is task_due, which only
+    examines the briefing's own first 25 tasks: a dismissed one still uses a place (spec 099, spec.md).
     """
     now = identity.now_utc()
     listed = tasks[:NEEDS_PER_RULE]

@@ -22,12 +22,17 @@ The plan's seven steps all have code. `needs_routes.py` follows `task_routes.exe
 
 The backend failures and errors are in `test_recovery_set_*`, `test_recovery_staging.py` and one test in `test_calendar_fetch.py`. Causes seen: the recovery-set code opens files with `os.O_PATH`, which macOS does not have, and the fetch child receives macOS's `__CF_USER_TEXT_ENCODING`. This slice changes none of those files. The same suite was **not** run on the base commit to compare, and no coverage figure was checked. So `make check` as a whole is **not green here**; it needs a Linux run.
 
+## Evidence on the head after the merge of main (PostgreSQL and independent review)
+
+- Full disposable PostgreSQL 17 integration suite on `4083a4f`, which differs from the earlier head only in documents: a first run had 1364 passed and 1 failed (`test_work_source_withdrawal_postgres.py::test_source_state_drift_invalidates_plan`, `LockNotAvailable` on `work_confirmation_requests`, in code this slice does not touch); the same test passes alone with this slice's PostgreSQL test; a full rerun passed (1365), and an independent reviewer's own run also passed (1365). The first failure is unexplained and is reported, not hidden.
+- The later commit only adds one test pinning the `task_due` cap behaviour and a code comment; backend and frontend counts quoted above predate the merge of main.
+
 ## Not run
 
-- The disposable PostgreSQL suite, including `test_needs_candidate_states_postgres.py`, the 0047 downgrade/upgrade step in `test_migrations.py` (with its `alembic check` of model against migration) and the recovery staging head.
 - `scripts/test-db-restore.sh` (edited, not run or syntax-checked).
-- Browser tests, including the new case and the changed assertion in `e2e/calendars.spec.ts`. The file was not type-checked or listed by Playwright either. The mobile no-sideways-scroll check in that file now covers the new controls and has not run.
+- Browser tests, including the new case and the changed assertion in `e2e/calendars.spec.ts`; hosted CI on the pushed head covers them.
 - Component-level tests of the buttons: the project has none; only the browser case covers them.
+- A PostgreSQL test of the audit-failure rollback and of cross-viewer isolation on the runtime role (SQLite tests cover both).
 
 ## Remaining
 
