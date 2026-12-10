@@ -259,7 +259,7 @@ These overlap product features and remain fully retained, including INSTALL and 
 | RND-03 | Scoped proactive lifecycle research | Cross-cutting · No fixed release — Later; cadence unconfigured | planned | [Consolidate](FEATURE_REVIEW.md#rnd) |
 | RND-04 | Task-specific model research | Cross-cutting · No fixed release — Research alongside local-answer/coordinator design | planned | [Validate](FEATURE_REVIEW.md#rnd) |
 | RND-05 | Dense versus sparse MoE evaluation | Cross-cutting · No fixed release — Research; no mandatory MoE adoption | planned | [Validate](FEATURE_REVIEW.md#rnd) |
-| DISC-01 | Discovery feedback and preference lifecycle | MVP · v0.1–v0.2 — MVP manual; expand later | partial | [Keep](FEATURE_REVIEW.md#disc) |
+| DISC-01 | Discovery feedback and preference lifecycle | MVP · v0.1–v0.2 — Later (moved from MVP manual by owner decision of 9 December 2026; manual feedback exists) | partial | [Keep](FEATURE_REVIEW.md#disc) |
 | DISC-02 | Safe public collectors and digests | v0.5 · Connected life — Later | planned | [Consolidate](FEATURE_REVIEW.md#disc) |
 | DISC-03 | Local photo research priority | Cross-cutting · No fixed release — Research; later implementation | planned | [Validate](FEATURE_REVIEW.md#disc) |
 | WCOMP-01 | Professional debrief and continuity | v0.7 · Professional & research — Synthetic partial; real later | partial | [Consolidate](FEATURE_REVIEW.md#wcomp) |
