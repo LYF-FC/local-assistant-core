@@ -13,7 +13,7 @@ export type SourceState="available"|"stale"|"unavailable"|"blocked"|"unknown_cov
 export const sourceStates:readonly SourceState[]=["available","stale","unavailable","blocked","unknown_coverage","limit_reached"];
 export type Limit={shown:number;truncated:boolean;omitted_at_least:number};
 export type Limits={sources:Limit;events:Limit;tasks:Limit;memories:Limit;unreadable_items:number;routines?:Limit;unreadable_routine_items?:number};
-export type RoutineItem={id:string;origin:"routine";routine_id:string;owner_id:string;title:string;local_date:string;due_at:string|null;outcome:"created"|"missed"|"dst_gap";task_id:string|null;task_status:"open"|"done"|"cancelled"|null};
+export type RoutineItem={id:string;origin:"routine";routine_id:string;owner_id:string;title:string;local_date:string;due_at:string|null;outcome:"created"|"missed"|"dst_gap"|"holiday";task_id:string|null;task_status:"open"|"done"|"cancelled"|null};
 export type DaySummary={day:string;start_at:string;end_at:string;events:number};
 export type SyncResult={source_id:string;provider:{status:string;attempts:number;applied_seq:number;last_success_at:string|null;next_attempt_at:string|null;last_error_code:string|null;blocked_reason:string|null};sync?:{outcome:string;reason:string|null;pages:number;changes:number}};
 export type CalendarPage={schema_version:1;scope:CalendarScope;items:Card[];next_cursor:string|null};
@@ -76,8 +76,8 @@ function card(v:unknown,scope:CalendarScope):Card{
 }
 function limit(v:unknown):Limit{if(!obj(v)||!int(v.shown,100)||typeof v.truncated!=="boolean"||!int(v.omitted_at_least,1000000)||(v.omitted_at_least>0&&!v.truncated))invalid();return {shown:v.shown,truncated:v.truncated,omitted_at_least:v.omitted_at_least};}
 function routineItem(v:unknown,start:number,end:number):RoutineItem{
- if(!obj(v)||v.origin!=="routine"||!uuid(v.id)||!uuid(v.routine_id)||!uuid(v.owner_id)||!text(v.title,160,1)||!date(v.local_date)||!["created","missed","dst_gap"].includes(v.outcome as string))invalid();
- if(v.outcome==="dst_gap"?v.due_at!==null:!instant(v.due_at)||Date.parse(v.due_at)<start||Date.parse(v.due_at)>=end)invalid();
+ if(!obj(v)||v.origin!=="routine"||!uuid(v.id)||!uuid(v.routine_id)||!uuid(v.owner_id)||!text(v.title,160,1)||!date(v.local_date)||!["created","missed","dst_gap","holiday"].includes(v.outcome as string))invalid();
+ if(v.outcome==="dst_gap"||(v.outcome==="holiday"&&v.due_at===null)?v.due_at!==null:!instant(v.due_at)||Date.parse(v.due_at)<start||Date.parse(v.due_at)>=end)invalid();
  if(v.outcome==="created"?!uuid(v.task_id)||![null,"open","done","cancelled"].includes(v.task_status as string|null):v.task_id!==null||v.task_status!==null)invalid();
  return {id:v.id,origin:"routine",routine_id:v.routine_id,owner_id:v.owner_id,title:v.title,local_date:v.local_date,due_at:v.due_at as string|null,outcome:v.outcome as RoutineItem["outcome"],task_id:v.task_id as string|null,task_status:v.task_status as RoutineItem["task_status"]};
 }

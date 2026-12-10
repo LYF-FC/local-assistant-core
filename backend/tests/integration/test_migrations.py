@@ -45,6 +45,7 @@ def test_schema_round_trip_and_synthetic_record_survival():
             "recovery_observations",
             "worker_heartbeats",
             "capacity_observations",
+            "routine_holidays",
         } <= set(inspect(engine).get_table_names())
         assert {
             "validation_records",
@@ -262,6 +263,13 @@ def test_schema_round_trip_and_synthetic_record_survival():
         assert "operations.worker_status" in body
         assert "operations.recovery_status" in body
         assert "operations.capacity_status" in body
+        # Spec 097: 0046 downgrades and upgrades on its own, removing only its own table.
+        migrate("downgrade", "0045_capacity_observations")
+        assert "routine_holidays" not in inspect(engine).get_table_names()
+        assert "capacity_observations" in inspect(engine).get_table_names()
+        migrate("upgrade", "head")
+        migrate("check")
+        assert "routine_holidays" in inspect(engine).get_table_names()
         # Spec 084: 0041 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0040_filing_folder_authority")
         assert "recovery_observations" not in inspect(engine).get_table_names()

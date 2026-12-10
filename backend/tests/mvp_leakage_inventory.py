@@ -339,6 +339,20 @@ group(
         ("POST", "/{identifier}/correct", swept("routines", "mutation:correct")),
         ("POST", "/{identifier}/delegate", swept("routines", "mutation:delegate")),
         ("POST", "/{identifier}/action", swept("routines", "mutation:pause")),
+        *[
+            (
+                "POST",
+                f"/holidays/{operation}",
+                credited(
+                    "scope-keyed date list holding no record content: asserts a user without the scope "
+                    "grant gets 403 on query, add and remove and sees no date, a missing or forged "
+                    "request token 403 and a cleared session 401/403, and that a private list never "
+                    "appears in the shared one; SQLite only here",
+                    "test_routine_yearly.py::test_holiday_lists_are_scoped_and_authorized",
+                ),
+            )
+            for operation in ("query", "add", "remove")
+        ],
         (
             "POST",
             "/preview",

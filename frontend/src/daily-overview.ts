@@ -107,6 +107,7 @@ export function routineNote(row: RoutineItem): string {
   const when = row.due_at ?? `${row.local_date} (local time skipped by a clock change)`;
   const state = row.outcome === "missed" ? "Missed; no task was created"
     : row.outcome === "dst_gap" ? "Skipped; no task was created"
+    : row.outcome === "holiday" ? "Holiday; no task was created"
     : row.task_status === null ? "Task no longer available"
     : { open: "Task open", done: "Task completed", cancelled: "Task cancelled" }[row.task_status];
   return `Routine · ${when} · ${state}.`;

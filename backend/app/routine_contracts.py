@@ -17,10 +17,11 @@ class Values(Scoped):
     source_reference: str = Field(min_length=1, max_length=512)
     timezone: str = Field(min_length=1, max_length=64)
     local_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-    frequency: Literal["daily", "weekly", "monthly"]
+    frequency: Literal["daily", "weekly", "monthly", "yearly"]
     interval: int = Field(strict=True, ge=1, le=4)
     weekdays: list[int] = Field(default_factory=list, max_length=7)
     month_days: list[int] = Field(default_factory=list, max_length=31)
+    months: list[int] = Field(default_factory=list, max_length=12)
     exceptions: list[date] = Field(default_factory=list, max_length=366)
     starts_on: date
     ends_on: date
@@ -57,6 +58,17 @@ class Values(Scoped):
             raise ValueError("Distinct days of month required")
         return sorted(value)
 
+    @field_validator("months", mode="before")
+    @classmethod
+    def months_of_year(cls, value):
+        if (
+            not isinstance(value, list)
+            or any(type(x) is not int or not 1 <= x <= 12 for x in value)
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError("Distinct months of the year required")
+        return sorted(value)
+
     @field_validator("exceptions", mode="before")
     @classmethod
     def excluded(cls, value):
@@ -77,8 +89,10 @@ class Values(Scoped):
             raise ValueError("Finite rule of at most 366 days required")
         if (self.frequency == "weekly") != bool(self.weekdays):
             raise ValueError("Weekdays are required only for weekly rules")
-        if (self.frequency == "monthly") != bool(self.month_days):
-            raise ValueError("Month days are required only for monthly rules")
+        if (self.frequency in {"monthly", "yearly"}) != bool(self.month_days):
+            raise ValueError("Month days are required only for monthly and yearly rules")
+        if (self.frequency == "yearly") != bool(self.months):
+            raise ValueError("Months are required only for yearly rules")
         if any(not self.starts_on <= day <= self.ends_on for day in self.exceptions):
             raise ValueError("Exception dates must fall within the rule dates")
         return self
@@ -140,7 +154,7 @@ def local_instant(day, clock, timezone):
 
 
 def eligible(values, day):
-    """Match one local date; a month without a selected day has no substitute."""
+    """Match one local date; a month or year without a selected day has no substitute."""
     if day in values.exceptions:
         return False
     start = values.starts_on
@@ -150,6 +164,14 @@ def eligible(values, day):
         monday = start - timedelta(days=start.weekday())
         weeks = (day - monday).days // 7
         return weeks % values.interval == 0 and day.isoweekday() in values.weekdays
+    if values.frequency == "yearly":
+        # A date that does not exist (29 February) has no occurrence; it is never clamped.
+        years = day.year - start.year
+        return (
+            years % values.interval == 0
+            and day.month in values.months
+            and day.day in values.month_days
+        )
     months = (day.year - start.year) * 12 + day.month - start.month
     return months % values.interval == 0 and day.day in values.month_days
 

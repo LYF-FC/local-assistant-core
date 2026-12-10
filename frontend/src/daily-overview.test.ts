@@ -57,6 +57,8 @@ it.each([
  [{task_status:null},/Task no longer available/],
  [{outcome:"missed",task_id:null,task_status:null},/Missed; no task was created/],
  [{outcome:"dst_gap",due_at:null,task_id:null,task_status:null},/local time skipped.*Skipped/],
+ [{outcome:"holiday",task_id:null,task_status:null},/Holiday; no task was created/],
+ [{outcome:"holiday",due_at:null,task_id:null,task_status:null},/local time skipped.*Holiday/],
 ])("labels routine item %o",(change,expected)=>{const [row]=parsed(withRoutines([{...routine,...change}])).routines!;expect(routineNote(row)).toMatch(expected);});
 it.each([{origin:"calendar"},{due_at:null},{due_at:"2026-10-27T09:00:00Z"},{outcome:"missed"},{task_status:"unknown"},{title:""}])("rejects malformed routine item %o",change=>{expect(()=>parsed(withRoutines([{...routine,...change}]))).toThrow();});
 it.each(["member_a_private","household_shared"] as const)("withholds another owner's routine in the %s briefing",async scope=>{mock(path=>path.includes("calendars")?new Response(JSON.stringify({...withRoutines([{...routine,owner_id:other,title:"Forbidden routine marker"}]),scope})):undefined);const result=await loadOverview({...session,user:{...session.user,scopes:[scope]}},{...choice,scope},new AbortController().signal);expect(result.briefing).toEqual({state:"unavailable"});expect(JSON.stringify(result)).not.toContain("Forbidden routine marker");});
