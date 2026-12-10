@@ -27,7 +27,7 @@ Decided during implementation, where the scope did not say:
 - Controls apply to all seven rules, not only the two new ones.
 - The latest action wins. A snooze replaces a confirmation or dismissal; when it ends the candidate returns unconfirmed. So `state` is empty on a snoozed row, and a row has exactly one of `state` and `snoozed_until`.
 - State is applied before the 25-item cap, so dismissed items never use up a rule's places. The exception is `task_due`, which still examines only the briefing's own 25-task list (spec 090 limit).
-- An action is accepted only for a record that the viewer could currently see under that rule; anything else answers 404.
+- An action is accepted only for a record that the viewer could currently see under that rule; anything else answers 404. The action does not know which day was displayed, so for the two task rules and the routine rule it checks everything except the date window.
 - A legacy approval with no expiry counts as unexpired, as the scope states, although the approvals screen does not list it.
 
 ## Rules added

@@ -1,18 +1,20 @@
 # Tasks 099
 
-- [ ] T1 Migration 0047, model, runtime grants
-- [ ] T2 `needs.py`: eligibility per rule, hidden filter, actions; routes
-- [ ] T3 Briefing: two rules, state applied before caps, `confirmed`, notice
-- [ ] T4 Backend tests: both rules, transitions, snooze expiry and bounds, isolation, caps, refusals, audit atomicity
-- [ ] T5 PostgreSQL test: grants, constraints, concurrent actions; migration round trip; restore script
-- [ ] T6 Frontend parser, controls, panels, unit tests
-- [ ] T7 Browser case in `e2e/calendars.spec.ts` (phase already enabled in `scripts/test-containers.sh`)
-- [ ] T8 Route inventory and migration-head pins
-- [ ] T9 `make check`; cross-check spec, plan, tasks; `convergence.md`
+"Written" and "run" are separate; see `convergence.md`.
+
+- [x] T1 Migration 0047, model, runtime grants
+- [x] T2 `needs.py`: eligibility per rule, hidden filter, actions; routes
+- [x] T3 Briefing: two rules, state applied before caps, `confirmed`, notice
+- [x] T4 Backend tests: both rules, transitions, snooze expiry and bounds, isolation, caps, refusals, audit atomicity
+- [x] T5 PostgreSQL test, migration round trip, restore script (written, **not run**)
+- [x] T6 Frontend parser, controls, panels, unit tests
+- [x] T7 Browser case in `e2e/calendars.spec.ts` (written, **not run**; that spec is already enabled in `scripts/test-containers.sh`)
+- [x] T8 Route inventory and migration-head pins
+- [x] T9 Local checks; cross-check spec, plan, tasks; `convergence.md` (`make check` does not pass on macOS, see convergence)
 
 ## Checklist
 
-- Every rule's eligibility is the same in the briefing and in the action check.
-- No viewer can read or change another viewer's state.
-- A refused action writes no state.
-- No title, text or other content enters the state table or the audit metadata.
+- Every rule's eligibility comes from one function used by the briefing and the action check (date windows are applied by the briefing only).
+- State is keyed by the viewer; tests cover that one viewer neither sees nor changes another's.
+- Refused actions leave no state row (tested).
+- The state table and audit metadata hold identifiers, a choice and a time only.
