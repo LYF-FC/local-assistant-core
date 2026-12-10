@@ -4,7 +4,7 @@
 
 - [x] T1 Contract: `ordinal`, `nth`, `weekday`, cross-validation, expansion, stored shape
 - [x] T2 Backend tests: expansion, last/fourth, interval, months, exceptions, DST, window, validation, API, worker, holiday skip
-- [x] T3 (PostgreSQL, full disposable suite on the exact head) PostgreSQL test: ordinal routine and holiday skip under the restricted role
+- [x] T3 (PostgreSQL; written for the disposable suite and run on a fresh database of its own; the run on the exact head is recorded in the pull request) PostgreSQL test: ordinal routine and holiday skip under the restricted role
 - [x] T4 Browser parser and its unit tests
 - [x] T5 Browser form control (type check and build; no browser run)
 - [ ] T6 (browser; run by hosted CI, not locally) Browser journey in `routines.spec.ts`

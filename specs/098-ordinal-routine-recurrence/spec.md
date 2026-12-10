@@ -6,7 +6,7 @@ Extend the finite routine rules of [spec 055](../055-recurring-routines/spec.md)
 
 ## Clarify
 
-Settled by the approved scope:
+Taken from the slice brief (the Gate 5 outstanding item "ordinal recurrence"); no separate owner decision names this slice, so the pull request asks the owner to confirm the scope and these points:
 
 - The frequency value is `ordinal`.
 - `nth` is an integer 1–5, where **5 means "last"**. `weekday` is the ISO weekday 1 (Monday) to 7 (Sunday). Both are strict integers, required for ordinal rules and refused (non-null) for every other frequency.
@@ -16,7 +16,7 @@ Settled by the approved scope:
 - The finite window stays at most 366 dates.
 - The browser form mirrors the existing monthly and yearly fieldsets.
 
-Settled here by A3 (the scope did not say; open to the owner):
+Proposed by A3 (the brief did not say) and awaiting owner confirmation:
 
 - **Interval.** `interval` (1–4) counts calendar months from the month of `starts_on`, as for monthly rules, and `months` then filters those months. This is the usual calendar-rule reading (monthly interval with a month filter). It differs from yearly rules, where the interval counts years. A combination that leaves no future date is the existing 422 `routines.invalid_plan`.
 - **"Last" rather than "fifth".** Because 5 is "last", every selected month has the date: in a month with four of that weekday it is the fourth. There is no way to ask for "a fifth weekday only when it exists".

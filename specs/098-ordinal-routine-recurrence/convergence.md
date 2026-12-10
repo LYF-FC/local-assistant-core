@@ -23,6 +23,6 @@ Branch engineering on `fix/spec098-review` (the original commit from `codex/muse
 
 ## Remains and risks
 
-- Owner: confirm "5 = last" (against an explicit "last" flag); confirm that `interval` counts months, filtered by `months` (settled by A3, see spec.md); decide whether Nth weekday of the year is ever wanted.
+- Owner: confirm "5 = last" (against an explicit "last" flag); confirm that `interval` counts months, filtered by `months` (proposed by A3 and awaiting owner confirmation, see spec.md); decide whether Nth weekday of the year is ever wanted.
 - `docs/RECURRING_ROUTINES.md`, the gate entry, the ORG-03 register row and the generated views are updated in the same pull request (branch engineering wording only).
 - Merge order: spec 097 (pull request #128) first; this branch is built on its head and must be rebased or retargeted after it merges. This slice adds no migration.
