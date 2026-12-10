@@ -21,7 +21,9 @@ Synthetic data and synthetic connectors only. Backend only.
    id plus path, hash and size). A lookup on an external connector needs the `read` permission.
 6. When permission is present but no approval exists, the worker records a pending approval
    (`connector.external_send`, one hour) in the existing approval store and does not send. Only the
-   person themself can satisfy it. A rejected or cancelled request is not offered again for the
+   person themself can satisfy it, but another member of the scope can still decide it through the
+   existing approval API: their rejection blocks that effect, and their approval authorizes nothing
+   and holds the request until it expires. A rejected or cancelled request is not offered again for the
    same effect. A consumed approval never authorizes a second call, so every retry needs a new one.
 7. A denied delivery or filing is left unchanged and is not attempted; the pass counts it as
    `denied`.
