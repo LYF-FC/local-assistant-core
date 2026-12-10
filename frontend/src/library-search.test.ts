@@ -35,7 +35,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("searches memory and the chosen workspace by protected POST without URL disclosure", async () => {
   const fetch = mock(), result = await api.searchRecords(session, selection, signal());
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(7);
   for (const [path, options] of fetch.mock.calls) {
     expect(path).not.toContain("Synthetic");
     expect(path).not.toContain("?");
@@ -49,7 +49,7 @@ it("searches memory and the chosen workspace by protected POST without URL discl
 it("reports Work as not searched, never empty, without a chosen workspace", async () => {
   const fetch = mock(), result = await api.searchRecords(session, { ...selection, workspace: null }, signal());
   expect(result.work).toEqual({ state: "not_searched" });
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(6);
 });
 
 it.each(["/api/v1/memory/query", "/notes/query"])("isolates a failing %s library", async failing => {

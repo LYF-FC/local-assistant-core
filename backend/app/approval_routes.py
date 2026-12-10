@@ -35,6 +35,10 @@ class QueryRequest(BaseModel):
     after: UUID | None = None
 
 
+class SearchRequest(QueryRequest):
+    search: str = Field(default="", max_length=160, pattern=r"^[^\x00]*$")
+
+
 class ExportRequest(history_export.Acknowledged, QueryRequest):
     pass
 
@@ -65,9 +69,13 @@ def create(body: CreateRequest, request: Request, db: DB):
 
 
 @router.post("/query")
-def query(body: QueryRequest, request: Request, db: DB):
+def query(body: SearchRequest, request: Request, db: DB):
     token, csrf = credentials(request)
-    return perform(request, db, lambda: approvals.listing(db, token, csrf, body.scope, body.after))
+    return perform(
+        request,
+        db,
+        lambda: approvals.listing(db, token, csrf, body.scope, body.after, body.search),
+    )
 
 
 @router.post("/export")

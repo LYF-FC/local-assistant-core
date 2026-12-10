@@ -13,7 +13,9 @@ from app import calendar_contracts as contract
 from app import calendar_recurrence as rec
 from app import calendar_sync, calendar_view, documents, identity, manual_tasks, routines
 from app.models import (
+    CalendarOverride,
     CalendarRevision,
+    CalendarSeries,
     CalendarSource,
     DocumentRecord,
     FilingExecution,
@@ -303,6 +305,54 @@ def operate(db, token, csrf, identifier, body, operation):
     return identity.Result(200, receipt(row, user))
 
 
+MATCHES_SHOWN = 5
+
+
+def matching_events(db, row, needle):
+    """Matching events of one source's current content, never of its history (spec 101).
+
+    A manual source holds a normalised snapshot; a provider-mode source holds series and override
+    rows, whose stored titles are matched without expanding the recurrence."""
+    found = []
+    window = (row.data or {}).get("window") or {}
+    for event in window.get("events", []):
+        if any(needle in str(event.get(key) or "").casefold() for key in ("title", "description")):
+            starts = event.get("start") or event.get("start_date")
+            found.append({"title": event["title"], "status": event["status"], "starts": starts})
+    if calendar_sync.linked(db, row.id):
+        series = db.execute(
+            select(
+                CalendarSeries.title,
+                CalendarSeries.status,
+                CalendarSeries.start_local,
+                CalendarSeries.start_date,
+            )
+            .where(CalendarSeries.source_id == row.id, CalendarSeries.state == "active")
+            .order_by(CalendarSeries.uid)
+        ).all()
+        moved = db.execute(
+            select(
+                CalendarOverride.title,
+                CalendarOverride.status,
+                CalendarOverride.start_wall,
+            )
+            .join(CalendarSeries, CalendarSeries.id == CalendarOverride.series_id)
+            .where(
+                CalendarOverride.source_id == row.id,
+                CalendarOverride.state == "active",
+                CalendarSeries.state == "active",
+            )
+            .order_by(CalendarSeries.uid, CalendarOverride.recurrence_id)
+        ).all()
+        stored = [(title, status, local or day) for title, status, local, day in series]
+        for title, status, starts in [*stored, *moved]:
+            if title and needle in title.casefold():
+                if starts is not None and not isinstance(starts, str):
+                    starts = starts.isoformat()
+                found.append({"title": title, "status": status, "starts": starts})
+    return found
+
+
 def listing(db, token, csrf, body):
     current = manual_tasks.authority(db, token, csrf, body.scope, event_prefix="calendar")
     if isinstance(current, identity.Result):
@@ -315,14 +365,26 @@ def listing(db, token, csrf, body):
     )
     if body.after:
         query = query.where(CalendarSource.id > body.after)
-    rows = list(
-        db.scalars(
-            query.order_by(CalendarSource.id)
-            .limit(26)
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
-        )
+    query = (
+        query.order_by(CalendarSource.id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
     )
+    searching = bool(body.search.strip())
+    hits = {}
+    if searching:
+        needle = body.search.casefold()
+        rows = []
+        # Read the sources first: matching runs further queries on the same connection.
+        for row in db.scalars(query).all():
+            found = matching_events(db, row, needle)
+            if found:
+                rows.append(row)
+                hits[row.id] = found
+                if len(rows) > 25:
+                    break
+    else:
+        rows = list(db.scalars(query.limit(26)))
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "calendar.session_denied", user=user)
     audit(db, user, body.scope, "query", returned=min(25, len(rows)))
@@ -353,6 +415,9 @@ def listing(db, token, csrf, body):
                 item["truncated"] = len(events) > 366 or bool(info["truncated_series"])
                 item["truncated_series"] = info["truncated_series"]
                 item["unreadable"] = info["unreadable"]
+        if searching:
+            item["match_count"] = len(hits[row.id])
+            item["matches"] = hits[row.id][:MATCHES_SHOWN]
         items.append(item)
     return identity.Result(
         200,
@@ -361,6 +426,11 @@ def listing(db, token, csrf, body):
             "scope": body.scope,
             "items": items,
             "next_cursor": str(rows[24].id) if len(rows) > 25 else None,
+            **(
+                {"search": body.search, "checked_at": identity.now_utc().isoformat()}
+                if searching
+                else {}
+            ),
         },
     )
 

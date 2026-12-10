@@ -93,6 +93,16 @@ def test_swept_entries_name_an_operation_the_adapters_provide():
             assert callable(getattr(adapter, kind)), where
 
 
+def test_every_search_variant_is_a_swept_route_with_its_own_adapter():
+    entries = classified()
+    searches = {name for name, a in lk.ADAPTERS.items() if isinstance(a, lk.RecordSearch)}
+    assert set(inventory.SEARCH_VARIANTS.values()) == searches
+    for route, name in inventory.SEARCH_VARIANTS.items():
+        adapter = lk.ADAPTERS[name]
+        assert entries[route].kind == "swept" and ("POST", adapter.path) == route
+        assert adapter.boundary_model is not None
+
+
 def function_names(path):
     return {
         node.name

@@ -6,7 +6,7 @@ Choose **Search records**, select one granted household/member-private scope and
 
 Results are grouped by library, at most25 per library page, with independent explicit next-page controls. No combined relevance ranking, global total or complete match count is presented. Requesting the next document page leaves the task page unchanged; later pages and unsearched libraries may contain additional work. A failed or malformed library is unavailable, never called empty. Any authority denial withdraws all results and the query;401 returns to sign-in.
 
-Only the selected granted scope is searched. Shared records can belong to another member and remain read-only; private records must belong to the current actor. Finance, approvals (pending spec 088) and other libraries are outside this view. Technical administration alone grants no supported search scope. Original pending-approval/unified inbox and broader search requirements remain retained.
+Only the selected granted scope is searched. Shared records can belong to another member and remain read-only; private records must belong to the current actor. Finance, notifications and other libraries are outside this view; calendar, routine and approval search is described below. Technical administration alone grants no supported search scope. Original pending-approval/unified inbox and broader search requirements remain retained.
 
 ## Memory and Work notes — spec091, merged PR #121
 
@@ -16,6 +16,16 @@ Only the selected granted scope is searched. Shared records can belong to anothe
 - `POST /api/v1/work/workspaces/{workspace_id}/notes/query` matches note text only, in one assigned synthetic workspace chosen with **Load Work workspaces**. Without a choice, Work is shown as not searched. It needs the Work notes interface opt-in; otherwise it is unavailable.
 
 Both take the query in a CSRF-protected body (160 characters, 25 per page, no total), return metadata plus the title (Memory, up to 160 characters) or note text (Work, up to 246 characters) shown in the result list, never bodies or source references, and audit no query text. A 404 from the Work query marks only Work unavailable; other denials withdraw the whole search. Memory and Work hits reread the current record inside the search view and have no full-record navigation yet. The rules below on failures, denial and expiry apply; a shorter Work retention deadline shortens the whole search.
+
+## Calendar events, routines and approvals — spec101, branch engineering
+
+[Spec101](../specs/101-literal-search-calendar-routines-approvals/spec.md) adds an optional `search` (160 characters, no NUL) to three existing queries. A blank search is the unchanged listing. It is not semantic or model search.
+
+- `POST /api/v1/calendars/query` matches event titles and descriptions in the current snapshot of active sources, and stored series and override titles of provider-mode sources. A hit is the calendar source, with the number of matching events and up to five of their titles, statuses and starts. Source labels and revision history are not matched. A search takes no `day`/`days`/`timezone` range.
+- `POST /api/v1/routines/query` matches the title and details of routines that are not forgotten; holidays and occurrences are not matched. A hit carries metadata and the title.
+- `POST /api/v1/approvals/query` matches the action type of pending, unexpired, bound approvals only. The payload, payload hash, policy version and people's identifiers are neither matched nor returned. Today only `validation.noop` can be created, so this finds all of a scope's pending approvals or none.
+
+Visibility, CSRF, 403 for an ungranted scope, 25 per page without a total and commit-before-release audit (no query text) are those of each listing. Calendar and routine hits can be reread in the search view; approval hits cannot, and are reviewed in the Approvals view.
 
 ## Current sources and navigation
 
