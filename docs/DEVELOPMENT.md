@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-Python 3.12; uv 0.13.4; Node 22; npm lockfile; Docker Engine/Compose on Linux or compatible macOS runtime. Prefer host-side development in the owner's local Mac checkout/worktree; agents do code edits and routine host checks there when available. Local Compose runs services and container-specific checks. Accelerated AI remains native on the Mac. `make check` does not require a model, NAS, cloud account or database.
+Python 3.12; uv 0.13.4; Node 26; npm lockfile; Docker Engine/Compose on Linux or compatible macOS runtime. Prefer host-side development in the owner's local Mac checkout/worktree; agents do code edits and routine host checks there when available. Local Compose runs services and container-specific checks. Accelerated AI remains native on the Mac. `make check` does not require a model, NAS, cloud account or database.
 
 ```sh
 cd backend
@@ -49,3 +49,7 @@ Before adding or changing a fixture, follow the [test-harness role matrix and ow
 ## MVP-01 owner rehearsal
 
 For the named single-stack Mac rehearsal of the synthetic invoice journey (project `local-assistant-core-mvp01-owner`, ports 18081/18444) use `bash scripts/mvp01-owner.sh`; mounts, credentials, fixture and limits are in [MVP01_OWNER_REHEARSAL.md](MVP01_OWNER_REHEARSAL.md). It is not the CI harness and never replaces it.
+
+## Node toolchain (Node 26)
+
+The frontend, CI (`ci.yml`, `release-candidate.yml`), the `frontend/Dockerfile` image, `.nvmrc`, `frontend/package.json` `engines` and `scripts/readiness/versions.json` all name Node 26, and `@types/node` is kept on the same major as the runtime so TypeScript describes only APIs that exist where the code runs. Before this change CI tested on Node 22 while the image shipped a Node 26 build; they now match. A Node major upgrade is one change that moves all of those places together; Dependabot's minor and patch updates stay grouped and automatic, and its major `@types/node` pull request is the reminder for the next one. Node 22 is outside this contract: `engines` makes `npm ci` warn, and the readiness preflight reports a mismatch, until Node 26 is installed.

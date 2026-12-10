@@ -1,6 +1,6 @@
 # Development setup
 
-Use Docker/Compose, Python 3.12, uv 0.13.4 and Node 22. The platform is development/test only. Keep separate databases, projects, credentials and ports for unrelated environments.
+Use Docker/Compose, Python 3.12, uv 0.13.4 and Node 26. The platform is development/test only. Keep separate databases, projects, credentials and ports for unrelated environments.
 
 ## Local Mac owner loop
 
