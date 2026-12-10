@@ -1,6 +1,7 @@
 """Policy and actual Git rename/comparison coverage; no network or application data."""
 
 import copy
+import json
 import os
 import subprocess
 import tempfile
@@ -353,6 +354,38 @@ class EconomyTests(unittest.TestCase):
             if step.get("uses", "").startswith("actions/upload-artifact@")
         )
         self.assertEqual(artifact["with"]["retention-days"], 1)
+
+
+class NodeToolchainTests(unittest.TestCase):
+    def tree(self, **overrides):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / "frontend").mkdir()
+        (root / "scripts/readiness").mkdir(parents=True)
+        values = {"nvm": "26\n", "engines": ">=26 <27", "types": "26.6.11", "docker": "node:26-alpine",
+                  "ci": "26", "pin": "26"} | overrides
+        (root / ".nvmrc").write_text(values["nvm"])
+        (root / "frontend/package.json").write_text(
+            json.dumps({"engines": {"node": values["engines"]}, "devDependencies": {"@types/node": values["types"]}}))
+        (root / "frontend/Dockerfile").write_text(f"FROM {values['docker']} AS build\n")
+        (root / ".github/workflows/ci.yml").write_text(f"with: {{node-version: '{values['ci']}', cache: 'npm'}}\n")
+        (root / "scripts/readiness/versions.json").write_text(json.dumps({"required": {"node": values["pin"]}}))
+        return root
+
+    def test_one_major_everywhere_passes(self):
+        self.assertEqual(check_repository.node_toolchain_errors(self.tree()), [])
+
+    def test_each_source_that_drifts_is_reported(self):
+        for key, bad in {"nvm": "22\n", "engines": ">=22 <23", "types": "22.20.7", "docker": "node:22-alpine",
+                         "ci": "22", "pin": "22"}.items():
+            with self.subTest(key=key):
+                errors = check_repository.node_toolchain_errors(self.tree(**{key: bad}))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("Node major differs", errors[0])
+
+    def test_repository_itself_is_consistent(self):
+        self.assertEqual(check_repository.node_toolchain_errors(check_repository.ROOT), [])
 
 
 class MasterTests(unittest.TestCase):

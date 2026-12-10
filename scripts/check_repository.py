@@ -148,6 +148,53 @@ def check_master(root: Path) -> list[str]:
     return errors
 
 
+def node_toolchain_errors(root: Path) -> list[str]:
+    """The Node major must be the same everywhere it is stated, so CI tests what the image ships.
+
+    Sources: .nvmrc, frontend/package.json (engines.node and the @types/node major), frontend/Dockerfile, the setup-node
+    steps of every workflow and the readiness pin. A Node upgrade changes all of them in one change.
+    """
+    found: dict[str, set[str]] = {}
+
+    def note(source: str, major: str | None) -> None:
+        if major is not None:
+            found.setdefault(source, set()).add(major)
+
+    def read(relative: str) -> str | None:
+        path = root / relative
+        return path.read_text() if path.is_file() else None
+
+    if (text := read(".nvmrc")) is not None:
+        match = re.match(r"v?(\d+)", text.strip())
+        note(".nvmrc", match[1] if match else "?")
+    if (text := read("frontend/package.json")) is not None:
+        package = json.loads(text)
+        engines = (package.get("engines") or {}).get("node")
+        if engines:
+            match = re.search(r"(\d+)", engines)
+            note("frontend/package.json engines.node", match[1] if match else "?")
+        for section in ("dependencies", "devDependencies"):
+            types = (package.get(section) or {}).get("@types/node")
+            if types:
+                match = re.search(r"(\d+)", types)
+                note("frontend/package.json @types/node", match[1] if match else "?")
+    if (text := read("frontend/Dockerfile")) is not None:
+        for image in re.findall(r"(?im)^FROM\s+node:(\d+)", text):
+            note("frontend/Dockerfile", image)
+    for path in sorted((root / ".github/workflows").glob("*.yml")):
+        for version in re.findall(r"node-version:\s*['\"]?(\d+)", path.read_text()):
+            note(f"{path.name} setup-node", version)
+    if (text := read("scripts/readiness/versions.json")) is not None:
+        pin = (json.loads(text).get("required") or {}).get("node")
+        if pin:
+            note("scripts/readiness/versions.json", str(pin))
+    majors = {major for values in found.values() for major in values}
+    if len(majors) > 1:
+        detail = "; ".join(f"{source} {', '.join(sorted(values))}" for source, values in sorted(found.items()))
+        return [f"Node major differs between sources ({detail}); move all of them in one change"]
+    return []
+
+
 def check(root: Path = ROOT) -> list[str]:
     errors = []
     for path in (root / ".github/workflows").glob("*.yml"):
@@ -213,6 +260,7 @@ def check(root: Path = ROOT) -> list[str]:
         errors.extend(compare_outputs(root, outputs))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(f"Feature overview: {exc}")
+    errors.extend(node_toolchain_errors(root))
     errors.extend(check_master(root))
     return errors
 
