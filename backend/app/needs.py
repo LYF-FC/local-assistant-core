@@ -1,0 +1,254 @@
+"""Needs candidates: which records can be one, and each viewer's confirm/dismiss/snooze choice.
+
+The briefing (``calendars.needs_candidates``) and the actions share :func:`eligible`, so they
+cannot disagree about what a viewer may see. Only identifiers are read or stored.
+"""
+
+from datetime import UTC, date, timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+from pydantic import AwareDatetime
+from sqlalchemy import exists, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import aliased
+
+from app import documents, identity, manual_tasks, routines
+from app.models import (
+    Approval,
+    DocumentRecord,
+    FilingExecution,
+    ManualTask,
+    NeedsCandidateState,
+    NotificationDelivery,
+    Routine,
+    TaskReminder,
+)
+
+# Rule -> type of its first source, which is the record a choice is kept against.
+SOURCE_TYPES = {
+    "task_due": "manual_task",
+    "task_overdue": "manual_task",
+    "routine_window_ending": "routine",
+    "document_review": "document",
+    "filing_failed": "filing_execution",
+    "notification_failed": "notification_delivery",
+    "approval_pending": "approval",
+}
+Rule = Literal[
+    "task_due",
+    "task_overdue",
+    "routine_window_ending",
+    "document_review",
+    "filing_failed",
+    "notification_failed",
+    "approval_pending",
+]
+MAX_SNOOZE = timedelta(days=90)
+
+
+class Choose(manual_tasks.Scoped):
+    rule: Rule
+    source_id: UUID
+
+
+class Snooze(Choose):
+    until: AwareDatetime
+
+
+def eligible(rule, user, scope, now):
+    """``(query, id column)``: the records of this scope that ``rule`` can show this viewer.
+
+    The briefing narrows further (time window, routine end date); the first selected column is
+    always the first source's id. Reads take no row locks.
+    """
+    if rule in ("task_due", "task_overdue"):
+        return (
+            select(ManualTask.id).where(
+                *manual_tasks.visible(user, scope),
+                ManualTask.state == "active",
+                ManualTask.status == "open",
+                ManualTask.due_at.is_not(None),
+            ),
+            ManualTask.id,
+        )
+    if rule == "routine_window_ending":
+        return (
+            select(Routine.id, Routine.data).where(
+                *routines.visible(user, scope), Routine.state.in_(("active", "finished"))
+            ),
+            Routine.id,
+        )
+    if rule == "document_review":
+        return (
+            select(DocumentRecord.id).where(
+                *documents.visible(user, scope),
+                # A viewer cannot review another member's document.
+                DocumentRecord.owner_id == user.id,
+                DocumentRecord.state == "active",
+                DocumentRecord.reviewed.is_(False),
+            ),
+            DocumentRecord.id,
+        )
+    # Filing and notification records are the viewer's own, also in the shared scope.
+    if rule == "filing_failed":
+        later = aliased(FilingExecution)
+        return (
+            select(FilingExecution.id, FilingExecution.document_id)
+            .join(DocumentRecord, DocumentRecord.id == FilingExecution.document_id)
+            .where(
+                FilingExecution.owner_id == user.id,
+                FilingExecution.scope_key == scope,
+                FilingExecution.state == "failed",
+                FilingExecution.scrubbed_at.is_(None),
+                DocumentRecord.scope_key == scope,
+                DocumentRecord.state == "active",
+                ~exists().where(
+                    later.document_id == FilingExecution.document_id,
+                    later.plan_revision > FilingExecution.plan_revision,
+                ),
+            ),
+            FilingExecution.id,
+        )
+    if rule == "notification_failed":
+        return (
+            select(NotificationDelivery.id)
+            .join(TaskReminder, TaskReminder.id == NotificationDelivery.reminder_id)
+            .where(
+                NotificationDelivery.owner_id == user.id,
+                NotificationDelivery.scope_key == scope,
+                NotificationDelivery.state == "failed",
+                TaskReminder.cycle == NotificationDelivery.cycle,
+                TaskReminder.state.in_(("scheduled", "delivered")),
+            ),
+            NotificationDelivery.id,
+        )
+    if rule == "approval_pending":
+        # Visibility is the scope grant, as in the approvals list.
+        return (
+            select(Approval.id).where(
+                Approval.scope_key == scope,
+                Approval.status == "pending",
+                or_(Approval.expires_at.is_(None), Approval.expires_at > now),
+            ),
+            Approval.id,
+        )
+    raise ValueError("Unknown needs rule")
+
+
+def readable_end(data):
+    try:
+        return date.fromisoformat(data["values"]["ends_on"])
+    except (ValueError, KeyError, TypeError):
+        return None  # an unreadable plan is not evidence
+
+
+def _own(user, scope):
+    return NeedsCandidateState.owner_id == user.id, NeedsCandidateState.scope_key == scope
+
+
+def _hides(now):
+    return or_(NeedsCandidateState.state == "dismissed", NeedsCandidateState.snoozed_until > now)
+
+
+def shown(rule, user, scope, now):
+    """:func:`eligible` without what this viewer dismissed or snoozed, before any cap."""
+    query, column = eligible(rule, user, scope, now)
+    return query.where(
+        ~exists().where(
+            *_own(user, scope),
+            NeedsCandidateState.rule == rule,
+            NeedsCandidateState.source_id == column,
+            _hides(now),
+        )
+    )
+
+
+def hidden_among(db, rule, user, scope, now, identifiers):
+    return set(
+        db.scalars(
+            select(NeedsCandidateState.source_id).where(
+                *_own(user, scope),
+                NeedsCandidateState.rule == rule,
+                NeedsCandidateState.source_id.in_(identifiers),
+                _hides(now),
+            )
+        )
+    )
+
+
+def confirmed_codes(db, user, scope, identifiers):
+    return {
+        f"{rule}:{identifier}"
+        for rule, identifier in db.execute(
+            select(NeedsCandidateState.rule, NeedsCandidateState.source_id).where(
+                *_own(user, scope),
+                NeedsCandidateState.state == "confirmed",
+                NeedsCandidateState.source_id.in_(identifiers),
+            )
+        )
+    }
+
+
+def choose(db, token, csrf, body, action):
+    """Confirm, dismiss or snooze one candidate. The latest choice replaces the earlier one."""
+    current = manual_tasks.authority(db, token, csrf, body.scope, event_prefix="needs")
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    until = None
+    if action == "snooze":
+        if not now < body.until <= now + MAX_SNOOZE:
+            return identity.denied(db, 422, "needs.invalid_snooze", user=user, scope=body.scope)
+        until = body.until.astimezone(UTC)
+    query, column = eligible(body.rule, user, body.scope, now)
+    found = db.execute(query.where(column == body.source_id)).first()
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "needs.session_denied", user=user)
+    if found is None or (body.rule == "routine_window_ending" and readable_end(found[1]) is None):
+        return identity.denied(db, 404, "needs.not_found", user=user, scope=body.scope)
+    state = {"confirm": "confirmed", "dismiss": "dismissed", "snooze": None}[action]
+    factory = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    statement = factory(NeedsCandidateState.__table__).values(
+        id=uuid4(),
+        owner_id=user.id,
+        scope_key=body.scope,
+        rule=body.rule,
+        source_type=SOURCE_TYPES[body.rule],
+        source_id=body.source_id,
+        state=state,
+        snoozed_until=until,
+        created_at=now,
+        updated_at=now,
+    )
+    db.execute(
+        statement.on_conflict_do_update(
+            index_elements=["owner_id", "scope_key", "rule", "source_type", "source_id"],
+            set_={"state": state, "snoozed_until": until, "updated_at": now},
+        )
+    )
+    code = f"{body.rule}:{body.source_id}"
+    recorded = {"snoozed_until": until.isoformat()} if until else {}
+    identity.audit(
+        db,
+        "needs." + (state or "snoozed"),
+        "success",
+        user=user,
+        scope=body.scope,
+        entity_type=SOURCE_TYPES[body.rule],
+        entity=str(body.source_id),
+        metadata={"code": code, **recorded},
+    )
+    session.last_seen_at = now
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "scope": body.scope,
+            "code": code,
+            "state": state or "snoozed",
+            "snoozed_until": recorded.get("snoozed_until"),
+        },
+    )

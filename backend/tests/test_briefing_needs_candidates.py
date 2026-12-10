@@ -82,7 +82,7 @@ def test_task_due_covers_first_and_last_day_only(auth_client, auth_store):
     h = signin(auth_client)
     first = task(auth_client, h, due_at="2026-11-09T00:00:00Z").json()
     last = task(auth_client, h, due_at="2026-11-11T23:59:59Z").json()
-    task(auth_client, h, due_at="2026-11-08T23:59:59Z")  # overdue: listed, not a candidate
+    late = task(auth_client, h, due_at="2026-11-08T23:59:59Z").json()  # task_overdue
     task(auth_client, h, due_at="2026-11-12T00:00:00Z")  # after the horizon
     task(auth_client, h)  # undated
     done = task(auth_client, h, due_at="2026-11-10T09:00:00Z").json()
@@ -97,6 +97,14 @@ def test_task_due_covers_first_and_last_day_only(auth_client, auth_store):
             "sources": [{"type": "manual_task", "id": row["id"]}],
         }
         for row in (first, last)
+    ] + [
+        {
+            "code": f"task_overdue:{late['id']}",
+            "rule": "task_overdue",
+            "label": "candidate",
+            "confirmed": False,
+            "sources": [{"type": "manual_task", "id": late["id"]}],
+        }
     ]
     assert view(auth_client, h)["needs_candidates"] == body["needs_candidates"]
     with auth_store() as db:

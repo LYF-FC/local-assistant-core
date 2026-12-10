@@ -181,6 +181,7 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 - **Delivered (subset, synthetic):** bounded normalized snapshot reconciliation and day briefing (spec 054, [PR #8](https://github.com/LYF-FC/local-assistant-core/pull/8)); recurrence expansion, a synthetic cursor-based provider-mode sync and a 1–7 day briefing (spec 070, [PR #28](https://github.com/LYF-FC/local-assistant-core/pull/28), merge `b0a5a67`).
 - **Testing evidence:** `test_calendar_*.py`, `test_calendars.py`, `test_calendar_briefing_v2.py`, `integration/test_calendars_postgres.py`, `test_calendar_sync_postgres.py`, `test_calendar_provider_schema_postgres.py`.
 - **Merged engineering (spec 090, [PR #118](https://github.com/LYF-FC/local-assistant-core/pull/118), merged):** five identifier-only, unconfirmed needs-candidate rules in the scoped briefing (version 2); synthetic evidence only; no migration; no status, gate, verification or acceptance change ([convergence](specs/090-needs-candidates/convergence.md)).
+- **Branch engineering (spec 099, not merged):** Adds synthetic overdue-task and pending-approval needs candidates with per-viewer confirm, dismiss and snooze (migration `0047_needs_candidate_states`: one new table of identifiers and a choice, and the runtime role gains select, insert and update on it, no delete and no truncate); calendar data produces no candidate, and a dismissed one cannot be restored from the browser. The migration, the grant and clarifications 2 to 5 of the specification were approved by the owner on 10 December 2026 and are recorded in [DECISIONS.md](DECISIONS.md). Synthetic evidence only; PostgreSQL, browser and hosted CI results are not part of this record (see the pull request checks once opened); no status, gate, verification or acceptance change ([specification](specs/099-needs-candidate-controls/spec.md)).
 - **Outstanding:** a real sandbox provider (live read adapter) and provider acceptance; writes need authority, ownership, conflict and ambiguous-write tests first; unified briefing dashboard.
 - **Blockers:** real provider requires a separately approved sandbox account and data-flow declaration. **Next:** calendar connector spike (first spike, see §7).
 
@@ -295,6 +296,7 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 | 096 | #125 (merged) | 10 |
 | 097 | #128 (merged) | 5 |
 | 098 | #129 (merged) | 5 |
+| 099 | not yet opened | 4 |
 
 ## 6. Missing acceptance evidence
 

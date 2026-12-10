@@ -83,7 +83,7 @@ export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: 
             <ul>{briefing.routines.map(row => <li key={row.id}><strong>{row.title}</strong> · {routineNote(row)}</li>)}</ul>
           </>}
           <h4>Open due tasks shown: {briefing.tasks.length}</h4><ul>{briefing.tasks.map(row => <li key={row.id}>{row.title} · {row.overdue ? "Overdue before this day" : "Due in this day"} · {row.due_at}. {assigneeText(row, session.user.id)}</li>)}</ul>
-          {briefing.needs_candidates && <NeedsCandidates needs={briefing.needs_candidates} />}
+          {briefing.needs_candidates && <NeedsCandidates needs={briefing.needs_candidates} scope={briefing.scope} csrf={session.csrfToken} onChanged={() => void refresh()} onUnauthorized={onUnauthorized} />}
           <p>Undated and later tasks are outside this day view. Memory details and job health are not aggregated here.</p>
         </>}
         <div className="memory-actions"><button onClick={() => open({ view: "calendar", selection: data.selection })}>Open calendar and briefing</button><button onClick={() => open({ view: "tasks", scope: data.selection.scope })}>Open scoped task list</button></div>

@@ -20,9 +20,9 @@ export type CalendarPage={schema_version:1;scope:CalendarScope;items:Card[];next
 export type History={schema_version:1;source_id:string;scope:CalendarScope;current_revision:number;state:"active"|"forgotten";managed_copy:false|null;items:{revision:number;actor_id:string;created_at:string;snapshot:Data|null}[];next_cursor:number|null};
 export type AgendaEvent=Occurrence&{id:string;source_id:string;source_revision:number;source_label:string;stale:boolean;availability:Status;possible_conflict:boolean;recurring?:boolean;exception?:"none"|"modified";days?:string[];continues?:boolean;possible_duplicate_of?:string[];source_state?:SourceState;as_of?:string|null};
 export type AgendaCalendar=Omit<Card,"mode"|"sync">&{covers_day:boolean;stale:boolean;mode?:"manual"|"provider";source_state?:SourceState;as_of?:string|null;unreadable?:number;blocked_reason?:string|null};
-export const needRules={task_due:["manual_task"],routine_window_ending:["routine"],document_review:["document"],filing_failed:["filing_execution","document"],notification_failed:["notification_delivery"]} as const;
+export const needRules={task_due:["manual_task"],routine_window_ending:["routine"],document_review:["document"],filing_failed:["filing_execution","document"],notification_failed:["notification_delivery"],task_overdue:["manual_task"],approval_pending:["approval"]} as const;
 export type NeedRule=keyof typeof needRules;
-export type NeedCandidate={code:string;rule:NeedRule;label:"candidate";confirmed:false;sources:{type:string;id:string}[]};
+export type NeedCandidate={code:string;rule:NeedRule;label:"candidate";confirmed:boolean;sources:{type:string;id:string}[]};
 export type Needs={items:NeedCandidate[];truncated:boolean};
 export type Briefing={schema_version:1|2;scope:CalendarScope;day:string;timezone:string;checked_at:string;valid_until:string;start_at:string;end_at:string;horizon_days?:number;days?:DaySummary[];cancelled_count?:number;limits?:Limits;needs_candidates?:Needs;calendars:AgendaCalendar[];events:AgendaEvent[];routines?:RoutineItem[];tasks:(ActiveTask&{overdue:boolean})[];memories:{id:string;revision:number;title:string;source_reference:string}[];truncated:{calendars:boolean;events:boolean;tasks:boolean;memories:boolean};notice:string};
 const obj=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
@@ -82,11 +82,12 @@ function routineItem(v:unknown,start:number,end:number):RoutineItem{
  return {id:v.id,origin:"routine",routine_id:v.routine_id,owner_id:v.owner_id,title:v.title,local_date:v.local_date,due_at:v.due_at as string|null,outcome:v.outcome as RoutineItem["outcome"],task_id:v.task_id as string|null,task_status:v.task_status as RoutineItem["task_status"]};
 }
 // Identifiers only: extra fields are dropped, anything claiming more than "candidate" is refused.
-function needs(v:unknown,taskIds:Set<string>):Needs{
- if(!obj(v)||typeof v.truncated!=="boolean"||!Array.isArray(v.items)||v.items.length>125)invalid();
- const items=v.items.map(n=>{if(!obj(n)||!Object.hasOwn(needRules,n.rule as string)||n.label!=="candidate"||n.confirmed!==false||!Array.isArray(n.sources))invalid();const rule=n.rule as NeedRule,types:readonly string[]=needRules[rule];
+// An overdue candidate may be beyond the shown task page, but a shown task must agree that it is overdue.
+function needs(v:unknown,tasks:Map<string,boolean>):Needs{
+ if(!obj(v)||typeof v.truncated!=="boolean"||!Array.isArray(v.items)||v.items.length>175)invalid();
+ const items=v.items.map(n=>{if(!obj(n)||!Object.hasOwn(needRules,n.rule as string)||n.label!=="candidate"||typeof n.confirmed!=="boolean"||!Array.isArray(n.sources))invalid();const rule=n.rule as NeedRule,types:readonly string[]=needRules[rule];
   if(n.sources.length!==types.length)invalid();const sources=n.sources.map((s,i)=>{if(!obj(s)||s.type!==types[i]||!uuid(s.id))invalid();return {type:types[i],id:s.id};});
-  if(n.code!==`${rule}:${sources[0].id}`||(rule==="task_due"&&!taskIds.has(sources[0].id)))invalid();return {code:n.code as string,rule,label:"candidate" as const,confirmed:false as const,sources};});
+  if(n.code!==`${rule}:${sources[0].id}`||(rule==="task_due"&&!tasks.has(sources[0].id))||(rule==="task_overdue"&&tasks.get(sources[0].id)===false))invalid();return {code:n.code as string,rule,label:"candidate" as const,confirmed:n.confirmed,sources};});
  if(new Set(items.map(n=>n.code)).size!==items.length)invalid();
  return {items,truncated:v.truncated};
 }
@@ -118,7 +119,7 @@ export function parseBriefing(v:unknown,scope:CalendarScope,day:string,tz:string
   limits.routines=limit(l.routines);limits.unreadable_routine_items=l.unreadable_routine_items;
   if(limits.routines.shown!==routines.length||new Set(routines.map(r=>r.id)).size!==routines.length)invalid();
   result.routines=routines;
-  result.horizon_days=v.horizon_days as number;result.days=days;result.cancelled_count=v.cancelled_count as number;result.limits=limits;result.needs_candidates=needs(v.needs_candidates,new Set(tasks.map(t=>t.id)));
+  result.horizon_days=v.horizon_days as number;result.days=days;result.cancelled_count=v.cancelled_count as number;result.limits=limits;result.needs_candidates=needs(v.needs_candidates,new Map(tasks.map(t=>[t.id,t.overdue])));
  }
  return result;
 }
@@ -128,5 +129,7 @@ export async function listSources(scope:CalendarScope,after:string|null,csrf:str
 export async function createSource(label:string,scope:CalendarScope,csrf:string,signal:AbortSignal){const r=parseSource(await request("",{label,scope},csrf,signal),scope);if(r.revision!==1||!r.can_edit||!r.data||r.data.status!=="setup_required")invalid();return r;}
 export async function sourceAction(row:SourceMeta,op:"read"|"import"|"unavailable"|"forget",csrf:string,signal:AbortSignal,values:object={}){const v=parseSource(await request(`/${row.id}/${op}`,{scope:row.scope,...(op==="read"?{}:{expected_revision:row.revision}),...values},csrf,signal),row.scope);if(v.id!==row.id||v.owner_id!==row.owner_id||(op==="forget"?v.state!=="forgotten":v.state!=="active")||(op==="unavailable"||op==="forget"?v.revision!==row.revision+1:v.revision<row.revision))invalid();return v;}
 export async function getBriefing(scope:CalendarScope,day:string,tz:string,csrf:string,signal:AbortSignal,horizonDays?:number){return parseBriefing(await request("/briefing",{scope,day,timezone:tz,...(horizonDays===undefined?{}:{horizon_days:horizonDays})},csrf,signal),scope,day,tz);}
+export type NeedAction="confirm"|"dismiss"|"snooze";
+export async function chooseNeed(row:NeedCandidate,action:NeedAction,scope:CalendarScope,csrf:string,signal:AbortSignal,until?:string):Promise<void>{const r=await fetch(`/api/v1/needs/${action}`,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({scope,rule:row.rule,source_id:row.sources[0].id,...(action==="snooze"?{until}:{})})});if(!r.ok)throw new CalendarError(r.status);const v:unknown=await r.json();if(!obj(v)||v.schema_version!==1||v.scope!==scope||v.code!==row.code||v.state!=={confirm:"confirmed",dismiss:"dismissed",snooze:"snoozed"}[action])invalid();}
 export async function syncSource(row:SourceMeta,resync:boolean,csrf:string,signal:AbortSignal):Promise<SyncResult>{const v=await request(`/${row.id}/sync`,{scope:row.scope,resync},csrf,signal);if(!obj(v)||v.source_id!==row.id||!obj(v.provider)||!text(v.provider.status,16,1)||!obj(v.sync)||!text(v.sync.outcome,16,1))invalid();return v as unknown as SyncResult;}
 export async function history(row:SourceMeta,after:number,exported:boolean,csrf:string,signal:AbortSignal):Promise<History>{const v=await request(`/${row.id}/${exported?"export":"history"}`,{scope:row.scope,after,...(exported?{acknowledge_copy_limits:true}:{})},csrf,signal);if(!obj(v)||v.schema_version!==1||v.source_id!==row.id||v.scope!==row.scope||!int(v.current_revision,101,1)||!["active","forgotten"].includes(v.state as string)||v.managed_copy!==(exported?false:null)||!Array.isArray(v.items)||v.items.length>5||!(v.next_cursor===null||int(v.next_cursor,101,1)))invalid();const items=v.items.map((item,i)=>{if(!obj(item)||item.revision!==after+i+1||item.actor_id!==row.owner_id||!instant(item.created_at)||item.revision>(v.current_revision as number)||(v.state==="forgotten"?item.snapshot!==null:item.snapshot===null))invalid();return {revision:item.revision as number,actor_id:row.owner_id,created_at:item.created_at,snapshot:item.snapshot===null?null:data(item.snapshot)};});if(v.next_cursor!==null&&(items.length!==5||v.next_cursor!==items[4].revision))invalid();return {schema_version:1,source_id:row.id,scope:row.scope,current_revision:v.current_revision,state:v.state as History["state"],managed_copy:v.managed_copy as false|null,items,next_cursor:v.next_cursor as number|null};}

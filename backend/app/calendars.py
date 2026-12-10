@@ -2,17 +2,17 @@
 
 import itertools
 import json
-from datetime import date, datetime, timedelta
-from uuid import uuid5
+from datetime import datetime, timedelta
+from uuid import UUID, uuid5
 
-from sqlalchemy import exists, func, or_, select, update
-from sqlalchemy.orm import aliased
+from sqlalchemy import func, or_, select, update
 
 from app import calendar_codes as codes
 from app import calendar_contracts as contract
 from app import calendar_recurrence as rec
-from app import calendar_sync, calendar_view, documents, identity, manual_tasks, routines
+from app import calendar_sync, calendar_view, identity, manual_tasks, needs, routines
 from app.models import (
+    Approval,
     CalendarRevision,
     CalendarSource,
     DocumentRecord,
@@ -21,13 +21,13 @@ from app.models import (
     MemoryRecord,
     NotificationDelivery,
     Routine,
-    TaskReminder,
 )
 
 NEEDS_PER_RULE = 25
 NEEDS_NOTICE = (
-    " Needs candidates are unconfirmed and come only from existing records; missing, unknown or"
-    " stale coverage never produces one, and an empty list does not mean nothing is needed."
+    " Needs candidates come only from existing records and are unconfirmed unless marked confirmed;"
+    " dismissed and snoozed ones are left out; missing, unknown or stale coverage never produces"
+    " one, and an empty list does not mean nothing is needed."
 )
 
 
@@ -376,85 +376,65 @@ def _candidate(rule, *sources):
 
 
 def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
-    """Spec 090: positive records only, identifiers only. Calendar coverage is never an input.
+    """Specs 090 and 099: positive records only, identifiers only. Calendar is never an input.
 
     The reads take no row locks: only identifiers leave, and locking routines after tasks
-    would invert the routine lifecycle's lock order.
+    would invert the routine lifecycle's lock order. What the viewer dismissed or snoozed is
+    left out before each cap, so it never uses up a rule's places. The exception is task_due, which only
+    examines the briefing's own first 25 tasks: a dismissed one still uses a place (spec 099, spec.md).
     """
+    now = identity.now_utc()
+    listed = tasks[:NEEDS_PER_RULE]
+    hidden = needs.hidden_among(db, "task_due", user, scope, now, [r.id for r in listed])
     due = [
         _candidate("task_due", ("manual_task", r.id))
-        for r in tasks[:NEEDS_PER_RULE]
-        if identity.aware(r.due_at) >= start  # the task query already ends at the horizon
+        for r in listed
+        # the task query already ends at the horizon
+        if identity.aware(r.due_at) >= start and r.id not in hidden
     ]
     ending = []
     for identifier, data in db.execute(
-        select(Routine.id, Routine.data)
-        .where(*routines.visible(user, scope), Routine.state.in_(("active", "finished")))
-        .order_by(Routine.id)
+        needs.shown("routine_window_ending", user, scope, now).order_by(Routine.id)
     ):
-        try:
-            ends_on = date.fromisoformat(data["values"]["ends_on"])
-        except (ValueError, KeyError, TypeError):
-            continue  # an unreadable plan is not evidence
-        if first_day <= ends_on <= last_day:
+        ends_on = needs.readable_end(data)
+        if ends_on is not None and first_day <= ends_on <= last_day:
             ending.append(_candidate("routine_window_ending", ("routine", identifier)))
+
+    def bounded(rule, *order, where=()):
+        query = needs.shown(rule, user, scope, now).where(*where)
+        return db.execute(query.order_by(*order).limit(NEEDS_PER_RULE + 1))
+
     unreviewed = [
         _candidate("document_review", ("document", identifier))
-        for identifier in db.scalars(
-            select(DocumentRecord.id)
-            .where(
-                *documents.visible(user, scope),
-                # A viewer cannot review another member's document.
-                DocumentRecord.owner_id == user.id,
-                DocumentRecord.state == "active",
-                DocumentRecord.reviewed.is_(False),
-            )
-            .order_by(DocumentRecord.id)
-            .limit(NEEDS_PER_RULE + 1)
-        )
+        for (identifier,) in bounded("document_review", DocumentRecord.id)
     ]
-    # Document review, filing and notification records are the viewer's own, also in the shared scope.
-    later = aliased(FilingExecution)
     filings = [
         _candidate("filing_failed", ("filing_execution", identifier), ("document", document))
-        for identifier, document in db.execute(
-            select(FilingExecution.id, FilingExecution.document_id)
-            .join(DocumentRecord, DocumentRecord.id == FilingExecution.document_id)
-            .where(
-                FilingExecution.owner_id == user.id,
-                FilingExecution.scope_key == scope,
-                FilingExecution.state == "failed",
-                FilingExecution.scrubbed_at.is_(None),
-                DocumentRecord.scope_key == scope,
-                DocumentRecord.state == "active",
-                ~exists().where(
-                    later.document_id == FilingExecution.document_id,
-                    later.plan_revision > FilingExecution.plan_revision,
-                ),
-            )
-            .order_by(FilingExecution.id)
-            .limit(NEEDS_PER_RULE + 1)
-        )
+        for identifier, document in bounded("filing_failed", FilingExecution.id)
     ]
     notifications = [
         _candidate("notification_failed", ("notification_delivery", identifier))
-        for identifier in db.scalars(
-            select(NotificationDelivery.id)
-            .join(TaskReminder, TaskReminder.id == NotificationDelivery.reminder_id)
-            .where(
-                NotificationDelivery.owner_id == user.id,
-                NotificationDelivery.scope_key == scope,
-                NotificationDelivery.state == "failed",
-                TaskReminder.cycle == NotificationDelivery.cycle,
-                TaskReminder.state.in_(("scheduled", "delivered")),
-            )
-            .order_by(NotificationDelivery.id)
-            .limit(NEEDS_PER_RULE + 1)
+        for (identifier,) in bounded("notification_failed", NotificationDelivery.id)
+    ]
+    overdue = [
+        _candidate("task_overdue", ("manual_task", identifier))
+        for (identifier,) in bounded(
+            "task_overdue", ManualTask.due_at, ManualTask.id, where=(ManualTask.due_at < start,)
         )
     ]
-    rules = (due, ending, unreviewed, filings, notifications)
+    approvals = [
+        _candidate("approval_pending", ("approval", identifier))
+        for (identifier,) in bounded("approval_pending", Approval.id)
+    ]
+    rules = (due, ending, unreviewed, filings, notifications, overdue, approvals)
+    items = [item for found in rules for item in found[:NEEDS_PER_RULE]]
+    confirmed = needs.confirmed_codes(
+        db, user, scope, [UUID(item["sources"][0]["id"]) for item in items]
+    )
+    for item in items:
+        item["confirmed"] = item["code"] in confirmed
     return {
-        "items": [item for found in rules for item in found[:NEEDS_PER_RULE]],
+        "items": items,
         "truncated": len(tasks) > NEEDS_PER_RULE
         or any(len(found) > NEEDS_PER_RULE for found in rules),
     }
