@@ -19,7 +19,7 @@ No new endpoint, table, migration, grant, audit event kind or dependency.
 
 The requirements table in `spec.md` matches the code. Two additions were made while implementing: search
 responses of calendars and routines carry `checked_at`, and the tests live in new files instead of the spec
-091 ones (both recorded in `spec.md` and `plan.md`).
+091 ones (recorded in `spec.md` and `plan.md` respectively).
 
 ## Tested, as separate facts
 
