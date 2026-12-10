@@ -121,6 +121,22 @@ group(
     ],
 )
 group(
+    "/api/v1/policy",
+    [
+        (
+            "POST",
+            f"/{action}",
+            credited(
+                "own-person rows only: another member never sees or revokes them, and a missing session "
+                "or bad CSRF token is refused without a write; no household content is stored",
+                "test_connector_policy.py::test_permissions_are_private_to_their_person",
+                "test_connector_policy.py::test_a_refused_change_writes_nothing",
+            ),
+        )
+        for action in ("query", "grant", "revoke")
+    ],
+)
+group(
     "/api/v1/context",
     [
         ("GET", "/candidates", swept("context", "listing")),

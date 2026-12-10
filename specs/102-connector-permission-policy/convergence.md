@@ -1,0 +1,46 @@
+# Convergence
+
+Spec, plan and tasks were checked against the code. Contract items 1-8 are implemented. The
+migration, runtime grant and audit event names in `spec.md` are **not approved**; they await the
+owner, as do the open clarifications.
+
+## Tested
+
+SQLite, in process (`test_connector_policy.py`, recording stubs): deny on an empty table; person,
+connector and action-class independence; own-person privacy and refused changes; paging; grant,
+revoke and re-grant with audit; zero stub calls without permission or approval; one call per
+approval, for the notification and the filing worker; expiry, rejection, retry, wrong member,
+wrong effect or connector, forged and API-consumed approvals; `read` before a lookup. Existing
+approval, notification and filing tests pass unchanged. The route inventory, migration head and
+history-portability matrix checks were extended.
+
+## `make check`
+
+`policy` and `frontend` targets pass (frontend: 1177 tests, build). The `backend` target **fails on
+this Mac**: the errors and failures are in the recovery-set, recovery-staging and calendar-fetch
+tests. The recovery-set code uses `os.O_PATH` (`app/recovery_set/fsset.py`), which is Linux-only.
+This branch does not change those modules; the calendar-fetch failure was not traced, and no
+comparison run on `main` was made. Lint and format pass.
+
+## Not run
+
+`integration/test_connector_policy_postgres.py`, the 0048 step in `test_migrations.py`,
+`scripts/test-db-restore.sh`, every other PostgreSQL test, browser and container tests. No new
+browser test exists.
+
+## Remains and limits
+
+- No real connector exists. Nothing in the running application constructs an external adapter; the
+  gate is exercised only by test stubs.
+- Subclasses of the built-in synthetic adapters count as built-in.
+- A denied row stays due. Each pass re-audits it, and enough denied rows (100) would crowd others
+  out of a bounded pass. Needs a parked state before a real connector.
+- A revoke that commits after a claim does not stop that claim's call.
+- A rejected request leaves its delivery or filing pending until cancelled or its source closes;
+  deliveries have no owner cancel.
+- The approvals screen lists a send approval but offers decisions for `validation.noop` only;
+  deciding one needs the API or a later UI slice.
+- Policy rows have no export.
+- Migration number 0048 collides with the unmerged spec 100 branch; whichever merges second must
+  renumber and re-parent, including the head checks in tests and the restore drill.
+- The CORE-04 register row and the `PROJECT_MASTER.md` entry are updated in the A6 step.

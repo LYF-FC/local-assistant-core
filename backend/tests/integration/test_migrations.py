@@ -278,6 +278,13 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "needs_candidate_states" in inspect(engine).get_table_names()
+        # Spec 102: 0048 downgrades and upgrades on its own, removing only its own table.
+        migrate("downgrade", "0047_needs_candidate_states")
+        assert "connector_policies" not in inspect(engine).get_table_names()
+        assert "needs_candidate_states" in inspect(engine).get_table_names()
+        migrate("upgrade", "head")
+        migrate("check")
+        assert "connector_policies" in inspect(engine).get_table_names()
         # Spec 084: 0041 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0040_filing_folder_authority")
         assert "recovery_observations" not in inspect(engine).get_table_names()

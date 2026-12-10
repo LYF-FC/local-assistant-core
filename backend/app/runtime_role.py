@@ -193,6 +193,12 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 102: revocation is an update; nothing deletes a permission row.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.connector_policies TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 084: recorded recovery observations are read-only to the application.
         cursor.execute(
             sql.SQL("GRANT SELECT ON public.recovery_observations TO {}").format(

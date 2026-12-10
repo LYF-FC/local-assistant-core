@@ -1529,3 +1529,24 @@ class NeedsCandidateState(Base):
     snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ConnectorPolicy(Base):
+    """One person's permission for one connector and action class (spec 102). Absent means deny."""
+
+    __tablename__ = "connector_policies"
+    __table_args__ = (
+        UniqueConstraint("person_id", "connector", "action_class", name="uq_connector_policy"),
+        CheckConstraint(
+            "action_class IN ('read','propose','write','external_send')",
+            name="ck_connector_policy_class",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    connector: Mapped[str] = mapped_column(String(64), nullable=False)
+    action_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

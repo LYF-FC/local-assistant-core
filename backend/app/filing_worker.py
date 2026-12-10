@@ -26,6 +26,7 @@ from app import (
     folder_authority,
     folder_destination,
     identity,
+    policy,
     synthetic_ledger,
     worker_heartbeats,
 )
@@ -132,7 +133,7 @@ def folder_original(db, source, row):
     )
 
 
-def claim(db, candidate, kind=filing.DESTINATION):
+def claim(db, candidate, kind=filing.DESTINATION, connector=None):
     # Lock order everywhere: owner, source, review, filing row. Forgetting follows the same order.
     user, granted = lock_owner(db, candidate.owner_id, candidate.scope_key)
     if kind == filing.LOCAL_FOLDER:
@@ -166,6 +167,11 @@ def claim(db, candidate, kind=filing.DESTINATION):
         )
         return "unknown", None
     if row.state == "unknown":
+        # A lookup contacts the connector too (spec 102).
+        if connector is not None and not policy.evaluate(
+            db, candidate.owner_id, connector, "read", candidate.scope_key
+        ):
+            return "denied", None
         # The episode is identified by the revision that put the row into this unknown state.
         return "reconcile", (str(row.id), row.revision)
     reason, effect = inspect(row, user, granted, source, review)
@@ -196,6 +202,10 @@ def claim(db, candidate, kind=filing.DESTINATION):
     if reason:
         filing.change(db, row, "cancelled", now, **filing.resolve("cancelled", now, reason))
         return "cancelled", None
+    if connector is not None and not policy.authorize_send(
+        db, user, row.scope_key, connector, [str(row.id), *effect]
+    ):
+        return "denied", None
     filing.change(
         db,
         row,
@@ -371,7 +381,7 @@ def process(maker, candidate, destination, write_ok=True):
     ):
         return "skipped"  # quarantine or reconcile-only: fresh work and retries never write
     with maker.begin() as db:
-        action, payload = claim(db, candidate, kind)
+        action, payload = claim(db, candidate, kind, policy.governed(destination))
     if action == "apply" and kind == filing.LOCAL_FOLDER:
         return publish_locked(maker, candidate, payload[-1], destination)
     if action == "reconcile" and kind == filing.LOCAL_FOLDER:
@@ -437,9 +447,12 @@ def run_once(destination, maker=SessionLocal, limit=100, reconcile_only=False):
             "failed",
             "cancelled",
             "skipped",
+            "denied",
             "errors",
         )
     }
+    if kind == filing.LOCAL_FOLDER and policy.governed(destination) is not None:
+        raise ValueError("An external connector cannot use the local folder kind")
     write_ok = True
     try:
         if kind == filing.LOCAL_FOLDER:

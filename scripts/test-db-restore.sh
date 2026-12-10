@@ -46,6 +46,9 @@ VALUES ('99999999-9999-4999-8999-000000000971','household_shared','2026-12-25','
 -- Spec 099: a viewer's candidate choice must survive the restore.
 INSERT INTO needs_candidate_states (id,owner_id,scope_key,rule,source_type,source_id,state,created_at,updated_at)
 VALUES ('99999999-9999-4999-8999-000000000991','22222222-2222-4222-8222-222222222222','household_shared','task_overdue','manual_task','99999999-9999-4999-8999-000000000992','dismissed',now(),now());
+-- Spec 102: a revoked connector permission must stay revoked across the restore.
+INSERT INTO connector_policies (id,person_id,connector,action_class,granted_at,revoked_at)
+VALUES ('99999999-9999-4999-8999-000000001021','22222222-2222-4222-8222-222222222222','synthetic_stub','external_send',now(),now());
 INSERT INTO approvals (id,scope_key,action_type,status,requested_by,request_payload,payload_hash,policy_version,expires_at,requested_at)
 VALUES ('33333333-3333-4333-8333-333333333333','technical_admin','validation.noop','pending','22222222-2222-4222-8222-222222222222','{}',repeat('a',64),'v0.1-record-only-1',now()+interval '15 minutes',now());
 UPDATE approvals SET status='approved',approved_by='22222222-2222-4222-8222-222222222222',resolved_at=now() WHERE id='33333333-3333-4333-8333-333333333333';
@@ -289,7 +292,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0047_needs_candidate_states ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0048_connector_policy ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.
@@ -301,6 +304,7 @@ RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -At
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT category || ':' || value_bytes FROM capacity_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == disk_headroom:4096 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT scope_key || ':' || holiday_date FROM routine_holidays WHERE id='99999999-9999-4999-8999-000000000971'")" == household_shared:2026-12-25 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT rule || ':' || state FROM needs_candidate_states WHERE id='99999999-9999-4999-8999-000000000991'")" == task_overdue:dismissed ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT connector || ':' || action_class || ':' || (revoked_at IS NOT NULL) FROM connector_policies WHERE id='99999999-9999-4999-8999-000000001021'")" == synthetic_stub:external_send:true ]]
 for statement in "UPDATE recovery_observations SET outcome='succeeded'" "INSERT INTO recovery_observations (id,kind,outcome,recorded_at) VALUES ('99999999-9999-4999-8999-000000000843','backup_recorded','succeeded',now()-interval '1 day')"; do
   if docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -v ON_ERROR_STOP=1 -c "$statement" >/dev/null 2>&1; then
     echo "Restored recovery observation guard did not reject a write" >&2
@@ -367,6 +371,10 @@ SQL
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'needs_candidate_states', 'INSERT')")" == t ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'needs_candidate_states', 'UPDATE')")" == t ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'needs_candidate_states', 'DELETE,TRUNCATE')")" == f ]]
+for privilege in SELECT INSERT UPDATE; do
+  [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'connector_policies', '$privilege')")" == t ]]
+done
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'connector_policies', 'DELETE,TRUNCATE')")" == f ]]
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python -m app.work_storage --environment test --workspace synthetic-work-restore)
 BUTLER_CI_WORK_RESTORE_ROLE=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT 'butler_work_' || oid::text || '_88888888888848888888888888888888' FROM pg_database WHERE datname=current_database()")
 [[ "$BUTLER_CI_WORK_RESTORE_ROLE" =~ ^butler_work_[0-9]+_88888888888848888888888888888888$ && "$BUTLER_CI_WORK_SOURCE_ROLE" != "$BUTLER_CI_WORK_RESTORE_ROLE" ]]
