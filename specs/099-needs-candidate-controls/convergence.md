@@ -1,6 +1,6 @@
 # Convergence 099
 
-Branch engineering on `codex/muse-spec099-durable`, base `910fb5b`. Not merged, not accepted. Synthetic data only. No status record is changed here.
+Branch engineering on `codex/muse-spec099-durable`, built on `910fb5b`; `main` was merged in afterwards, so the merge base is now `4d60ba0`. The results below were recorded before that merge. Not merged, not accepted. Synthetic data only.
 
 ## Implemented
 
@@ -32,6 +32,6 @@ The backend failures and errors are in `test_recovery_set_*`, `test_recovery_sta
 ## Remaining
 
 - Owner review: migration 0047, the runtime grant, the three audit event names, and clarifications 2 to 5 in `spec.md`.
-- Status records (A6) and the gate entry that `AGENTS.md` asks to update with delivered behavior.
+- A Linux `make check` and the unrun suites listed above, on the tree that includes the later `main` merge.
 - No screen to restore a dismissed candidate; no export of choices.
 - Slice 2: calendar-derived needs and suggested next actions.

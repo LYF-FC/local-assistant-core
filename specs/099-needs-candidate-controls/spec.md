@@ -19,7 +19,7 @@ The scope listed five open items. The slice was handed over as approved includin
 | 1 | Slice boundary | Both new rules and confirm/dismiss/snooze are in this slice (the task title says so). Calendar-derived needs and suggested next actions are not. |
 | 2 | Who sees `approval_pending` | Anyone holding a current grant on the scope, as the approvals list does. Bound approvers get nothing extra. |
 | 3 | Snooze bound | An explicit timestamp with a zone, after now and at most 90 days after now. No presets. |
-| 4 | Audit events | `needs.confirmed`, `needs.dismissed`, `needs.snoozed`; denials `needs.*_denied` / `needs.not_found`. They fall outside the technical audit summary, which counts only `auth.`, `admin.` and `operations.` events. |
+| 4 | Audit events | `needs.confirmed`, `needs.dismissed`, `needs.snoozed`; denials `needs.*_denied` / `needs.not_found` / `needs.invalid_snooze`. They fall outside the technical audit summary, which counts only `auth.`, `admin.` and `operations.` events. |
 | 5 | Migration number | `0047_needs_candidate_states`, after `0046_routine_holidays` on `main` at `910fb5b`. |
 
 Decided during implementation, where the scope did not say:
