@@ -75,7 +75,10 @@ it("keeps identifier-only candidates in server order and drops anything else",()
 it.each([
  undefined,
  {items:[docNeed]},
- {items:[{...docNeed,confirmed:true}],truncated:false},
+ {items:[{...docNeed,confirmed:"true"}],truncated:false},
+ {items:[{...docNeed,confirmed:null}],truncated:false},
+ {items:[{...docNeed,confirmed:undefined}],truncated:false},
+ {items:[{...docNeed,rule:"approval_pending",code:`approval_pending:${id}`}],truncated:false},
  {items:[{...docNeed,label:"confirmed"}],truncated:false},
  {items:[{...docNeed,rule:"inferred_need"}],truncated:false},
  {items:[{...docNeed,code:`document_review:${other}`}],truncated:false},
@@ -84,6 +87,10 @@ it.each([
  {items:[docNeed,docNeed],truncated:false},
  {items:[{...docNeed,rule:"task_due",code:`task_due:${id}`,sources:[{type:"manual_task",id}]}],truncated:false},
 ])("refuses missing or overstated candidates %#",needs=>{expect(()=>parseNeeds(needs)).toThrow();});
+const overdueNeed={code:`task_overdue:${other}`,rule:"task_overdue" as const,label:"candidate" as const,confirmed:true,sources:[{type:"manual_task",id:other}]};
+const approvalNeed={code:`approval_pending:${id}`,rule:"approval_pending" as const,label:"candidate" as const,confirmed:false,sources:[{type:"approval",id}]};
+it("accepts overdue and approval candidates and a confirmed flag",()=>{expect(parseNeeds({items:[overdueNeed,approvalNeed],truncated:false}).needs_candidates?.items).toEqual([overdueNeed,approvalNeed]);});
+it("words confirmed, overdue and approval candidates",()=>{expect(needText(overdueNeed)).toBe(`Confirmed candidate: An open task is overdue. Source: manual task ${other}.`);expect(needText(approvalNeed)).toBe(`Candidate, not confirmed: An approval is waiting for a decision. Source: approval ${id}.`);});
 it("words every candidate as unconfirmed with its source references",()=>{expect(needText(docNeed)).toBe(`Candidate, not confirmed: A document is marked as not reviewed. Source: document ${id}.`);expect(needText(filingNeed)).toBe(`Candidate, not confirmed: A filing is recorded as failed. Source: filing execution ${other}, document ${id}.`);});
 
 it("leaves routine limit notes out of the Calendar panel, which never shows routine items",()=>{const value=parsed(withRoutines([routine],3,1));expect(limitNotes(value,{routines:false})).toEqual([]);});

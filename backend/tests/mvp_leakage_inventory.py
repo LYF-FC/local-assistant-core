@@ -105,6 +105,22 @@ group(
     ],
 )
 group(
+    "/api/v1/needs",
+    [
+        (
+            "POST",
+            f"/{action}",
+            credited(
+                "own-viewer state only: another member's private record answers 404, a revoked grant and a "
+                "bad CSRF token are refused, and one viewer's choice never changes another's briefing",
+                "test_needs_candidate_controls.py::test_choices_are_private_to_their_viewer",
+                "test_needs_candidate_controls.py::test_a_refused_action_writes_nothing",
+            ),
+        )
+        for action in ("confirm", "dismiss", "snooze")
+    ],
+)
+group(
     "/api/v1/context",
     [
         ("GET", "/candidates", swept("context", "listing")),

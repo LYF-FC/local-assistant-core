@@ -119,8 +119,10 @@ export function needText(row: NeedCandidate): string {
     document_review: "A document is marked as not reviewed",
     filing_failed: "A filing is recorded as failed",
     notification_failed: "A notification is recorded as failed",
+    task_overdue: "An open task is overdue",
+    approval_pending: "An approval is waiting for a decision",
   }[row.rule];
-  return `Candidate, not confirmed: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.`;
+  return `${row.confirmed ? "Confirmed candidate" : "Candidate, not confirmed"}: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.`;
 }
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];

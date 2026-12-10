@@ -1483,3 +1483,49 @@ class CapacityObservation(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     value_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class NeedsCandidateState(Base):
+    """One viewer's confirm, dismiss or snooze choice for one needs candidate (spec 099)."""
+
+    __tablename__ = "needs_candidate_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id",
+            "scope_key",
+            "rule",
+            "source_type",
+            "source_id",
+            name="uq_needs_candidate_state",
+        ),
+        CheckConstraint(
+            "scope_key IN ('household_shared','member_a_private','member_b_private')",
+            name="ck_needs_candidate_scope",
+        ),
+        CheckConstraint(
+            "(rule IN ('task_due','task_overdue') AND source_type='manual_task') "
+            "OR (rule='routine_window_ending' AND source_type='routine') "
+            "OR (rule='document_review' AND source_type='document') "
+            "OR (rule='filing_failed' AND source_type='filing_execution') "
+            "OR (rule='notification_failed' AND source_type='notification_delivery') "
+            "OR (rule='approval_pending' AND source_type='approval')",
+            name="ck_needs_candidate_rule",
+        ),
+        CheckConstraint(
+            "(state IS NOT NULL AND state IN ('confirmed','dismissed') AND snoozed_until IS NULL) "
+            "OR (state IS NULL AND snoozed_until IS NOT NULL)",
+            name="ck_needs_candidate_choice",
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    scope_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    rule: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    state: Mapped[str | None] = mapped_column(String(16))
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
