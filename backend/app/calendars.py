@@ -2,6 +2,7 @@
 
 import itertools
 import json
+from collections import Counter
 from datetime import datetime, timedelta
 from uuid import UUID, uuid5
 
@@ -24,10 +25,13 @@ from app.models import (
 )
 
 NEEDS_PER_RULE = 25
+OVERLOAD_EVENTS = 6  # more events than this from one source on one day is a candidate
 NEEDS_NOTICE = (
     " Needs candidates come only from existing records and are unconfirmed unless marked confirmed;"
-    " dismissed and snoozed ones are left out; missing, unknown or stale coverage never produces"
-    " one, and an empty list does not mean nothing is needed."
+    " dismissed and snoozed ones are left out; apart from the busy-calendar rule, missing, unknown"
+    " or stale coverage never produces one; a busy-calendar candidate says when freshness cannot be"
+    " trusted; and an empty list does not mean nothing is needed. Suggested next actions follow"
+    " fixed rules, not a model."
 )
 
 
@@ -375,8 +379,12 @@ def _candidate(rule, *sources):
     }
 
 
-def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
-    """Specs 090 and 099: positive records only, identifiers only. Calendar is never an input.
+def needs_candidates(db, user, scope, first_day, last_day, start, tasks, busiest, unexamined):
+    """Specs 090, 099 and 100: positive records only, identifiers only.
+
+    Only ``calendar_overload_day`` reads calendar data: ``busiest`` maps each composed source, in
+    id order, to ``(most events on one requested day, source state)``; ``unexamined`` says the
+    briefing left sources or occurrences out.
 
     The reads take no row locks: only identifiers leave, and locking routines after tasks
     would invert the routine lifecycle's lock order. What the viewer dismissed or snoozed is
@@ -426,7 +434,21 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
         _candidate("approval_pending", ("approval", identifier))
         for (identifier,) in bounded("approval_pending", Approval.id)
     ]
-    rules = (due, ending, unreviewed, filings, notifications, overdue, approvals)
+    crowded = {
+        identifier: state
+        for identifier, (count, state) in busiest.items()
+        if count > OVERLOAD_EVENTS
+    }
+    dismissed = needs.hidden_among(db, "calendar_overload_day", user, scope, now, list(crowded))
+    overload = [
+        {
+            **_candidate("calendar_overload_day", ("calendar_source", identifier)),
+            "freshness": "trusted" if state == "available" else "untrusted",
+        }
+        for identifier, state in crowded.items()
+        if identifier not in dismissed
+    ]
+    rules = (due, ending, unreviewed, filings, notifications, overdue, approvals, overload)
     items = [item for found in rules for item in found[:NEEDS_PER_RULE]]
     confirmed = needs.confirmed_codes(
         db, user, scope, [UUID(item["sources"][0]["id"]) for item in items]
@@ -435,8 +457,35 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks):
         item["confirmed"] = item["code"] in confirmed
     return {
         "items": items,
-        "truncated": len(tasks) > NEEDS_PER_RULE
+        "truncated": unexamined
+        or len(tasks) > NEEDS_PER_RULE
         or any(len(found) > NEEDS_PER_RULE for found in rules),
+    }
+
+
+def next_actions(db, user, scope, start):
+    """Spec 100: fixed rules, identifiers only, no controls. Candidate choices do not apply."""
+    now = identity.now_utc()
+
+    def bounded(rule, *order, where=()):
+        query, _ = needs.eligible(rule, user, scope, now)
+        query = query.where(*where).order_by(*order).limit(NEEDS_PER_RULE + 1)
+        return list(db.scalars(query))
+
+    overdue = bounded(
+        "task_overdue", ManualTask.due_at, ManualTask.id, where=(ManualTask.due_at < start,)
+    )
+    found = (
+        ("review_task", "manual_task", overdue),
+        ("decide_approval", "approval", bounded("approval_pending", Approval.id)),
+    )
+    return {
+        "items": [
+            {"action": action, "source": {"type": kind, "id": str(identifier)}}
+            for action, kind, identifiers in found
+            for identifier in identifiers[:NEEDS_PER_RULE]
+        ],
+        "truncated": any(len(identifiers) > NEEDS_PER_RULE for _, _, identifiers in found),
     }
 
 
@@ -513,6 +562,7 @@ def briefing(db, token, csrf, body):
     truncated_series = 0
     omitted_series = 0
     cancelled_total = 0
+    busiest = {}
     for source in sources[:25]:
         provider = states.get(source.id)
         snap = source.data["window"]
@@ -595,6 +645,8 @@ def briefing(db, token, csrf, body):
             )
         unreadable_total += unreadable
         if horizon:
+            per_day = Counter(day for placed in placed_events for day in placed["days"])
+            busiest[source.id] = (max(per_day.values(), default=0), state)
             for placed in placed_events:
                 placed.update(source_state=state, as_of=stamp(as_of) if as_of else None)
         events.extend(placed_events)
@@ -627,11 +679,20 @@ def briefing(db, token, csrf, body):
         calendar_view.duplicate_notes(events)
     needs = (
         needs_candidates(
-            db, user, body.scope, body.day, body.day + timedelta(days=count - 1), start, tasks
+            db,
+            user,
+            body.scope,
+            body.day,
+            body.day + timedelta(days=count - 1),
+            start,
+            tasks,
+            busiest,
+            len(sources) > 25 or truncated_series > 0,
         )
         if horizon
         else None
     )
+    actions = next_actions(db, user, body.scope, start) if horizon else None
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "briefing.session_denied", user=user)
     checked = identity.now_utc()
@@ -652,7 +713,14 @@ def briefing(db, token, csrf, body):
             if routine
             else {}
         ),
-        **({"needs": [item["code"] for item in needs["items"]]} if horizon else {}),
+        **(
+            {
+                "needs": [item["code"] for item in needs["items"]],
+                "next_actions": [f"{a['action']}:{a['source']['id']}" for a in actions["items"]],
+            }
+            if horizon
+            else {}
+        ),
     )
     over_events = max(0, len(events) - 100) + omitted_series
     limits = {
@@ -718,6 +786,7 @@ def briefing(db, token, csrf, body):
         ]
         body_out["cancelled_count"] = cancelled_total
         body_out["needs_candidates"] = needs
+        body_out["next_actions"] = actions
         body_out["notice"] += NEEDS_NOTICE
     return identity.Result(200, body_out)
 

@@ -78,6 +78,19 @@ test.describe.serial("scoped daily overview",()=>{
   await item(later.id).getByLabel("Snooze until (this device's time)",{exact:true}).fill(local);await item(later.id).getByRole("button",{name:"Snooze",exact:true}).click();await expect(item(kept.id)).toBeVisible();await expect(item(later.id)).toHaveCount(0);
   await page.reload();csrf=await enter(page);await refresh(page);await expect(item(kept.id)).toContainText("Confirmed candidate");await expect(item(dropped.id)).toHaveCount(0);await expect(item(later.id)).toHaveCount(0);
  });
+ test("a busy calendar is marked untrusted and next actions are listed read-only",async({page})=>{
+  const csrf=await enter(page),scope="member_a_private";
+  const calendar=await post(page,csrf,"/api/v1/calendars",{scope,label:"Synthetic busy calendar"});
+  const events=Array.from({length:7},(_,i)=>({...snapshot().events[0],uid:`synthetic-busy-${i}`,timezone:"UTC",start:"2026-10-25T09:00:00Z",end:"2026-10-25T10:00:00Z"}));
+  await post(page,csrf,`/api/v1/calendars/${calendar.id}/import`,{scope,expected_revision:calendar.revision,window:{...snapshot(),timezone:"UTC",cursor:"synthetic-busy",fetched_at:new Date(Date.now()-48*3600000).toISOString(),events}});
+  const task=await post(page,csrf,"/api/v1/tasks",{scope,title:"Synthetic next action task",due_at:"2026-10-20T09:00:00Z",assignment:"unknown",source_reference:"Synthetic needs source"});
+  await refresh(page);
+  const needs=panel(page).getByRole("region",{name:"Needs candidates",exact:true}),busy=needs.getByRole("listitem").filter({hasText:calendar.id});
+  await expect(busy).toContainText("Calendar freshness cannot be trusted.");
+  const actions=panel(page).getByRole("region",{name:"Suggested next actions",exact:true});
+  await expect(actions).toContainText(`Review an overdue task: manual task ${task.id}.`);await expect(actions.getByRole("button")).toHaveCount(0);
+  await busy.getByRole("button",{name:"Dismiss",exact:true}).click();await expect(busy).toHaveCount(0);
+ });
  test("overview discloses first-page review limits and isolates ordinary service/malformed failures",async({page})=>{
   const csrf=await enter(page);for(let i=0;i<24;i++)await upload(page,csrf,`Synthetic overview page ${i}`);await refresh(page);await expect(panel(page)).toContainText("First page: 25 documents examined");await expect(panel(page)).toContainText("later pages may contain additional review work");
   await page.route("**/api/v1/calendars/briefing",route=>route.fulfill({status:503,body:"Synthetic private service trace"}));await refresh(page);await expect(panel(page)).toContainText("Agenda unavailable");await expect(panel(page)).toContainText("25 documents examined");await expect(panel(page)).not.toContainText("private service trace");await page.unroute("**/api/v1/calendars/briefing");

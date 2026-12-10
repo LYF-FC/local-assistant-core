@@ -77,6 +77,26 @@ def test_database_refuses_rows_outside_the_contract(scenario, runtime_engine, ch
         connection.execute(text(INSERT), values)
 
 
+def test_runtime_role_stores_a_calendar_rule_choice_and_nothing_mismatched(
+    scenario, runtime_engine
+):
+    _, _, _, _, uid = scenario
+    values = {
+        "owner": uid,
+        "scope": "household_shared",
+        "rule": "calendar_overload_day",
+        "kind": "calendar_source",
+        "state": "dismissed",
+        "until": None,
+    }
+    with runtime_engine.begin() as connection:
+        connection.execute(text(INSERT), values)
+    mismatched = {**values, "kind": "manual_task"}
+    refused = pytest.raises(IntegrityError, match="ck_needs_candidate_rule")
+    with refused, runtime_engine.begin() as connection:
+        connection.execute(text(INSERT), mismatched)
+
+
 def test_concurrent_choices_on_one_candidate_keep_one_row(scenario):
     client, h, record, admin, uid = scenario
     # The scenario's pending approval is itself a candidate.

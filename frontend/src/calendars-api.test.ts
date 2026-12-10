@@ -26,7 +26,7 @@ function briefingV2(){
  v.calendars[0]={...v.calendars[0],mode:"manual",source_state:"stale",as_of:window.fetched_at,unreadable:0};
  v.events[0]={...v.events[0],source_state:"stale",as_of:window.fetched_at,days:["2026-10-25"],continues:false,recurring:true,exception:"modified",possible_duplicate_of:[dupId]};
  v.limits={sources:{shown:1,truncated:false,omitted_at_least:0},events:{shown:1,truncated:false,omitted_at_least:0},tasks:{shown:0,truncated:false,omitted_at_least:0},memories:{shown:0,truncated:false,omitted_at_least:0},unreadable_items:0};
- v.needs_candidates={items:[],truncated:false};
+ v.needs_candidates={items:[],truncated:false};v.next_actions={items:[],truncated:false};
  v.routines=[];v.limits={...v.limits,routines:{shown:0,truncated:false,omitted_at_least:0},unreadable_routine_items:0};
  return v;
 }
@@ -63,6 +63,29 @@ it("places an all-day multi-day event on its date list in any display zone",()=>
 it("requests a horizon only when asked and syncs through one protected request",async()=>{const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify(briefingV2())));vi.stubGlobal("fetch",fetch);await api.getBriefing("household_shared","2026-10-25","UTC","synthetic",new AbortController().signal,2);expect(JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string)).toMatchObject({horizon_days:2});
  const sync=vi.fn().mockResolvedValue(new Response(JSON.stringify({source_id:id,provider:{status:"ok",attempts:0,applied_seq:1,last_success_at:null,next_attempt_at:null,last_error_code:null,blocked_reason:null},sync:{outcome:"ok",reason:null,pages:1,changes:1}})));vi.stubGlobal("fetch",sync);
  const r=await api.syncSource(source as unknown as api.SourceMeta,false,"synthetic",new AbortController().signal);expect(r.sync?.outcome).toBe("ok");expect(sync).toHaveBeenCalledTimes(1);expect(sync.mock.calls[0][0]).toBe(`/api/v1/calendars/${id}/sync`);});
+// Calendar-derived needs and suggested next actions (spec 100).
+const taskId="55555555-5555-4555-8555-555555555555",approvalId="66666666-6666-4666-8666-666666666666";
+const review={action:"review_task",source:{type:"manual_task",id:taskId}},decideAction={action:"decide_approval",source:{type:"approval",id:approvalId}};
+function crowded(freshness:unknown="untrusted"){return {code:`calendar_overload_day:${id}`,rule:"calendar_overload_day",label:"candidate",confirmed:false,sources:[{type:"calendar_source",id}],freshness};}
+function withNeeds(items:unknown[]=[crowded()],actions:unknown[]=[review,decideAction]){const v=briefingV2();v.needs_candidates={items,truncated:false};v.next_actions={items:actions,truncated:false};return v;}
+it("keeps the calendar candidate's freshness and the next actions",()=>{const r=parse2(withNeeds());expect(r.needs_candidates?.items).toEqual([crowded()]);expect(r.next_actions).toEqual({items:[review,decideAction],truncated:false});const v=withNeeds([crowded("trusted")]);v.calendars[0].source_state="available";v.events[0].source_state="available";expect(parse2(v).needs_candidates?.items[0].freshness).toBe("trusted");});
+it.each([
+ ["unknown freshness",[crowded("fresh")]],
+ ["missing freshness",[crowded(null)]],
+ ["freshness disagreeing with the calendar state",[crowded("trusted")]],
+ ["freshness on another rule",[{code:`document_review:${id}`,rule:"document_review",label:"candidate",confirmed:false,sources:[{type:"document",id}],freshness:"trusted"}]],
+ ["a calendar not in the briefing",[{...crowded(),code:`calendar_overload_day:${dupId}`,sources:[{type:"calendar_source",id:dupId}]}]],
+ ["an unknown rule",[{...crowded(),rule:"calendar_free_day",code:`calendar_free_day:${id}`}]],
+] as const)("refuses a calendar candidate with %s",(_,items)=>{expect(()=>parse2(withNeeds([...items]))).toThrow();});
+it.each([
+ ["an unknown action",[{...review,action:"delete_task"}]],
+ ["a wrong source type",[{...review,source:{type:"approval",id:taskId}}]],
+ ["a bad id",[{...review,source:{type:"manual_task",id:"not-an-id"}}]],
+ ["a missing source",[{action:"review_task"}]],
+ ["a duplicate",[review,review]],
+ ["more than 50 items",Array.from({length:51},(_,i)=>({action:"decide_approval",source:{type:"approval",id:`66666666-6666-4666-8666-${String(i).padStart(12,"0")}`}}))],
+] as const)("refuses next actions with %s",(_,actions)=>{expect(()=>parse2(withNeeds([],[...actions]))).toThrow();});
+it("requires next actions in version 2",()=>{const v=withNeeds();delete v.next_actions;expect(()=>parse2(v)).toThrow();});
 it("shows a provider mode and sync summary on source cards and refuses a malformed one",async()=>{
  const card={...source,label:"Synthetic calendar",status:"setup_required",fetched_at:null,start_date:null,end_date:null,timezone:null,mode:"provider",sync:{status:"ok",last_success_at:"2026-11-08T10:00:00Z",blocked_reason:null,last_error_code:null}};delete (card as any).data;
  const respond=(c:unknown)=>vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({schema_version:1,scope:"household_shared",items:[c],next_cursor:null}))));

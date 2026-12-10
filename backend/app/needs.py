@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 from app import documents, identity, manual_tasks, routines
 from app.models import (
     Approval,
+    CalendarSource,
     DocumentRecord,
     FilingExecution,
     ManualTask,
@@ -35,6 +36,7 @@ SOURCE_TYPES = {
     "filing_failed": "filing_execution",
     "notification_failed": "notification_delivery",
     "approval_pending": "approval",
+    "calendar_overload_day": "calendar_source",
 }
 Rule = Literal[
     "task_due",
@@ -44,6 +46,7 @@ Rule = Literal[
     "filing_failed",
     "notification_failed",
     "approval_pending",
+    "calendar_overload_day",
 ]
 MAX_SNOOZE = timedelta(days=90)
 
@@ -133,6 +136,19 @@ def eligible(rule, user, scope, now):
                 or_(Approval.expires_at.is_(None), Approval.expires_at > now),
             ),
             Approval.id,
+        )
+    if rule == "calendar_overload_day":
+        # The briefing's own source visibility; the per-day event count is its window.
+        return (
+            select(CalendarSource.id).where(
+                CalendarSource.scope_key == scope,
+                or_(
+                    CalendarSource.owner_id == user.id,
+                    CalendarSource.scope_key == "household_shared",
+                ),
+                CalendarSource.state == "active",
+            ),
+            CalendarSource.id,
         )
     raise ValueError("Unknown needs rule")
 

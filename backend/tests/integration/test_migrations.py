@@ -271,6 +271,17 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "routine_holidays" in inspect(engine).get_table_names()
+        # Spec 100: 0048 only widens a constraint; downgrading keeps the table.
+        migrate("downgrade", "0047_needs_candidate_states")
+        assert "needs_candidate_states" in inspect(engine).get_table_names()
+        (check,) = [
+            c["sqltext"]
+            for c in inspect(engine).get_check_constraints("needs_candidate_states")
+            if c["name"] == "ck_needs_candidate_rule"
+        ]
+        assert "calendar_overload_day" not in check
+        migrate("upgrade", "head")
+        migrate("check")
         # Spec 099: 0047 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0046_routine_holidays")
         assert "needs_candidate_states" not in inspect(engine).get_table_names()

@@ -1,5 +1,5 @@
 import type { Session } from "./api";
-import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate, type RoutineItem } from "./calendars-api";
+import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate, type NextAction, type RoutineItem } from "./calendars-api";
 import { DocumentError, list, type Document, type Page } from "./documents-api";
 import { listReminders, ReminderError, type ReminderPage } from "./reminders-api";
 import { taskScopes, type TaskScope } from "./tasks-api";
@@ -121,8 +121,15 @@ export function needText(row: NeedCandidate): string {
     notification_failed: "A notification is recorded as failed",
     task_overdue: "An open task is overdue",
     approval_pending: "An approval is waiting for a decision",
+    calendar_overload_day: "A calendar holds more than 6 events on one day in this period",
   }[row.rule];
-  return `${row.confirmed ? "Confirmed candidate" : "Candidate, not confirmed"}: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.`;
+  const calendar = row.rule !== "calendar_overload_day" ? ""
+    : `${row.freshness === "trusted" ? "" : " Calendar freshness cannot be trusted."} A choice here applies to this calendar on every day.`;
+  return `${row.confirmed ? "Confirmed candidate" : "Candidate, not confirmed"}: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.${calendar}`;
+}
+export function nextActionText(row: NextAction): string {
+  const action = { review_task: "Review an overdue task", decide_approval: "Decide a pending approval" }[row.action];
+  return `${action}: ${row.source.type.replace("_", " ")} ${row.source.id}.`;
 }
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];
