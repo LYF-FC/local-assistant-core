@@ -160,9 +160,15 @@ def node_toolchain_errors(root: Path) -> list[str]:
         if major is not None:
             found.setdefault(source, set()).add(major)
 
-    def read(relative: str) -> str | None:
+    problems: list[str] = []
+
+    def read(relative: str, required: bool = True) -> str | None:
         path = root / relative
-        return path.read_text() if path.is_file() else None
+        if path.is_file():
+            return path.read_text()
+        if required:
+            problems.append(f"{relative} is missing, so the Node major cannot be checked")
+        return None
 
     if (text := read(".nvmrc")) is not None:
         match = re.match(r"v?(\d+)", text.strip())
@@ -179,19 +185,26 @@ def node_toolchain_errors(root: Path) -> list[str]:
                 match = re.search(r"(\d+)", types)
                 note("frontend/package.json @types/node", match[1] if match else "?")
     if (text := read("frontend/Dockerfile")) is not None:
-        for image in re.findall(r"(?im)^FROM\s+node:(\d+)", text):
-            note("frontend/Dockerfile", image)
+        for tag in re.findall(r"(?im)^FROM\s+(?:--\S+\s+)*node(\S*)", text):
+            match = re.match(r":(\d+)", tag)
+            note("frontend/Dockerfile", match[1] if match else "?")
     for path in sorted((root / ".github/workflows").glob("*.yml")):
-        for version in re.findall(r"node-version:\s*['\"]?(\d+)", path.read_text()):
-            note(f"{path.name} setup-node", version)
+        # Comments are ignored; a value that is not a plain number (an expression, a file reference) counts as "?", so it
+        # cannot hide a drift.
+        uncommented = "\n".join(line.split(" #")[0] for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+        for value in re.findall(r"node-version:\s*['\"]?([^'\",}\s]+)", uncommented):
+            match = re.match(r"(\d+)", value)
+            note(f"{path.name} setup-node", match[1] if match else "?")
     if (text := read("scripts/readiness/versions.json")) is not None:
         pin = (json.loads(text).get("required") or {}).get("node")
         if pin:
             note("scripts/readiness/versions.json", str(pin))
     majors = {major for values in found.values() for major in values}
-    if len(majors) > 1:
+    if problems:
+        return problems
+    if len(majors) > 1 or "?" in majors:
         detail = "; ".join(f"{source} {', '.join(sorted(values))}" for source, values in sorted(found.items()))
-        return [f"Node major differs between sources ({detail}); move all of them in one change"]
+        return [f"Node major differs or cannot be read ({detail}); move all of them in one change, using plain numbers"]
     return []
 
 

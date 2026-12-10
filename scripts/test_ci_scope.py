@@ -384,6 +384,38 @@ class NodeToolchainTests(unittest.TestCase):
                 self.assertEqual(len(errors), 1)
                 self.assertIn("Node major differs", errors[0])
 
+    def test_values_that_cannot_be_read_are_reported_not_skipped(self):
+        for name, text in {
+            ".github/workflows/ci.yml": "with:\n  node-version: ${{ matrix.node }}\n",
+            "frontend/Dockerfile": "FROM node:lts AS build\n",
+        }.items():
+            with self.subTest(name=name):
+                root = self.tree()
+                (root / name).write_text(text)
+                errors = check_repository.node_toolchain_errors(root)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("cannot be read", errors[0])
+
+    def test_missing_source_is_reported(self):
+        for name in (".nvmrc", "frontend/Dockerfile", "frontend/package.json", "scripts/readiness/versions.json"):
+            with self.subTest(name=name):
+                root = self.tree()
+                (root / name).unlink()
+                self.assertEqual(check_repository.node_toolchain_errors(root), [f"{name} is missing, so the Node major cannot be checked"])
+
+    def test_comments_block_style_multi_stage_and_flags_are_handled(self):
+        root = self.tree()
+        (root / ".github/workflows/ci.yml").write_text("# node-version: 22\nwith:\n  node-version: 26  # current\n")
+        (root / "frontend/Dockerfile").write_text("FROM --platform=linux/amd64 node:26.1-alpine AS deps\nFROM node:26-alpine AS build\n")
+        self.assertEqual(check_repository.node_toolchain_errors(root), [])
+        (root / "frontend/Dockerfile").write_text("FROM node:26-alpine AS deps\nFROM node:22-alpine AS build\n")
+        self.assertEqual(len(check_repository.node_toolchain_errors(root)), 1)
+
+    def test_range_styles_give_the_lower_bound_major(self):
+        for engines, types in ((">=26 <27", "^26.6.11"), ("^26", "~26.6.11"), ("~26.1", "26.6.11")):
+            with self.subTest(engines=engines):
+                self.assertEqual(check_repository.node_toolchain_errors(self.tree(engines=engines, types=types)), [])
+
     def test_repository_itself_is_consistent(self):
         self.assertEqual(check_repository.node_toolchain_errors(check_repository.ROOT), [])
 
