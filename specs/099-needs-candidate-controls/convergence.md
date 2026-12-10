@@ -1,6 +1,6 @@
 # Convergence 099
 
-Branch engineering on `codex/muse-spec099-durable`, built on `910fb5b`; `main` was merged in afterwards, so the merge base is now `4d60ba0`. The results below were recorded before that merge. Not merged, not accepted. Synthetic data only.
+Branch engineering on `codex/muse-spec099-durable`, built on `910fb5b`; `main` was merged in afterwards, so the merge base is now `4d60ba0`. The results below were recorded before that merge; this head adds only the documentation reconciliation and the merge of the 098, Node 26 and merge-record changes (code unchanged). Not merged, not accepted. Synthetic data only.
 
 ## Implemented
 
