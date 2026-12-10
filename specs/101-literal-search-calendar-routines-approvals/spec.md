@@ -33,7 +33,8 @@ pages, after the Task, Document, Memory and Work-note pages.
   would attach whole expanded events to a hit. Such a request is a 422.
 - The view keeps spec 067 and 091 rules: independent pages, unavailable is never empty, an authority
   denial (401, 403, 404 or 410) withdraws the whole search, state clears within 60 seconds.
-- Routine and Calendar hits can be reread in the view through their existing protected read routes.
+- Routine and Calendar hits can be reread in the view through their existing protected read routes; a
+  calendar source with no stored snapshot shows no events there and points to the Calendar view.
   Approval hits cannot: the read route returns the payload, so review stays in the Approvals view.
 
 No new endpoint, table, migration, database grant, audit event kind or dependency. No migration or grant
@@ -69,8 +70,9 @@ None of these is answered; the choices above are engineering defaults.
 
 ## Known limits
 
-- Calendar and routine matching scans the actor's visible records in the API process until a page is
-  filled, with no row or time bound; provider-mode sources also read their stored series. Household
+- Calendar and routine matching runs in the API process over the actor's visible records until a page of
+  hits is filled, with no row or time bound; the calendar search first loads and share-locks every visible
+  active source, and provider-mode sources also read their stored series and overrides. Household
   volumes only (a creator holds at most ten calendars and ten routines).
 - Calendar and routine text is compared with Python `casefold`; the approval action type with SQL `lower`.
 - Provider-mode series are matched on stored titles without expanding the recurrence, so `starts` is the
