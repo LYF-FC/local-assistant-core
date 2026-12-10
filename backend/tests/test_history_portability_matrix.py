@@ -92,6 +92,7 @@ OUTSIDE_FAMILIES = {
     "system": "disabled; returns nothing",
     "filing": "open gap outside the spec 089 registry: stored filing executions have no export",
     "jobs": "open gap outside the spec 089 registry: stored synthetic jobs have no export",
+    "needs": "open gap outside the spec 089 registry: stored candidate choices have no export",
 }
 FAMILY = {"calendars": "calendar", "email-intake": "email"}
 

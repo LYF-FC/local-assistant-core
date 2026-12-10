@@ -20,6 +20,7 @@ from app.installation_routes import router as installation_router
 from app.invoice_routes import router as invoice_router
 from app.job_routes import router as job_router
 from app.memory_routes import router as memory_router
+from app.needs_routes import router as needs_router
 from app.notification_routes import router as notification_router
 from app.operations_routes import router as operations_router
 from app.reminder_routes import router as reminder_router
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     application.include_router(approval_router)
     application.include_router(job_router)
     application.include_router(memory_router)
+    application.include_router(needs_router)
     application.include_router(operations_router)
     application.include_router(task_router)
     application.include_router(routine_router)

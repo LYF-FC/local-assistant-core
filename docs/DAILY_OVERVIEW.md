@@ -30,4 +30,4 @@ No backend/schema/grant change or new migration/restore claim. Existing source r
 
 ## Needs candidates (spec 090)
 
-The briefing view lists unconfirmed, identifier-only needs candidates computed from existing records: five rules, at most 25 per rule, no control and no ranking. Calendar coverage is never an input and an empty list does not mean nothing is needed. See [spec 090](../specs/090-needs-candidates/spec.md).
+The briefing view lists unconfirmed, identifier-only needs candidates computed from existing records: seven rules (spec 099 adds overdue tasks and pending approvals), at most 25 per rule and no ranking. Spec 099 adds a per-viewer Confirm, Dismiss and Snooze (an explicit time at most 90 days ahead) for every rule; the choice is stored as identifiers only, a dismissed candidate cannot be restored from the browser, and a snoozed one returns unconfirmed when the snooze ends. Calendar coverage is never an input and an empty list does not mean nothing is needed. See [spec 090](../specs/090-needs-candidates/spec.md).
