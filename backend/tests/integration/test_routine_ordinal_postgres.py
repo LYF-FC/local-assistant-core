@@ -1,6 +1,6 @@
 """Spec 098 on PostgreSQL: an ordinal rule stored as JSONB, a holiday skip and a created task.
 
-Written for the disposable PostgreSQL suite; it was not run where it was written.
+Runs in the disposable PostgreSQL suite.
 """
 
 from datetime import timedelta

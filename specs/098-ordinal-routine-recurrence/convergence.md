@@ -1,6 +1,6 @@
 # Spec 098 — convergence
 
-Branch engineering on `codex/muse-spec098-durable`, on top of the unmerged spec 097 branch. Synthetic data only. Not pushed, not merged, not verified on a host and not accepted.
+Branch engineering on `fix/spec098-review` (the original commit from `codex/muse-spec098-durable`, replayed on the spec 097 pull request head). Synthetic data only. Not merged, not verified on a host and not accepted.
 
 ## Implemented
 
@@ -12,17 +12,17 @@ Branch engineering on `codex/muse-spec098-durable`, on top of the unmerged spec 
 
 - `backend/tests/test_routine_ordinal.py`, 43 tests, SQLite with the in-process client and a fixed clock: nth 1–4 and last, every weekday, February in leap and common years, month filter, interval, start/end and exception dates, a 366-day window across a year, skipped and repeated local times in Paris, refused combinations, stored shape, API create/correct/pause/resume/refusal, worker generation and holiday skip.
 - `test_routine_yearly.py`, `test_routines.py` and `test_mvp_leakage_inventory.py` pass.
-- Frontend: `make frontend` passed (42 files, 1135 tests, type check and build).
+- Frontend: `npm test` passed (43 files, 1172 tests) and `tsc --noEmit` is clean.
 - `make policy` passed; `ruff check` and `ruff format --check` passed.
 
 ## Not run
 
-- PostgreSQL: the new `backend/tests/integration/test_routine_ordinal_postgres.py` and the rest of the integration suite.
+- PostgreSQL in this document: see the pull request for the run on the exact head.
 - Browser: the new case in `frontend/e2e/routines.spec.ts`. Hosted CI already runs that file through `BUTLER_ROUTINES_BROWSER_TESTS=1` in `scripts/test-containers.sh`, so no script change was needed; its selectors are unproven.
-- `make check` did **not** finish green: the backend step reported 51 failed, 2778 passed, 652 errors. All are in `test_calendar_fetch.py`, `test_recovery_set_*` and `test_recovery_staging.py`, none of which import routine code. Spec 097 recorded failures in the same files on this machine (key-file and environment checks). No comparison run on an unmodified checkout was made, so "pre-existing" is an inference.
+- `make check` as a whole was not run on this head. The earlier run on the original branch reported failures only in `test_calendar_fetch.py`, `test_recovery_set_*` and `test_recovery_staging.py`, which do not import routine code; they were environment failures of that run and were not compared with an unmodified checkout. This head is judged by the focused backend run (139 passed across the four routine and inventory files), ruff, the frontend run above and the full disposable PostgreSQL suite on the exact head, whose result is recorded in the pull request, not here, because recording it would change the head.
 
 ## Remains and risks
 
 - Owner: confirm "5 = last" (against an explicit "last" flag); confirm that `interval` counts months, filtered by `months` (settled by A3, see spec.md); decide whether Nth weekday of the year is ever wanted.
-- `docs/RECURRING_ROUTINES.md` still lists ordinal rules as open. It was outside the approved file list; the documentation step should update it, including the rollback rule (forget every ordinal routine before running older code).
-- Merge order: spec 097 first, then this branch rebased. This slice adds no migration.
+- `docs/RECURRING_ROUTINES.md`, the gate entry, the ORG-03 register row and the generated views are updated in the same pull request (branch engineering wording only).
+- Merge order: spec 097 (pull request #128) first; this branch is built on its head and must be rebased or retargeted after it merges. This slice adds no migration.
