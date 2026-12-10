@@ -1,5 +1,6 @@
 """Finite explicit recurrence rules; no free-form rule/parser or provider access."""
 
+from calendar import monthrange
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from uuid import UUID
@@ -17,11 +18,14 @@ class Values(Scoped):
     source_reference: str = Field(min_length=1, max_length=512)
     timezone: str = Field(min_length=1, max_length=64)
     local_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-    frequency: Literal["daily", "weekly", "monthly", "yearly"]
+    frequency: Literal["daily", "weekly", "monthly", "yearly", "ordinal"]
     interval: int = Field(strict=True, ge=1, le=4)
     weekdays: list[int] = Field(default_factory=list, max_length=7)
     month_days: list[int] = Field(default_factory=list, max_length=31)
     months: list[int] = Field(default_factory=list, max_length=12)
+    # Ordinal rules only: the nth ISO weekday of a month; 5 means the last one.
+    nth: int | None = Field(default=None, strict=True, ge=1, le=5)
+    weekday: int | None = Field(default=None, strict=True, ge=1, le=7)
     exceptions: list[date] = Field(default_factory=list, max_length=366)
     starts_on: date
     ends_on: date
@@ -91,8 +95,11 @@ class Values(Scoped):
             raise ValueError("Weekdays are required only for weekly rules")
         if (self.frequency in {"monthly", "yearly"}) != bool(self.month_days):
             raise ValueError("Month days are required only for monthly and yearly rules")
-        if (self.frequency == "yearly") != bool(self.months):
-            raise ValueError("Months are required only for yearly rules")
+        if (self.frequency in {"yearly", "ordinal"}) != bool(self.months):
+            raise ValueError("Months are required only for yearly and ordinal rules")
+        ordinal = self.frequency == "ordinal"
+        if (self.nth is not None) != ordinal or (self.weekday is not None) != ordinal:
+            raise ValueError("Nth and weekday are required only for ordinal rules")
         if any(not self.starts_on <= day <= self.ends_on for day in self.exceptions):
             raise ValueError("Exception dates must fall within the rule dates")
         return self
@@ -173,6 +180,14 @@ def eligible(values, day):
             and day.day in values.month_days
         )
     months = (day.year - start.year) * 12 + day.month - start.month
+    if values.frequency == "ordinal":
+        if months % values.interval or day.month not in values.months:
+            return False
+        if day.isoweekday() != values.weekday:
+            return False
+        if values.nth == 5:  # Last: no later same weekday in this month.
+            return day.day + 7 > monthrange(day.year, day.month)[1]
+        return (day.day - 1) // 7 + 1 == values.nth
     return months % values.interval == 0 and day.day in values.month_days
 
 
@@ -192,8 +207,12 @@ def resolve(values, now, *, resumed=False):
         plan.append({"day": day.isoformat(), "due_at": instant.isoformat() if instant else None})
     if not any(item["due_at"] for item in plan):
         raise ValueError("At least one future real occurrence is required")
+    # Other frequencies keep the stored shape they had before ordinal rules existed.
+    stored = set(Values.model_fields)
+    if values.frequency != "ordinal":
+        stored -= {"nth", "weekday"}
     return {
-        "values": values.model_dump(mode="json", include=set(Values.model_fields)),
+        "values": values.model_dump(mode="json", include=stored),
         "plan": plan,
     }
 

@@ -32,6 +32,17 @@ test("yearly preview selects months and days, and holiday dates are added and re
  await holidays.getByRole("button",{name:`Remove holiday ${day}`,exact:true}).click();await expect(declared).not.toContainText(day);
 });
 
+test("ordinal preview selects the nth weekday of each chosen month on mobile",async({page})=>{
+ await login(page);await page.getByRole("button",{name:"New routine",exact:true}).click();await page.getByLabel("Routine title",{exact:true}).fill("Synthetic ordinal preview");await page.getByLabel("Repeat pattern",{exact:true}).selectOption("ordinal");
+ await page.getByLabel("Week of month",{exact:true}).selectOption({label:"last"});await page.getByLabel("Day of week",{exact:true}).selectOption({label:"Friday"});
+ const year=new Date().getUTCFullYear()+1;await page.getByLabel("First date",{exact:true}).fill(`${year}-01-01`);await page.getByLabel("Last date",{exact:true}).fill(`${year}-03-31`);await preview(page);
+ const result=page.getByRole("region",{name:"Routine plan preview",exact:true});await expect(result).toContainText("3 eligible dates");
+ const lastFriday=(month:number)=>{const at=new Date(Date.UTC(year,month,0));at.setUTCDate(at.getUTCDate()-(at.getUTCDay()+2)%7);return at.toISOString().slice(0,10);};
+ for(const month of [1,2,3])await expect(result.locator("ol")).toContainText(lastFriday(month));
+ await page.setViewportSize({width:390,height:844});await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.getByLabel("February",{exact:true}).uncheck();await expect(result).toHaveCount(0);await preview(page);await expect(result).toContainText("2 eligible dates");
+});
+
 test("actual generated task completion, aggregate forget and late preview scope clearing",async({page})=>{
  await login(page);await page.getByRole("button",{name:"Reload routines",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Inspect occurrences and completion",exact:true}).click();await expect(page.getByRole("region",{name:"Routine occurrences",exact:true})).toContainText("open");
  await page.getByRole("button",{name:"Tasks and agenda",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Mark done",exact:true}).click();await routines(page);await page.getByRole("button",{name:"Reload routines",exact:true}).click();await page.getByRole("button",{name:"Synthetic generated routine",exact:true}).click();await page.getByRole("button",{name:"Inspect occurrences and completion",exact:true}).click();await expect(page.getByRole("region",{name:"Routine occurrences",exact:true})).toContainText("done");
