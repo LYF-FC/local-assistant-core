@@ -19,7 +19,7 @@ GitHub renders the Markdown overview directly. Download the HTML dashboard and o
 - [Planned model research](docs/LLM_RESEARCH.md): task-specific local models and dense/MoE evaluation; no model selected.
 - [Publication boundary](PUBLICATION.md), [validation state](docs/VALIDATION.md).
 
-Run `make check` using Python 3.12, uv 0.13.4 and Node 22. Dependencies are locked. Real database tests need an explicitly disposable `butler_test` database; container acceptance uses separate synthetic stacks. Never supply real household/employer records or production secrets for tests.
+Run `make check` using Python 3.12, uv 0.13.4 and Node 26. Dependencies are locked. Real database tests need an explicitly disposable `butler_test` database; container acceptance uses separate synthetic stacks. Never supply real household/employer records or production secrets for tests.
 
 This snapshot intentionally has fresh Git history. Historical private planning, discussions, acceptance records and CI logs are not included. Scope IDs and display labels are generic. This snapshot is for fresh installations; switching an existing private database requires a separate reviewed conversion. No open-source license is added by this preparation; license selection remains a separate owner decision. Existing dependency notices remain intact.
 

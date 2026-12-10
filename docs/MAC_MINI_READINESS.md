@@ -24,7 +24,7 @@ agent): the steps below, the CA trust decision in section 4, accepting any model
 
 1. Update macOS; turn on FileVault; create your user.
 2. `xcode-select --install` (git, openssl).
-3. Install from official sources: Python 3.12, uv 0.13.4, Node 22, a reviewed Docker runtime, the official Ollama app.
+3. Install from official sources: Python 3.12, uv 0.13.4, Node 26, a reviewed Docker runtime, the official Ollama app.
 4. Set `"disable_ollama_cloud": true` in `~/.ollama/server.json` and restart Ollama. Sign in to no Ollama cloud account.
 5. Sign in to GitHub with the new host's own credential. Clone the repository. These preparation scripts are on `main` via PR #96, merge
    `fce97510f60ef8cd4e2422d0c6e5a2bd3ed8f83a` (30 November 2026). The exact historical harness pairing in section 6 stays unchanged:
@@ -215,7 +215,7 @@ nothing about the new host.
 
 | Item | Where it is fixed | Pinned how |
 |---|---|---|
-| host tool versions | `scripts/readiness/versions.json` | Python 3.12, uv 0.13.4, Node 22, Ollama at least 0.40.19 |
+| host tool versions | `scripts/readiness/versions.json` | Python 3.12, uv 0.13.4, Node 26, Ollama at least 0.40.19 |
 | backend dependencies | `backend/uv.lock` | locked versions and hashes |
 | frontend dependencies | `frontend/package-lock.json` | locked versions and integrity |
 | API and worker image base | `backend/Dockerfile` | `python:3.15-slim` (tag, not digest) |
@@ -287,7 +287,7 @@ decision after reading the list.
 - The preflight reads Ollama's cloud-off setting from `~/.ollama/server.json` only; it does not prove what the running
   server does. Restart Ollama after changing it.
 
-- The Dockerfiles build on Python 3.15 and Node 26 images while CI and the host setup use Python 3.12 and Node 22.
+- The Dockerfiles build on Python 3.15 and Node 26 images; CI and the host setup use Python 3.12 and the same Node major (26).
   This guide changes neither; decide which is intended.
 - **This branch lacks the invoice branch's restart fix.** Until the branches are integrated, a host set up from here has
   the old `scripts/mvp01-owner.sh`, whose plain `restart` can fail ("cannot join network namespace of a non running
