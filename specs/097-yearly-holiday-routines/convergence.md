@@ -20,7 +20,7 @@ Selector: new `months` field, `month_days` reused. Interval applies to yearly. 2
 
 Run in this worktree:
 
-- `backend/tests/test_routine_yearly.py`, 36 tests, SQLite with the in-process client: yearly expansion, interval, leap day, exception interaction, every bound listed in spec.md, normalization and legacy plans, API creation and sanitized refusal, holiday add/query/remove with audit events, range, duplicate, unknown date, 64-row cap, unknown scope, cross-user and cross-scope denial, missing/forged CSRF and cleared session, audit-failure rollback (503, no row), worker skip and record, holiday over missed and dst_gap, all four frequencies, exception over holiday, other scope's holidays not applied, removed holiday not skipping, offline rendering of the 0045 upgrade and downgrade SQL.
+- `backend/tests/test_routine_yearly.py`, 36 tests, SQLite with the in-process client: yearly expansion, interval, leap day, exception interaction, every bound listed in spec.md, normalization and legacy plans, API creation and sanitized refusal, holiday add/query/remove with audit events, range, duplicate, unknown date, 64-row cap, unknown scope, cross-user and cross-scope denial, missing/forged CSRF and cleared session, audit-failure rollback (503, no row), worker skip and record, holiday over missed and dst_gap, all four frequencies, exception over holiday, other scope's holidays not applied, removed holiday not skipping, offline rendering of the 0046 upgrade and downgrade SQL.
 - `backend/tests/test_mvp_leakage_inventory.py` (9 passed), `test_calendar_schema.py` head check, the existing routine, delegation and briefing suites, all inside the full non-integration pytest run.
 - Frontend: `npm test` (43 files, 1155 tests, including new yearly/holiday parser and request tests and the briefing label) and `npm run build` (type check and bundle).
 - `ruff check` and `ruff format --check` clean. `make policy` passed.
@@ -33,7 +33,7 @@ The downgrade refusal while a `holiday` receipt exists is reasoned from the chec
 
 ## Remains and risks
 
-- Needs the owner: the new database grant (SELECT, INSERT, DELETE on `routine_holidays` to the runtime role) and migration `0046`; the application and workers share that role, as stated for spec 095. No decision record is written until the owner approves.
+- Needs the owner: the new database grant (SELECT, INSERT, DELETE on `routine_holidays` to the runtime role) and migration `0046`; the application and workers share that role, as stated for spec 095. The owner approved both on 10 December 2026, conditional on a clean independent review (given at `04f450c`); see [DECISIONS.md](../../DECISIONS.md).
 - Holidays are not shown in the preview and a holiday added after a date was processed does not change its sealed receipt.
 - The browser shows the generic 409 message for a duplicate holiday ("The routine changed…"), which is inaccurate for this case.
 - Past holidays are never pruned; members remove them by hand when the 64-date cap is reached.
