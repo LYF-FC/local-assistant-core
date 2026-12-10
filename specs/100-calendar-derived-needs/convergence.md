@@ -11,12 +11,18 @@ Everything in `spec.md`: the `calendar_overload_day` rule with `freshness`, `nex
 - SQLite API tests (`backend/tests/test_calendar_derived_needs.py`, 17 passing): the bound at 6 and 7 events, per-day and per-source counting, all six source states (by substituting the manual state function) and one real stale snapshot, choices per viewer, private-calendar isolation, next-action content, audit, visibility and caps. The calendar cap test lowers `NEEDS_PER_RULE` to 2, because one owner may hold only 10 sources.
 - Frontend unit tests and production build: `make frontend` passed (1194 tests), on Node 22 although `package.json` asks for Node 26.
 - `make policy` passed. Ruff check and format check passed.
-- `make check` as one command did **not** pass. Its backend test stage fails here in `test_recovery_set_*`, `test_recovery_staging.py` and `test_calendar_fetch.py` (one test, an extra macOS environment variable). Those files import none of the modules this slice changes. They were not run against the base commit, so that they fail there too is not verified.
+- `make check` as one command did **not** pass. Its backend test stage fails here in `test_recovery_set_*`, `test_recovery_staging.py` and `test_calendar_fetch.py` (one test, an extra macOS environment variable). Those files do not directly import the modules this slice changes. They were not run against the base commit, so that they fail there too is not verified.
+
+## Evidence on the head after the merge of main (A5 and A4)
+
+- The full validation (`validate_slice.sh`, mode full) passed at `fa83166` with 0 failures, including the disposable PostgreSQL 17 integration suite (the constraint and runtime-role case, the `0048` round trip and the head pins) and the restore step it contains; log `receipts/spec100/a5exec/validate.log` in the durable folder.
+- The backend unit stage there still accepts 51 failures and 652 errors as the known Mac baseline; that was not compared against the base commit, so hosted CI must cover it.
+- An independent reviewer (A4, report `receipts/spec100/a4/report.md`) found no logic defect and asked for the changes in the next commit: a test for the `truncated` condition, a downgrade-with-data check in the migration test, this section, and the disclosure that no screen restores a dismissed busy-calendar candidate. A reviewer report is not a gate.
 
 ## Not run
 
-- PostgreSQL tests: the constraint and runtime-role case, the `0048` downgrade/upgrade round trip, the moved head pins and the restore drill.
-- Browser tests, including the new case in `frontend/e2e/calendars.spec.ts`. That file is already switched on in `scripts/test-containers.sh`.
+- Browser tests, including the new case in `frontend/e2e/calendars.spec.ts`; hosted CI covers them once the pull request is open.
+- The backend unit failures listed above against the base commit.
 
 ## Remaining
 

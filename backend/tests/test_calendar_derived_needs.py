@@ -14,7 +14,7 @@ from test_needs_candidate_controls import choose, grant, items, snooze, stored
 
 from app import calendar_view, calendars, identity
 from app.config import settings
-from app.models import AuditEvent
+from app.models import AuditEvent, User
 
 NOW = datetime(2026, 11, 8, 12, tzinfo=UTC)
 OVERDUE = "2026-11-01T09:00:00Z"
@@ -151,6 +151,16 @@ def test_the_calendar_rule_is_capped(auth_client, clock, monkeypatch):
     needs = view(auth_client, h)["needs_candidates"]
     assert needs["truncated"] is True
     assert [n["sources"][0]["id"] for n in needs["items"]] == sources[:2]
+
+
+def test_truncated_is_set_when_the_briefing_left_sources_out(auth_client, auth_store, clock):
+    signin(auth_client)
+    with auth_store() as db:
+        user = db.scalar(select(User))
+        first = clock["now"].date()
+        args = (db, user, "household_shared", first, first, clock["now"], [], {})
+        assert calendars.needs_candidates(*args, True)["truncated"] is True
+        assert calendars.needs_candidates(*args, False)["truncated"] is False
 
 
 def test_next_actions_list_overdue_tasks_and_pending_approvals(auth_client, auth_store, clock):
