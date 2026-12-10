@@ -1,6 +1,6 @@
 # Spec 097 — convergence
 
-Branch engineering on `codex/muse-spec097-durable`. Synthetic data only. Not merged, not verified on a host and not accepted. The gate entry and the ORG-03 register row are updated in the same pull request (branch engineering wording only); the owner decisions listed under "Remains and risks" remain open.
+Branch engineering on `fix/spec097-review` (from `codex/muse-spec097-durable`). Synthetic data only. Not merged, not verified on a host and not accepted. The gate entry and the ORG-03 register row are updated in the same pull request (branch engineering wording only); the owner decisions listed under "Remains and risks" remain open.
 
 ## Implemented
 
@@ -22,7 +22,7 @@ Run in this worktree:
 
 - `backend/tests/test_routine_yearly.py`, 36 tests, SQLite with the in-process client: yearly expansion, interval, leap day, exception interaction, every bound listed in spec.md, normalization and legacy plans, API creation and sanitized refusal, holiday add/query/remove with audit events, range, duplicate, unknown date, 64-row cap, unknown scope, cross-user and cross-scope denial, missing/forged CSRF and cleared session, audit-failure rollback (503, no row), worker skip and record, holiday over missed and dst_gap, all four frequencies, exception over holiday, other scope's holidays not applied, removed holiday not skipping, offline rendering of the 0045 upgrade and downgrade SQL.
 - `backend/tests/test_mvp_leakage_inventory.py` (9 passed), `test_calendar_schema.py` head check, the existing routine, delegation and briefing suites, all inside the full non-integration pytest run.
-- Frontend: `npm test` (42 files, 1118 tests, including new yearly/holiday parser and request tests and the briefing label) and `npm run build` (type check and bundle).
+- Frontend: `npm test` (43 files, 1155 tests, including new yearly/holiday parser and request tests and the briefing label) and `npm run build` (type check and bundle).
 - `ruff check` and `ruff format --check` clean. `make policy` passed.
 
 ## What ran, and where

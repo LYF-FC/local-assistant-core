@@ -4,8 +4,11 @@ Written for the disposable PostgreSQL suite; it was not run where it was written
 commits are removed by the privileged connection at the end of each test.
 """
 
+import importlib.util
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -40,7 +43,10 @@ def clean(postgres_engine):
         connection.execute(text("DELETE FROM public.routine_holidays"))
 
 
-def test_runtime_role_can_select_insert_delete_but_not_update_or_truncate(postgres_engine):
+def test_runtime_role_can_select_insert_delete_but_not_update_or_truncate(
+    postgres_engine, runtime_engine
+):
+    # The runtime_engine fixture creates the restricted role this test asks about.
     with postgres_engine.connect() as connection:
         for privilege, expected in [
             ("SELECT", True),
@@ -91,6 +97,8 @@ def test_database_caps_a_scope_at_64_and_refuses_bad_rows(
 
 
 def test_concurrent_inserts_cannot_exceed_the_cap(scenario, runtime_engine, postgres_engine):
+    """Deterministic: while one insert is uncommitted and holds the scope's advisory lock, a second
+    insert must wait on that lock instead of counting 63 rows and also succeeding."""
     _, _, _, _, uid = scenario
     try:
         fill(runtime_engine, uid, 63)
@@ -102,9 +110,21 @@ def test_concurrent_inserts_cannot_exceed_the_cap(scenario, runtime_engine, post
             except DBAPIError:
                 return False
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(attempt, [date(2041, 1, 1), date(2041, 1, 2)]))
-        assert sorted(results) == [False, True]
+        waiting = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        with runtime_engine.connect() as first:
+            first.execute(text(INSERT), {"scope": SCOPE, "day": date(2041, 1, 1), "user": uid})
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                second = pool.submit(attempt, date(2041, 1, 2))
+                blocked = 0
+                for _ in range(200):
+                    with postgres_engine.connect() as connection:
+                        blocked = connection.scalar(text(waiting))
+                    if blocked or second.done():
+                        break
+                    time.sleep(0.05)
+                assert blocked == 1 and not second.done()
+                first.commit()
+                assert second.result(timeout=30) is False
         with postgres_engine.connect() as connection:
             assert (
                 connection.scalar(
@@ -140,3 +160,24 @@ def test_worker_records_a_holiday_receipt_under_the_runtime_role(ws, monkeypatch
         assert db.scalar(select(ManualTask).where(ManualTask.due_at == receipt.due_at)) is None
     assert holiday(client, h, "remove", first).status_code == 200
     assert listed(client, h).json()["items"] == []
+    # The sealed receipt stays, so the downgrade's own constraint swap is refused by the database.
+    path = Path(__file__).resolve().parents[2] / "alembic/versions/0046_routine_holidays.py"
+    module_spec = importlib.util.spec_from_file_location("holiday_migration", path)
+    migration = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(migration)
+    with pytest.raises(DBAPIError, match="ck_routine_outcome"), ws.db.owner_engine.begin() as c:
+        c.execute(text("ALTER TABLE public.routine_occurrences DROP CONSTRAINT ck_routine_outcome"))
+        c.execute(
+            text(
+                "ALTER TABLE public.routine_occurrences ADD CONSTRAINT ck_routine_outcome "
+                f"CHECK ({migration.OUTCOME_0027})"
+            )
+        )
+    with ws.db.owner_engine.connect() as c:
+        definition = c.scalar(
+            text(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conname = 'ck_routine_outcome'"
+            )
+        )
+    assert "holiday" in definition
