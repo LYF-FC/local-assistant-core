@@ -1,6 +1,7 @@
 """Policy and actual Git rename/comparison coverage; no network or application data."""
 
 import copy
+import json
 import os
 import subprocess
 import tempfile
@@ -353,6 +354,70 @@ class EconomyTests(unittest.TestCase):
             if step.get("uses", "").startswith("actions/upload-artifact@")
         )
         self.assertEqual(artifact["with"]["retention-days"], 1)
+
+
+class NodeToolchainTests(unittest.TestCase):
+    def tree(self, **overrides):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / "frontend").mkdir()
+        (root / "scripts/readiness").mkdir(parents=True)
+        values = {"nvm": "26\n", "engines": ">=26 <27", "types": "26.6.11", "docker": "node:26-alpine",
+                  "ci": "26", "pin": "26"} | overrides
+        (root / ".nvmrc").write_text(values["nvm"])
+        (root / "frontend/package.json").write_text(
+            json.dumps({"engines": {"node": values["engines"]}, "devDependencies": {"@types/node": values["types"]}}))
+        (root / "frontend/Dockerfile").write_text(f"FROM {values['docker']} AS build\n")
+        (root / ".github/workflows/ci.yml").write_text(f"with: {{node-version: '{values['ci']}', cache: 'npm'}}\n")
+        (root / "scripts/readiness/versions.json").write_text(json.dumps({"required": {"node": values["pin"]}}))
+        return root
+
+    def test_one_major_everywhere_passes(self):
+        self.assertEqual(check_repository.node_toolchain_errors(self.tree()), [])
+
+    def test_each_source_that_drifts_is_reported(self):
+        for key, bad in {"nvm": "22\n", "engines": ">=22 <23", "types": "22.20.7", "docker": "node:22-alpine",
+                         "ci": "22", "pin": "22"}.items():
+            with self.subTest(key=key):
+                errors = check_repository.node_toolchain_errors(self.tree(**{key: bad}))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("Node major differs", errors[0])
+
+    def test_values_that_cannot_be_read_are_reported_not_skipped(self):
+        for name, text in {
+            ".github/workflows/ci.yml": "with:\n  node-version: ${{ matrix.node }}\n",
+            "frontend/Dockerfile": "FROM node:lts AS build\n",
+        }.items():
+            with self.subTest(name=name):
+                root = self.tree()
+                (root / name).write_text(text)
+                errors = check_repository.node_toolchain_errors(root)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("cannot be read", errors[0])
+
+    def test_missing_source_is_reported(self):
+        for name in (".nvmrc", "frontend/Dockerfile", "frontend/package.json", "scripts/readiness/versions.json"):
+            with self.subTest(name=name):
+                root = self.tree()
+                (root / name).unlink()
+                self.assertEqual(check_repository.node_toolchain_errors(root), [f"{name} is missing, so the Node major cannot be checked"])
+
+    def test_comments_block_style_multi_stage_and_flags_are_handled(self):
+        root = self.tree()
+        (root / ".github/workflows/ci.yml").write_text("# node-version: 22\nwith:\n  node-version: 26  # current\n")
+        (root / "frontend/Dockerfile").write_text("FROM --platform=linux/amd64 node:26.1-alpine AS deps\nFROM node:26-alpine AS build\n")
+        self.assertEqual(check_repository.node_toolchain_errors(root), [])
+        (root / "frontend/Dockerfile").write_text("FROM node:26-alpine AS deps\nFROM node:22-alpine AS build\n")
+        self.assertEqual(len(check_repository.node_toolchain_errors(root)), 1)
+
+    def test_range_styles_give_the_lower_bound_major(self):
+        for engines, types in ((">=26 <27", "^26.6.11"), ("^26", "~26.6.11"), ("~26.1", "26.6.11")):
+            with self.subTest(engines=engines):
+                self.assertEqual(check_repository.node_toolchain_errors(self.tree(engines=engines, types=types)), [])
+
+    def test_repository_itself_is_consistent(self):
+        self.assertEqual(check_repository.node_toolchain_errors(check_repository.ROOT), [])
 
 
 class MasterTests(unittest.TestCase):
