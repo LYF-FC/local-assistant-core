@@ -33,7 +33,7 @@ The downgrade refusal while a `holiday` receipt exists is reasoned from the chec
 
 ## Remains and risks
 
-- Needs the owner: the new database grant (SELECT, INSERT, DELETE on `routine_holidays` to the runtime role) and migration `0046`; the application and workers share that role, as stated for spec 095. The owner approved both on 10 December 2026, conditional on a clean independent review (given at `04f450c`); see [DECISIONS.md](../../DECISIONS.md).
+- Owner approval (given 10 December 2026, conditional on a clean independent review): the new database grant (SELECT, INSERT, DELETE on `routine_holidays` to the runtime role) and migration `0046`; the application and workers share that role, as stated for spec 095. The owner approved both on 10 December 2026, conditional on a clean independent review (given at `04f450c`); see [DECISIONS.md](../../DECISIONS.md).
 - Holidays are not shown in the preview and a holiday added after a date was processed does not change its sealed receipt.
 - The browser shows the generic 409 message for a duplicate holiday ("The routine changed…"), which is inaccurate for this case.
 - Past holidays are never pruned; members remove them by hand when the 64-date cap is reached.
