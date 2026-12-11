@@ -111,7 +111,7 @@ async function calendarPage(session: Session, selection: SearchSelection, after:
 }
 // A provider source keeps the `status` and `fetched_at` it was created with: only `sync` says how fresh it is.
 // The sync error code is checked but not shown, as in the Calendar view.
-function calendarState(row: Record<string, unknown>): string {
+export function calendarState(row: { mode?: unknown; sync?: unknown; status?: unknown; fetched_at?: unknown }): string {
   if (row.mode === undefined && row.sync === undefined) return `${row.status} · fetched ${row.fetched_at ?? "never"}`;
   if (row.mode !== "provider") invalid();
   const sync = record(row.sync);

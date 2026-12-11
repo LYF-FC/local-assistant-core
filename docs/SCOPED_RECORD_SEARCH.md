@@ -25,7 +25,7 @@ Both take the query in a CSRF-protected body (160 characters, 25 per page, no to
 - `POST /api/v1/routines/query` matches the title and details of routines that are not forgotten; holidays and occurrences are not matched. A hit carries metadata and the title.
 - `POST /api/v1/approvals/query` matches the action type of pending, unexpired, bound approvals only. The payload, payload hash, policy version and people's identifiers are neither matched nor returned. Today only `validation.noop` can be created, so this finds all of a scope's pending approvals or none.
 
-Visibility, CSRF, 403 for an ungranted scope, 25 per page without a total and commit-before-release audit (no query text) are those of each listing. Calendar and routine hits can be reread in the search view; approval hits cannot, and are reviewed in the Approvals view.
+Visibility, CSRF, 403 for an ungranted scope, 25 per page without a total and commit-before-release audit (no query text) are those of each listing. Calendar and routine hits can be reread in the search view; approval hits cannot, and are reviewed in the Approvals view. For a provider-mode source, `POST /api/v1/calendars/{id}/read` returns the same `mode` and `sync` summary as the listing, and the preview shows that sync state instead of the unchanging `setup_required` data. It does not list synchronized events.
 
 ## Current sources and navigation
 

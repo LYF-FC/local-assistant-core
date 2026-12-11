@@ -101,6 +101,22 @@ const values = { scope: "member_a_private", title: "Synthetic routine", details:
 const currentRoutine = () => ({ ...meta(), delegate_id: null, state: "active", changes: 0, position: 0, next_at: "2026-11-11T10:00:00+00:00", data: { values, plan: [{ day: "2026-11-11", due_at: "2026-11-11T10:00:00+00:00" }] } });
 const currentCalendar = () => ({ ...meta(), state: "active", data: { label: "Synthetic calendar", status: "setup_required", window: null, attempt_at: null, changes: null } });
 
+it.each([
+  ["synchronized", {}, `provider sync ok · last successful fetch ${now}`],
+  ["blocked", { status: "blocked", blocked_reason: "synthetic_block", last_error_code: "synthetic_error" }, `provider sync blocked (synthetic_block) · last successful fetch ${now}`],
+])("rereads a %s provider calendar with its sync state", async (_name, change, state) => {
+  mock(() => json({ ...currentCalendar(), mode: "provider", sync: { ...sync, ...change } }));
+  const source = await api.readLibrarySource(session, calendarTarget, signal());
+  if (source.kind !== "calendar") throw new Error("calendar expected");
+  expect(source.record.mode).toBe("provider");
+  expect(api.calendarState(source.record)).toBe(state);
+});
+
+it.each([{ mode: "provider" }, { sync }, { mode: "provider", sync: { ...sync, status: "healthy" } }])("refuses a calendar reread with a malformed sync state: %j", async change => {
+  mock(() => json({ ...currentCalendar(), ...change }));
+  await expect(api.readLibrarySource(session, calendarTarget, signal())).rejects.toThrow();
+});
+
 it.each([["routine", routineTarget, currentRoutine], ["calendar", calendarTarget, currentCalendar]] as const)("rereads the current %s and rejects another identity", async (kind, target, current) => {
   const fetch = mock(() => json(current()));
   expect((await api.readLibrarySource(session, target, signal())).kind).toBe(kind);

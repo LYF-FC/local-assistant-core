@@ -59,6 +59,19 @@ fetch time. They now show the sync status, blocked reason and last successful fe
 passed (44 files, 1208 tests) on Node 22, although the project requires Node 26. The production build,
 `make policy`, the backend tests and PostgreSQL were not run again; the fix changes no backend code.
 
+### Preview fix after `e63f00c`
+
+The preview of a provider-calendar hit still showed `setup_required` and "No stored snapshot" after a
+successful sync, because the protected read route did not return the sync state. It now returns the
+listing's `mode` and `sync` summary and the preview shows it. New cases cover a synchronized and a
+blocked synthetic provider (SQLite and frontend unit tests). **Neither they nor any lint, build or
+policy check was run:** the session's permission mode refused the commands. This changes backend code,
+so the earlier backend and PostgreSQL results do not cover it. A4 and A5 post-fix checks are pending.
+
+Limits: the preview lists no synchronized events; a sync status of `ok` is not a freshness judgement
+(the last successful fetch is shown, without a stale mark); the Calendar view's selected-source header
+still prints the stored `setup_required` status.
+
 ## Not run
 
 - Browser tests. None was written for the new sections or the calendar and routine reread. The existing

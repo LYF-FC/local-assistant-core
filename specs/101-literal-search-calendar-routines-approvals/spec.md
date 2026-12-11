@@ -35,6 +35,9 @@ pages, after the Task, Document, Memory and Work-note pages.
   denial (401, 403, 404 or 410) withdraws the whole search, state clears within 60 seconds.
 - Routine and Calendar hits can be reread in the view through their existing protected read routes; a
   calendar source with no stored snapshot shows no events there and points to the Calendar view.
+  For a provider-mode source the existing read route also returns the listing's `mode` and `sync`
+  summary, and the preview shows that sync state (status, blocked reason, last successful fetch)
+  in place of the stored `setup_required` data. It lists no synchronized events.
   Approval hits cannot: the read route returns the payload, so review stays in the Approvals view.
 
 No new endpoint, table, migration, database grant, audit event kind or dependency. No migration or grant

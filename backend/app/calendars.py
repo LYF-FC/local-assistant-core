@@ -286,7 +286,9 @@ def operate(db, token, csrf, identifier, body, operation):
         row.state, row.data = "forgotten", None
     else:
         audit(db, user, body.scope, "read", row)
-        return identity.Result(200, receipt(row, user))
+        # A provider source keeps the data it was created with; only the sync state is current.
+        provider = calendar_view.sync_states(db, [row.id]).get(row.id)
+        return identity.Result(200, {**receipt(row, user), **sync_summary(provider)})
     row.revision += 1
     row.updated_at = identity.now_utc()
     db.flush()
@@ -306,6 +308,21 @@ def operate(db, token, csrf, identifier, body, operation):
 
 
 MATCHES_SHOWN = 5
+
+
+def sync_summary(provider):
+    """What a reader of a source sees of its sync state; nothing for a manual source."""
+    if provider is None:
+        return {}
+    return {
+        "mode": "provider",
+        "sync": {
+            "status": provider.status,
+            "last_success_at": calendar_sync.stamp(provider.last_success_at),
+            "blocked_reason": provider.blocked_reason,
+            "last_error_code": provider.last_error_code,
+        },
+    }
 
 
 def matching_events(db, row, needle):
@@ -394,13 +411,7 @@ def listing(db, token, csrf, body):
         item = receipt(row, user, False)
         provider = states.get(row.id)
         if provider is not None:
-            item["mode"] = "provider"
-            item["sync"] = {
-                "status": provider.status,
-                "last_success_at": calendar_sync.stamp(provider.last_success_at),
-                "blocked_reason": provider.blocked_reason,
-                "last_error_code": provider.last_error_code,
-            }
+            item.update(sync_summary(provider))
             if body.days is not None:
                 window = rec.window_for_days(body.day, body.days, body.timezone)
                 events, info = calendar_view.expand_source(db, row, window, body.timezone)

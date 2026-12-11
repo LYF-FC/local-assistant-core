@@ -7,7 +7,7 @@ import pytest
 from conftest import SYNTHETIC_PASSWORD
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from test_calendar_sync import make_world, override_item, series_item
+from test_calendar_sync import force_state, make_world, override_item, series_item
 from test_calendars import call as calendar_call
 from test_calendars import create as new_calendar
 from test_calendars import occurrence
@@ -180,6 +180,36 @@ def test_provider_calendar_search_matches_stored_series_and_override_titles(
     assert [m["title"] for m in hit["matches"]] == ["Series Needle", "Moved needle instance"]
     assert hit["matches"][0]["starts"].startswith("2026-03-15")
     assert ids(find(auth_client, headers, CALENDARS, "absent")) == set()
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_provider_calendar_read_carries_the_sync_state_of_its_search_hit(
+    auth_client, auth_store, tmp_path, monkeypatch, blocked
+):
+    world = make_world(auth_store, tmp_path, monkeypatch)
+    headers = signin(auth_client)
+    source = world.source()
+    world.writer.append([series_item(title="Series Needle")])
+    assert world.sync(source)["outcome"] == "ok"
+    if blocked:
+        force_state(world, source, cursor="v1:99")
+        assert world.sync(source)["outcome"] == "blocked"
+    [hit] = find(auth_client, headers, CALENDARS, "needle").json()["items"]
+    response = calendar_call(auth_client, headers, hit, "read")
+    assert response.status_code == 200, response.text
+    current = response.json()
+    assert (current["mode"], current["sync"]) == ("provider", hit["sync"])
+    assert current["sync"]["status"] == ("blocked" if blocked else "ok")
+    assert current["sync"]["blocked_reason"] == ("cursor_invalid" if blocked else None)
+    assert current["sync"]["last_success_at"] is not None
+    # The summary only: no cursor, block detail, provider reference or synced event.
+    assert set(current["sync"]) == {
+        "status",
+        "last_success_at",
+        "blocked_reason",
+        "last_error_code",
+    }
+    assert current["data"]["window"] is None and "Needle" not in response.text
 
 
 def test_approval_search_matches_the_action_type_and_never_the_payload(auth_client):

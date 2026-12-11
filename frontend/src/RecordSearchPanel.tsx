@@ -3,7 +3,7 @@ import type { Session } from "./api";
 import { taskScopes, type TaskScope } from "./tasks-api";
 import { ContentView } from "./MemoryContent";
 import type { WorkPage } from "./work-api";
-import { loadSearchWorkspaces, readLibrarySource, readSearchSource, SearchDenied, searchPage, searchRecords, targetOf, validQuery, type CurrentSource, type Library, type LibrarySource, type SearchHit, type SearchResult, type SearchSelection, type SearchSection, type SourceTarget } from "./record-search";
+import { calendarState, loadSearchWorkspaces,readLibrarySource, readSearchSource, SearchDenied, searchPage, searchRecords, targetOf, validQuery, type CurrentSource, type Library, type LibrarySource, type SearchHit, type SearchResult, type SearchSelection, type SearchSection, type SourceTarget } from "./record-search";
 
 const libraries = {
   task: { key: "tasks", label: "Task", noun: "task" },
@@ -93,7 +93,8 @@ export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: {
     }
     if (current.kind === "calendar") {
       const record = current.record, { label, status, window } = record.data;
-      return <><h3>{label}</h3><p>calendar source · {status} · revision {record.revision} · {record.id} · {taskScopes[record.scope]}</p>{window ? <><p>Snapshot fetched {window.fetched_at}; covers {window.start_date} to {window.end_date}.</p><ul>{window.events.map(event => <li key={JSON.stringify([event.uid, event.recurrence_id])}>{event.title} · {event.status} · {event.kind === "timed" ? event.start : event.start_date}{event.description && ` · ${event.description}`}</li>)}</ul></> : <p>No stored snapshot to show here. Open the Calendar view for this source.</p>}<p>Read-only here. Use the Calendar view to import, export or forget it.</p></>;
+      const synced = record.mode === "provider";
+      return <><h3>{label}</h3><p>calendar source · {synced ? calendarState(record) : status} · revision {record.revision} · {record.id} · {taskScopes[record.scope]}</p>{synced ? <p>Synchronized events are not listed in this preview. The Calendar view's daily agenda shows them.</p> : window ?<><p>Snapshot fetched {window.fetched_at}; covers {window.start_date} to {window.end_date}.</p><ul>{window.events.map(event => <li key={JSON.stringify([event.uid, event.recurrence_id])}>{event.title} · {event.status} · {event.kind === "timed" ? event.start : event.start_date}{event.description && ` · ${event.description}`}</li>)}</ul></> : <p>No stored snapshot to show here. Open the Calendar view for this source.</p>}<p>Read-only here. Use the Calendar view to import, export or forget it.</p></>;
     }
     return <><h3>{current.record.title}</h3><p>{current.kind} · revision {current.record.revision} · {current.record.id} · {taskScopes[current.record.scope]}</p><p>Source: {current.record.source_reference}</p>{current.kind === "task" ? <><p>Status: {current.record.status} · Due: {current.record.due_at ?? "Unknown"}</p><p>{current.record.details}</p></> : <><p>{current.record.reviewed ? "Reviewed text" : "Text review needed"} · {current.record.filename}</p><p>Original hash: {current.record.sha256}. Text origin: {current.record.text_origin}. Extracted lines: {current.record.line_count}.</p>{current.record.extraction && <p>Extraction: {current.record.extraction.status}.</p>}<p>Original and extracted bodies are not retained in this preview. Open the document to inspect authorized lines.</p></>}<p>{current.record.can_edit ? "You own this record; edits remain in its source view." : "Read-only shared record; creator review is required."}</p><button disabled={busy} onClick={open}>Open full {current.kind} record</button></>;
   }
