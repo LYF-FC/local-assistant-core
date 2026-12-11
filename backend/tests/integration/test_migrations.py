@@ -271,6 +271,54 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "routine_holidays" in inspect(engine).get_table_names()
+        # Spec 100: 0048 only widens a constraint; downgrading keeps the table and every other rule's rows, and
+        # removes the rows its own rule made, which the narrower constraint would refuse.
+        needs_owner = uuid.uuid4()
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,slug,display_name,is_active,created_at,updated_at) "
+                    "VALUES (:id,'synthetic-needs-0048','Synthetic',true,now(),now())"
+                ),
+                {"id": needs_owner},
+            )
+            for rule, kind in (
+                ("calendar_overload_day", "calendar_source"),
+                ("task_overdue", "manual_task"),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO needs_candidate_states (id, owner_id, scope_key, rule, source_type, source_id, "
+                        "state, snoozed_until, created_at, updated_at) VALUES (gen_random_uuid(), :owner, "
+                        "'household_shared', :rule, :kind, gen_random_uuid(), 'dismissed', NULL, now(), now())"
+                    ),
+                    {"owner": needs_owner, "rule": rule, "kind": kind},
+                )
+        migrate("downgrade", "0047_needs_candidate_states")
+        assert "needs_candidate_states" in inspect(engine).get_table_names()
+        with engine.begin() as connection:
+            kept = (
+                connection.execute(
+                    text("SELECT rule FROM needs_candidate_states WHERE owner_id = :owner"),
+                    {"owner": needs_owner},
+                )
+                .scalars()
+                .all()
+            )
+            assert kept == ["task_overdue"]
+            connection.execute(
+                text("DELETE FROM needs_candidate_states WHERE owner_id = :owner"),
+                {"owner": needs_owner},
+            )
+            connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": needs_owner})
+        (check,) = [
+            c["sqltext"]
+            for c in inspect(engine).get_check_constraints("needs_candidate_states")
+            if c["name"] == "ck_needs_candidate_rule"
+        ]
+        assert "calendar_overload_day" not in check
+        migrate("upgrade", "head")
+        migrate("check")
         # Spec 099: 0047 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0046_routine_holidays")
         assert "needs_candidate_states" not in inspect(engine).get_table_names()

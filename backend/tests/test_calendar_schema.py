@@ -65,7 +65,7 @@ def test_migration_is_the_single_head():
         if match:
             revisions[match.group(1)] = down.group(1) if down else None
     heads = set(revisions) - {value for value in revisions.values() if value}
-    assert heads == {"0047_needs_candidate_states"}
+    assert heads == {"0048_needs_calendar_rule"}
 
 
 def test_model_constraints_exist_in_the_migration(migration):

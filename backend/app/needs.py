@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 from app import documents, identity, manual_tasks, routines
 from app.models import (
     Approval,
+    CalendarSource,
     DocumentRecord,
     FilingExecution,
     ManualTask,
@@ -35,6 +36,7 @@ SOURCE_TYPES = {
     "filing_failed": "filing_execution",
     "notification_failed": "notification_delivery",
     "approval_pending": "approval",
+    "calendar_overload_day": "calendar_source",
 }
 Rule = Literal[
     "task_due",
@@ -44,8 +46,12 @@ Rule = Literal[
     "filing_failed",
     "notification_failed",
     "approval_pending",
+    "calendar_overload_day",
 ]
 MAX_SNOOZE = timedelta(days=90)
+# Rules with no permanent dismiss until a choice can be undone (spec 100). A dismissal already
+# stored for one of them hides nothing.
+NO_DISMISS = ("calendar_overload_day",)
 
 
 class Choose(manual_tasks.Scoped):
@@ -134,6 +140,19 @@ def eligible(rule, user, scope, now):
             ),
             Approval.id,
         )
+    if rule == "calendar_overload_day":
+        # The briefing's own source visibility; the per-day event count is its window.
+        return (
+            select(CalendarSource.id).where(
+                CalendarSource.scope_key == scope,
+                or_(
+                    CalendarSource.owner_id == user.id,
+                    CalendarSource.scope_key == "household_shared",
+                ),
+                CalendarSource.state == "active",
+            ),
+            CalendarSource.id,
+        )
     raise ValueError("Unknown needs rule")
 
 
@@ -148,8 +167,9 @@ def _own(user, scope):
     return NeedsCandidateState.owner_id == user.id, NeedsCandidateState.scope_key == scope
 
 
-def _hides(now):
-    return or_(NeedsCandidateState.state == "dismissed", NeedsCandidateState.snoozed_until > now)
+def _hides(rule, now):
+    snoozed = NeedsCandidateState.snoozed_until > now
+    return snoozed if rule in NO_DISMISS else or_(NeedsCandidateState.state == "dismissed", snoozed)
 
 
 def shown(rule, user, scope, now):
@@ -160,7 +180,7 @@ def shown(rule, user, scope, now):
             *_own(user, scope),
             NeedsCandidateState.rule == rule,
             NeedsCandidateState.source_id == column,
-            _hides(now),
+            _hides(rule, now),
         )
     )
 
@@ -172,7 +192,7 @@ def hidden_among(db, rule, user, scope, now, identifiers):
                 *_own(user, scope),
                 NeedsCandidateState.rule == rule,
                 NeedsCandidateState.source_id.in_(identifiers),
-                _hides(now),
+                _hides(rule, now),
             )
         )
     )
@@ -198,6 +218,8 @@ def choose(db, token, csrf, body, action):
         return current
     user, session = current
     now = identity.now_utc()
+    if action == "dismiss" and body.rule in NO_DISMISS:
+        return identity.denied(db, 422, "needs.dismiss_withheld", user=user, scope=body.scope)
     until = None
     if action == "snooze":
         if not now < body.until <= now + MAX_SNOOZE:
