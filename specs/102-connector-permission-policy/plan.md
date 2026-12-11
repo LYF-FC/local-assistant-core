@@ -12,4 +12,4 @@
 - Correction after the integrator's review of `c7d3c04` (tests and the leakage inventory entry only;
   no application code): force each gate audit insert to fail, sweep all three routes for a missing
   session and a bad CSRF token, and cover another member's rejection.
-- The CORE-04 register row and the `PROJECT_MASTER.md` entry are updated in the A6 step.
+- The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.

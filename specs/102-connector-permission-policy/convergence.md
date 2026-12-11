@@ -33,11 +33,9 @@ tests. The recovery-set code uses `os.O_PATH` (`app/recovery_set/fsset.py`), whi
 This branch does not change those modules; the calendar-fetch failure was not traced, and no
 comparison run on `main` was made. Lint and format pass.
 
-## Not run
+## Earlier evidence and checks still due
 
-`integration/test_connector_policy_postgres.py`, the 0048 step in `test_migrations.py`,
-`scripts/test-db-restore.sh`, every other PostgreSQL test, browser and container tests. No new
-browser test exists.
+A5 recorded a passing disposable PostgreSQL suite at `c7d3c043` before the correction. That run does not cover the new tests at `0ebe5fcb`. Exact-head disposable PostgreSQL and hosted CI remain due. The restore drill and browser and container tests have not run. No new browser test exists.
 
 ## Remains and limits
 
@@ -54,4 +52,4 @@ browser test exists.
 - Policy rows have no export.
 - Migration number 0048 collides with the unmerged spec 100 branch; whichever merges second must
   renumber and re-parent, including the head checks in tests and the restore drill.
-- The CORE-04 register row and the `PROJECT_MASTER.md` entry are updated in the A6 step.
+- The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
