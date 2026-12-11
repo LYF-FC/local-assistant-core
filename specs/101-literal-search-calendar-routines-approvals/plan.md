@@ -13,4 +13,10 @@
    one inventory classification each, so the search variants are declared in a second table there.
 6. Docs: `docs/SCOPED_RECORD_SEARCH.md`. Status records are updated in the A6 step.
 
-No migration or grant. No browser test is added.
+No migration or grant.
+
+Correction after review of `d743672`: one browser case in the scoped-search block of
+`frontend/e2e/calendars.spec.ts` (that file is already switched on in `scripts/test-containers.sh`) searches,
+opens the provider calendar preview and checks sync status and last successful fetch. The browser phase has no
+synthetic provider, so the case creates a real empty source and adds the provider hit, `mode` and `sync` to the
+real query and read responses. No product code changes.

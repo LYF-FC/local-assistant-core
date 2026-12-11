@@ -43,6 +43,11 @@ pages, after the Task, Document, Memory and Work-note pages.
 No new endpoint, table, migration, database grant, audit event kind or dependency. No migration or grant
 awaits owner approval.
 
+## Acceptance check for the provider display
+
+Through **Search records**, a synthetic provider calendar hit and its opened read-only preview both show the
+sync status and the last successful fetch, and neither shows `setup_required`.
+
 ## Clarifications
 
 Settled by the slice brief: the three libraries; an optional field on existing query contracts; spec 091

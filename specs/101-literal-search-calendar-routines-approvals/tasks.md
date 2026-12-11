@@ -8,6 +8,8 @@
 - [ ] `make check` clean in one run on this machine (see convergence)
 - [x] PostgreSQL integration suite in a disposable container: passed at `70e58c9` (see convergence)
 - [x] Review fix: provider-calendar hits show sync state, with regression cases
-- [ ] Browser tests: none written for the new sections, none run
+- [x] Browser case written for the provider calendar hit and preview (`frontend/e2e/calendars.spec.ts`)
+- [ ] Run that browser case (hosted CI; not run here)
+- [ ] Browser tests for the routine and approval sections: none written
 - [x] Gate entry and register rows (A6 step)
 - [ ] Owner acceptance

@@ -72,11 +72,31 @@ Limits: the preview lists no synchronized events; a sync status of `ok` is not a
 (the last successful fetch is shown, without a stale mark); the Calendar view's selected-source header
 still prints the stored `setup_required` status.
 
+### Provider display coverage after `d743672`
+
+One browser case in the scoped-search block of `e2e/calendars.spec.ts` submits a search through **Search
+records**, opens the provider calendar hit, and expects the sync status and last successful fetch in both,
+with no `setup_required`. The file is already run by `scripts/test-containers.sh` with
+`BUTLER_CALENDAR_BROWSER_TESTS=1`. The source is a real empty one; the hit, `mode` and `sync` are added to the real
+responses, so the case proves the display, not a provider synchronization or the server's sync summary
+(the latter is covered by the SQLite test). **The case has not been run or type-checked.** The frontend build
+does not include `e2e/`, and the permission mode refused a standalone type check.
+
+Local checks with this change (they also cover the `d743672` preview fix, which had none):
+
+- `make check` did **not** pass: it stops in the backend tests. Ruff check and format passed; 2874 backend
+  tests passed, 51 failed and 652 errored, in `test_recovery_set_*.py`, `test_recovery_staging.py` and
+  `test_calendar_fetch.py`, the same files and failure counts as recorded above.
+- `make frontend`, run separately: 44 files, 1213 tests and the production build passed, on Node 22
+  (the project requires Node 26).
+- `make policy`, run separately: passed (some owner rehearsal cases are skipped by the suite itself).
+
 ## Not run
 
-- Browser tests. None was written for the new sections or the calendar and routine reread. The existing
-  scoped-search browser tests in `e2e/calendars.spec.ts` now make three more real requests per search and
-  have not been run against this change.
+- Browser tests, including the new provider case. No browser test was written for the routine or approval
+  sections or the routine reread. The existing scoped-search browser tests in `e2e/calendars.spec.ts` now
+  make three more real requests per search and have not been run against this change.
+- PostgreSQL integration tests since the preview fix changed backend code.
 
 ## Remaining
 
