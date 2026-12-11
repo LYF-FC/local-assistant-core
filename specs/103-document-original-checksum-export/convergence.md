@@ -25,14 +25,14 @@ Cross-check of spec.md, plan.md and tasks.md against the code.
   2903 passed. This slice changes no backend application code. The cause was not diagnosed and the same run was not
   repeated on the base commit.
 
-## Not run
+## Earlier evidence and checks still due
 
 - Mocked browser cases (`frontend/browser/documents-original.spec.ts`; listed in `.github/workflows/ci.yml`): no
   download on digest mismatch, 503, 404, 410 or 403.
 - Real-stack browser cases (`frontend/e2e/documents.spec.ts`; run by `scripts/test-containers.sh` in the default
   browser phase, no opt-in flag): owner and shared-viewer export with the checksum recomputed in Node, names absent
   from the package, private original refused to the viewer. No new login was added.
-- Disposable PostgreSQL. Existing tests there cover audit failure, expiry and revision recheck for the original read.
+- A5 recorded a passing disposable PostgreSQL suite at `de7d82c`. Existing tests cover audit failure, expiry and revision recheck for the original read. The revised head needs its own validation.
 
 ## Remaining
 
