@@ -26,9 +26,9 @@ function join(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   for (const part of parts) { out.set(part, at); at += part.length; }
   return out;
 }
-export function originalPackage(filename: string, bytes: Uint8Array, sha256: string): { filename: string; bytes: Uint8Array<ArrayBuffer> } {
+// Stored ZIP of already-generated ASCII entry names. Shared by the Spec 103 and Spec 104 packages.
+export function storedZip(entries: { name: string; data: Uint8Array }[]): Uint8Array<ArrayBuffer> {
   const ascii = new TextEncoder();
-  const entries = [{ name: filename, data: bytes }, { name: "SHA256SUMS", data: ascii.encode(`${sha256}  ${filename}\n`) }];
   const files: Uint8Array[] = [], directory: Uint8Array[] = [];
   let offset = 0;
   for (const { name, data } of entries) {
@@ -42,5 +42,9 @@ export function originalPackage(filename: string, bytes: Uint8Array, sha256: str
   }
   const central = join(directory);
   const end = record([4, 0x06054b50], [2, 0], [2, 0], [2, entries.length], [2, entries.length], [4, central.length], [4, offset], [2, 0]);
-  return { filename: filename.replace(/\.[^.]+$/, "-original-with-checksum.zip"), bytes: join([...files, central, end]) };
+  return join([...files, central, end]);
+}
+export function originalPackage(filename: string, bytes: Uint8Array, sha256: string): { filename: string; bytes: Uint8Array<ArrayBuffer> } {
+  const entries = [{ name: filename, data: bytes }, { name: "SHA256SUMS", data: new TextEncoder().encode(`${sha256}  ${filename}\n`) }];
+  return { filename: filename.replace(/\.[^.]+$/, "-original-with-checksum.zip"), bytes: storedZip(entries) };
 }
