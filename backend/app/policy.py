@@ -21,7 +21,7 @@ from app.models import Approval, AuditEvent, ConnectorPolicy, User
 
 ActionClass = Literal["read", "propose", "write", "external_send"]
 NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
-APPROVAL_ACTION = "connector.external_send"
+APPROVAL_ACTION = approvals.SEND_ACTION
 APPROVAL_LIFETIME = timedelta(hours=1)
 PAGE = 25
 INTERNAL_ADAPTERS = (
@@ -35,6 +35,9 @@ class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
     connector: str = Field(pattern=f"^{NAME.pattern}$")
     action_class: ActionClass
+    # The designated person. Absent means the signed-in person. Naming someone else is only
+    # possible for ``external_send``, and only for an administrator.
+    person_id: UUID | None = None
 
 
 class Query(BaseModel):
@@ -193,15 +196,55 @@ def document(row: ConnectorPolicy) -> dict:
     }
 
 
-def owner_actor(db: Session, token, csrf):
-    """The signed-in person, holding their own row lock so a change serializes with a send claim."""
+ADMIN_SCOPE = "technical_admin"
+
+
+def owner_actor(db: Session, token, csrf, target=None):
+    """The signed-in person and whether they hold current administrator authority.
+
+    The signed-in person's row and the designated person's row are locked in id order, so a change
+    serializes with that person's send claim and two administrators cannot deadlock. Administrator
+    authority is the signed-in session of an active person who is a member of ``technical_admin``;
+    nothing is inferred from a request field.
+    """
     current = approvals.actor(db, token, csrf, True)
     if isinstance(current, identity.Result):
         return current
-    user, session, _ = current
-    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    user, session, scopes = current
+    ids = sorted({user.id, target or user.id}, key=str)
+    db.execute(select(User.id).where(User.id.in_(ids)).order_by(User.id).with_for_update())
     session.last_seen_at = identity.now_utc()
-    return user
+    return user, user.is_active and ADMIN_SCOPE in scopes
+
+
+def refuse(db: Session, user: User, status: int, event: str, body: Change) -> identity.Result:
+    identity.audit(
+        db,
+        event,
+        "denied",
+        user=user,
+        entity_type="connector_policy",
+        metadata={
+            "connector": body.connector,
+            "action_class": body.action_class,
+            "person_id": str(body.person_id) if body.person_id else None,
+        },
+    )
+    return identity.Result(status, {"detail": "Access denied"})
+
+
+def designated(db: Session, user: User, administrator: bool, body: Change, revoking=False):
+    """The person a change is for, or the refusal. Only ``external_send`` may name someone else."""
+    other = body.person_id is not None and body.person_id != user.id
+    if body.action_class != "external_send" and other:
+        return refuse(db, user, 403, "approvals.policy_admin_denied", body)
+    if body.action_class == "external_send" and (other or not revoking) and not administrator:
+        # Granting always needs an administrator, for oneself too. Revoking one's own is safe.
+        return refuse(db, user, 403, "approvals.policy_admin_denied", body)
+    person = db.get(User, body.person_id or user.id)
+    if person is None or (not revoking and not person.is_active):
+        return refuse(db, user, 404, "approvals.policy_not_found", body)
+    return person
 
 
 def record_change(db: Session, user: User, row: ConnectorPolicy, name: str) -> None:
@@ -212,17 +255,25 @@ def record_change(db: Session, user: User, row: ConnectorPolicy, name: str) -> N
         user=user,
         entity_type="connector_policy",
         entity=str(row.id),
-        metadata={"connector": row.connector, "action_class": row.action_class},
+        metadata={
+            "connector": row.connector,
+            "action_class": row.action_class,
+            "person_id": str(row.person_id),
+        },
     )
 
 
 def grant(db: Session, token, csrf, body: Change) -> identity.Result:
-    user = owner_actor(db, token, csrf)
-    if isinstance(user, identity.Result):
-        return user
+    current = owner_actor(db, token, csrf, body.person_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, administrator = current
+    person = designated(db, user, administrator, body)
+    if isinstance(person, identity.Result):
+        return person
     row = db.scalar(
         select(ConnectorPolicy).where(
-            ConnectorPolicy.person_id == user.id,
+            ConnectorPolicy.person_id == person.id,
             ConnectorPolicy.connector == body.connector,
             ConnectorPolicy.action_class == body.action_class,
         )
@@ -230,7 +281,7 @@ def grant(db: Session, token, csrf, body: Change) -> identity.Result:
     now = identity.now_utc()
     if row is None:
         row = ConnectorPolicy(
-            person_id=user.id,
+            person_id=person.id,
             connector=body.connector,
             action_class=body.action_class,
             granted_at=now,
@@ -244,10 +295,14 @@ def grant(db: Session, token, csrf, body: Change) -> identity.Result:
 
 
 def revoke(db: Session, token, csrf, body: Change) -> identity.Result:
-    user = owner_actor(db, token, csrf)
-    if isinstance(user, identity.Result):
-        return user
-    row = db.scalar(active(user.id, body.connector, body.action_class))
+    current = owner_actor(db, token, csrf, body.person_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, administrator = current
+    person = designated(db, user, administrator, body, revoking=True)
+    if isinstance(person, identity.Result):
+        return person
+    row = db.scalar(active(person.id, body.connector, body.action_class))
     if row is None:
         return identity.denied(db, 404, "approvals.policy_not_found", user=user)
     row.revoked_at = identity.now_utc()

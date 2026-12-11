@@ -3,12 +3,16 @@
 Runs in the disposable PostgreSQL suite.
 """
 
+from uuid import uuid4
+
 import pytest
+from conftest import SYNTHETIC_PASSWORD
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app import policy
+from app.manage import provision
 from app.models import Approval, User
 from app.notification_worker import lock_owner
 
@@ -76,7 +80,25 @@ def test_the_gate_consumes_one_approval_under_the_runtime_role(scenario, runtime
 
     assert authorize() is False  # empty policy
     body = {"connector": "synthetic_stub", "action_class": "external_send"}
-    assert client.post("/api/v1/policy/grant", headers=h, json=body).status_code == 200
+    # The sender cannot grant it to themselves; an administrator designates them.
+    assert client.post("/api/v1/policy/grant", headers=h, json=body).status_code == 403
+    assert authorize() is False
+    slug = "synthetic-admin-" + uuid4().hex
+    with admin() as db:
+        sender = db.get(User, uid).slug
+        provision(db, slug, "Synthetic Administrator", SYNTHETIC_PASSWORD, {"technical_admin"})
+        db.commit()
+    login = client.post("/api/v1/auth/login", json={"slug": slug, "password": SYNTHETIC_PASSWORD})
+    assert login.status_code == 200
+    designated = {**body, "person_id": str(uid)}
+    granted = client.post(
+        "/api/v1/policy/grant",
+        headers={"X-CSRF-Token": login.json()["csrf_token"]},
+        json=designated,
+    )
+    assert granted.status_code == 200
+    login = client.post("/api/v1/auth/login", json={"slug": sender, "password": SYNTHETIC_PASSWORD})
+    h = {"X-CSRF-Token": login.json()["csrf_token"]}
     assert authorize() is False  # records the pending approval
     with admin() as db:
         (record,) = db.scalars(

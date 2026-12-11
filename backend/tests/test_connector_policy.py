@@ -72,7 +72,65 @@ def change(client, h, operation, action_class="external_send", connector="synthe
     )
 
 
+STORE = []
+
+
+@pytest.fixture(autouse=True)
+def bound_store(auth_store):
+    """Lets ``grant`` reach an administrator without every test passing the store."""
+    STORE[:] = [auth_store]
+    yield
+    STORE.clear()
+
+
+ADMIN_PASSWORD = "administrator-synthetic-password-0123"
+
+
+def admin_login(client, store):
+    """Sign in a synthetic administrator (a member of technical_admin); returns their headers."""
+    with store.begin() as db:
+        if db.scalar(select(User.id).where(User.slug == "root")) is None:
+            provision(db, "root", "Synthetic Root", ADMIN_PASSWORD, {"technical_admin"})
+    client.cookies.clear()
+    login = client.post("/api/v1/auth/login", json={"slug": "root", "password": ADMIN_PASSWORD})
+    assert login.status_code == 200
+    return {"X-CSRF-Token": login.json()["csrf_token"]}
+
+
+def as_admin(client, store, call):
+    """Run ``call(headers)`` as the administrator, then give the browser session back."""
+    saved = list(client.cookies.jar)
+    try:
+        return call(admin_login(client, store))
+    finally:
+        client.cookies.clear()
+        for cookie in saved:
+            client.cookies.jar.set_cookie(cookie)
+
+
+def designate(client, store, slug="alice", connector="synthetic_stub"):
+    """An administrator grants external_send to the person (the only way it can be granted)."""
+    who = person(store, slug)
+    response = as_admin(
+        client,
+        store,
+        lambda a: client.post(
+            "/api/v1/policy/grant",
+            headers=a,
+            json={
+                "connector": connector,
+                "action_class": "external_send",
+                "person_id": str(who),
+            },
+        ),
+    )
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
 def grant(client, h, action_class="external_send", connector="synthetic_stub"):
+    if action_class == "external_send":
+        return designate(client, STORE[0], "alice", connector)
     response = change(client, h, "grant", action_class, connector)
     assert response.status_code == 200, response.json()
     return response.json()
@@ -99,7 +157,7 @@ def send_approvals(store):
         )
 
 
-def decide(client, h, record, decision="approve"):
+def decide(client, h, record, decision="approve", expect=200):
     response = client.post(
         f"/api/v1/approvals/{record.id}/decide",
         headers=h,
@@ -109,7 +167,7 @@ def decide(client, h, record, decision="approve"):
             "policy_version": record.policy_version,
         },
     )
-    assert response.status_code == 200, response.json()
+    assert response.status_code == expect, response.json()
 
 
 def events(store, name):
@@ -182,7 +240,11 @@ def test_grant_and_revoke_are_audited_and_revocation_is_immediate(auth_client, a
     assert len(events(auth_store, "approvals.policy_grant")) == 2
     (event,) = events(auth_store, "approvals.policy_revoke")
     assert event.initiator_id == str(alice)
-    assert event.metadata_json == {"connector": "synthetic_stub", "action_class": "external_send"}
+    assert event.metadata_json == {
+        "connector": "synthetic_stub",
+        "action_class": "external_send",
+        "person_id": str(alice),
+    }
     assert len(events(auth_store, "approvals.policy_allow")) == 2
 
 
@@ -221,7 +283,7 @@ def test_a_refused_change_writes_nothing(auth_client, auth_store):
     for extra in (
         {**body, "action_class": "delete"},
         {**body, "connector": "Not A Name"},
-        {**body, "person_id": str(uuid4())},
+        {**body, "person_id": "not-a-uuid"},
     ):
         assert auth_client.post("/api/v1/policy/grant", headers=h, json=extra).status_code == 422
     with auth_store() as db:
@@ -274,6 +336,13 @@ def audit_failing(event_type):
         event.remove(AuditEvent, "before_insert", refuse)
 
 
+def grant_as_admin(client, headers, person_id=None, action_class="external_send"):
+    body = {"connector": "synthetic_stub", "action_class": action_class}
+    if person_id:
+        body["person_id"] = str(person_id)
+    return client.post("/api/v1/policy/grant", headers=headers, json=body)
+
+
 @pytest.mark.parametrize("revoked_first", [False, True])
 def test_a_grant_that_cannot_be_audited_grants_nothing(auth_client, auth_store, revoked_first):
     h = signin(auth_client)
@@ -281,11 +350,20 @@ def test_a_grant_that_cannot_be_audited_grants_nothing(auth_client, auth_store, 
         grant(auth_client, h)
         assert change(auth_client, h, "revoke").status_code == 200
     before = policy_rows(auth_store)
+    admin = admin_login(auth_client, auth_store)
     with audit_failing("approvals.policy_grant") as failed:
-        assert change(auth_client, h, "grant").status_code == 503
-    assert len(failed) == 1
+        refused = grant_as_admin(auth_client, admin, person(auth_store))
+    assert refused.status_code == 503 and len(failed) == 1
     assert policy_rows(auth_store) == before
     assert check(auth_store, person(auth_store), "synthetic_stub", "external_send") is False
+
+
+def test_a_refusal_that_cannot_be_audited_is_still_a_refusal(auth_client, auth_store):
+    h = signin(auth_client)
+    with audit_failing("approvals.policy_admin_denied") as failed:
+        refused = change(auth_client, h, "grant")
+    assert refused.status_code == 503 and len(failed) == 1
+    assert policy_rows(auth_store) == []
 
 
 def test_a_revoke_or_query_that_cannot_be_audited_is_not_released(auth_client, auth_store):
@@ -400,39 +478,253 @@ def test_an_expired_approval_authorizes_nothing(auth_client, auth_store, clock):
     assert stub.calls == [] and len(send_approvals(auth_store)) == 2
 
 
-def test_another_member_cannot_approve_the_send(auth_client, auth_store, clock):
+def second_member(client, store):
     password = "another-synthetic-password-0123"
-    with auth_store.begin() as db:
+    with store.begin() as db:
         provision(db, "second", "Second", password, {"household_shared"})
+    client.cookies.clear()
+    login = client.post("/api/v1/auth/login", json={"slug": "second", "password": password})
+    return {"X-CSRF-Token": login.json()["csrf_token"]}
+
+
+def restore(client, saved):
+    client.cookies.clear()
+    for cookie in saved:
+        client.cookies.jar.set_cookie(cookie)
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_another_member_can_neither_authorize_veto_nor_hold_the_send(
+    auth_client, auth_store, clock, decision
+):
     h = ready(auth_client, auth_store, clock)
     grant(auth_client, h)
     stub = StubChannel()
     run(stub, auth_store)
-    auth_client.cookies.clear()
-    login = auth_client.post("/api/v1/auth/login", json={"slug": "second", "password": password})
-    decide(auth_client, {"X-CSRF-Token": login.json()["csrf_token"]}, send_approvals(auth_store)[0])
+    (pending,) = send_approvals(auth_store)
+    saved = list(auth_client.cookies.jar)
+    other = second_member(auth_client, auth_store)
+    decide(auth_client, other, pending, decision, expect=403)
     assert run(stub, auth_store)["denied"] == 1
     assert stub.calls == []
+    (record,) = send_approvals(auth_store)
+    assert (record.status, record.approved_by, record.resolved_at) == ("pending", None, None)
+    # Nothing was held or vetoed: the sender still approves the same request, and it sends once.
+    restore(auth_client, saved)
+    decide(auth_client, h, record)
+    assert run(stub, auth_store)["delivered"] == 1
+    assert [call[0] for call in stub.calls] == ["send"]
+    assert [e.result_status for e in events(auth_store, "approval.owner_denied")] == ["denied"]
 
 
-def test_another_members_rejection_blocks_the_send(auth_client, auth_store, clock):
-    password = "another-synthetic-password-0123"
-    with auth_store.begin() as db:
-        provision(db, "second", "Second", password, {"household_shared"})
+def test_a_same_scope_member_cannot_consume_or_cancel_the_send_approval(
+    auth_client, auth_store, clock
+):
     h = ready(auth_client, auth_store, clock)
     grant(auth_client, h)
     stub = StubChannel()
     run(stub, auth_store)
+    decide(auth_client, h, send_approvals(auth_store)[0])
+    (record,) = send_approvals(auth_store)
+    other = second_member(auth_client, auth_store)
+    for operation in ("consume", "cancel"):
+        refused = auth_client.post(
+            f"/api/v1/approvals/{record.id}/{operation}",
+            headers=other,
+            json={"payload_hash": record.payload_hash, "policy_version": record.policy_version},
+        )
+        assert refused.status_code == 403
+    assert send_approvals(auth_store)[0].status == "approved"
+
+
+def test_an_unrelated_person_outside_the_scope_cannot_decide_the_send(
+    auth_client, auth_store, clock
+):
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    run(stub, auth_store)
+    (record,) = send_approvals(auth_store)
     auth_client.cookies.clear()
-    login = auth_client.post("/api/v1/auth/login", json={"slug": "second", "password": password})
-    other = {"X-CSRF-Token": login.json()["csrf_token"]}
-    decide(auth_client, other, send_approvals(auth_store)[0], "reject")
+    bob = signin(auth_client, "bob")  # no household_shared membership
+    for decision in ("approve", "reject"):
+        response = auth_client.post(
+            f"/api/v1/approvals/{record.id}/decide",
+            headers=bob,
+            json={
+                "decision": decision,
+                "payload_hash": record.payload_hash,
+                "policy_version": record.policy_version,
+            },
+        )
+        assert response.status_code == 404
+    assert send_approvals(auth_store)[0].status == "pending"
+
+
+def test_an_administrator_cannot_decide_someone_elses_send(auth_client, auth_store, clock):
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    run(stub, auth_store)
+    (record,) = send_approvals(auth_store)
+    saved = list(auth_client.cookies.jar)
+    admin = admin_login(auth_client, auth_store)
+    with auth_store.begin() as db:  # an administrator who also shares the scope
+        shared = db.scalar(select(Scope).where(Scope.key == "household_shared"))
+        db.add(UserScope(user_id=person(auth_store, "root"), scope_id=shared.id))
+    decide(auth_client, admin, record, expect=403)
+    decide(auth_client, admin, record, "reject", expect=403)
+    assert send_approvals(auth_store)[0].status == "pending" and stub.calls == []
+    restore(auth_client, saved)
+
+
+def test_a_rejection_by_the_sender_blocks_that_effect(auth_client, auth_store, clock):
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    run(stub, auth_store)
+    decide(auth_client, h, send_approvals(auth_store)[0], "reject")
     assert run(stub, auth_store)["denied"] == 1
     clock["now"] += timedelta(hours=2)
     assert run(stub, auth_store)["denied"] == 1
     (record,) = send_approvals(auth_store)
     assert stub.calls == [] and record.status == "rejected" and record.consumed_at is None
     assert (delivery(auth_store).state, delivery(auth_store).attempts) == ("pending", 0)
+
+
+def test_an_approval_recorded_by_someone_else_is_not_honoured(auth_client, auth_store, clock):
+    """Even a stored `approved` row whose approver is not the sender authorizes nothing."""
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    run(stub, auth_store)
+    with auth_store.begin() as db:
+        record = db.scalar(select(Approval).where(Approval.action_type == policy.APPROVAL_ACTION))
+        record.status, record.approved_by = "approved", person(auth_store, "bob")
+    assert run(stub, auth_store)["denied"] == 1
+    assert stub.calls == [] and send_approvals(auth_store)[0].status == "approved"
+
+
+# Administrator-only grants (revision of spec 102 after the owner decision of 11 December 2026).
+def test_an_ordinary_user_cannot_grant_external_send_to_themselves_or_anyone(
+    auth_client, auth_store
+):
+    h = signin(auth_client)
+    alice, bob = person(auth_store), person(auth_store, "bob")
+    for target in (None, alice, bob):
+        refused = grant_as_admin(auth_client, h, target)
+        assert refused.status_code == 403 and refused.json() == {"detail": "Access denied"}
+    assert policy_rows(auth_store) == []
+    assert len(events(auth_store, "approvals.policy_admin_denied")) == 3
+    assert events(auth_store, "approvals.policy_grant") == []
+    assert check(auth_store, alice, "synthetic_stub", "external_send") is False
+
+
+def test_an_ordinary_user_cannot_revoke_someone_elses_send_permission(auth_client, auth_store):
+    designate(auth_client, auth_store, "bob")
+    h = signin(auth_client)
+    bob = person(auth_store, "bob")
+    body = {"connector": "synthetic_stub", "action_class": "external_send", "person_id": str(bob)}
+    assert auth_client.post("/api/v1/policy/revoke", headers=h, json=body).status_code == 403
+    assert check(auth_store, bob, "synthetic_stub", "external_send") is True
+
+
+def test_an_administrator_grants_and_revokes_external_send_for_a_designated_sender(
+    auth_client, auth_store
+):
+    alice = person(auth_store)
+    row = designate(auth_client, auth_store)
+    assert row["connector"] == "synthetic_stub" and row["revoked_at"] is None
+    assert check(auth_store, alice, "synthetic_stub", "external_send") is True
+    (granted,) = events(auth_store, "approvals.policy_grant")
+    assert granted.initiator_id == str(person(auth_store, "root"))
+    assert granted.metadata_json["person_id"] == str(alice)
+    admin = admin_login(auth_client, auth_store)
+    body = {"connector": "synthetic_stub", "action_class": "external_send", "person_id": str(alice)}
+    assert auth_client.post("/api/v1/policy/revoke", headers=admin, json=body).status_code == 200
+    assert check(auth_store, alice, "synthetic_stub", "external_send") is False
+    (revoked,) = events(auth_store, "approvals.policy_revoke")
+    assert revoked.initiator_id == str(person(auth_store, "root"))
+    # The person sees their own rows, and can always take back their own permission.
+    auth_client.cookies.clear()
+    h = signin(auth_client)
+    assert auth_client.post("/api/v1/policy/query", headers=h, json={}).json()["items"]
+
+
+def test_an_administrator_may_designate_themselves(auth_client, auth_store):
+    admin = admin_login(auth_client, auth_store)
+    root = person(auth_store, "root")
+    assert grant_as_admin(auth_client, admin, root).status_code == 200
+    assert grant_as_admin(auth_client, admin).status_code == 200  # same person, no person_id
+    assert check(auth_store, root, "synthetic_stub", "external_send") is True
+
+
+def test_an_administrator_cannot_name_another_person_for_other_action_classes(
+    auth_client, auth_store
+):
+    admin = admin_login(auth_client, auth_store)
+    for action_class in ("read", "propose", "write"):
+        refused = grant_as_admin(auth_client, admin, person(auth_store), action_class=action_class)
+        assert refused.status_code == 403
+    assert policy_rows(auth_store) == []
+    # Their own, as before.
+    assert grant_as_admin(auth_client, admin, action_class="read").status_code == 200
+
+
+def test_the_designated_person_must_exist_and_be_active(auth_client, auth_store):
+    admin = admin_login(auth_client, auth_store)
+    assert grant_as_admin(auth_client, admin, uuid4()).status_code == 404
+    with auth_store.begin() as db:
+        db.scalar(select(User).where(User.slug == "bob")).is_active = False
+    assert grant_as_admin(auth_client, admin, person(auth_store, "bob")).status_code == 404
+    assert policy_rows(auth_store) == []
+    assert len(events(auth_store, "approvals.policy_not_found")) == 2
+
+
+def test_administrator_authority_is_current_not_remembered(auth_client, auth_store):
+    admin = admin_login(auth_client, auth_store)
+    with auth_store.begin() as db:  # the scope is removed while the session is still open
+        root = db.scalar(select(User).where(User.slug == "root"))
+        db.execute(delete(UserScope).where(UserScope.user_id == root.id))
+    assert grant_as_admin(auth_client, admin, person(auth_store)).status_code == 403
+    assert policy_rows(auth_store) == []
+    with auth_store.begin() as db:  # an inactive administrator is not one either
+        scope = db.scalar(select(Scope).where(Scope.key == "technical_admin"))
+        root = db.scalar(select(User).where(User.slug == "root"))
+        db.add(UserScope(user_id=root.id, scope_id=scope.id))
+    assert grant_as_admin(auth_client, admin, person(auth_store)).status_code == 200
+
+
+def test_the_sender_still_needs_a_fresh_approval_after_an_administrator_grant(
+    auth_client, auth_store, clock
+):
+    h = ready(auth_client, auth_store, clock)
+    designate(auth_client, auth_store)
+    stub = StubChannel()
+    assert run(stub, auth_store)["denied"] == 1
+    assert stub.calls == [] and len(send_approvals(auth_store)) == 1
+    decide(auth_client, h, send_approvals(auth_store)[0])
+    assert run(stub, auth_store)["delivered"] == 1
+    assert run(stub, auth_store)["checked"] == 0
+    assert [call[0] for call in stub.calls] == ["send"]
+    assert send_approvals(auth_store)[0].status == "consumed"
+
+
+def test_an_administrator_revoking_after_approval_stops_the_send(auth_client, auth_store, clock):
+    h = ready(auth_client, auth_store, clock)
+    designate(auth_client, auth_store)
+    stub = StubChannel()
+    run(stub, auth_store)
+    decide(auth_client, h, send_approvals(auth_store)[0])
+    admin = admin_login(auth_client, auth_store)
+    body = {
+        "connector": "synthetic_stub",
+        "action_class": "external_send",
+        "person_id": str(person(auth_store)),
+    }
+    assert auth_client.post("/api/v1/policy/revoke", headers=admin, json=body).status_code == 200
+    assert run(stub, auth_store)["denied"] == 1
+    assert stub.calls == [] and send_approvals(auth_store)[0].status == "approved"
 
 
 # The claim's audit inserts, in the order the gate writes them.

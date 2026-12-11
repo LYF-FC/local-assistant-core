@@ -13,6 +13,7 @@ from app.models import Approval, User
 
 POLICY = "v0.1-record-only-1"
 ACTION = "validation.noop"
+SEND_ACTION = "connector.external_send"  # spec 102: only the sender may decide it
 
 
 def canonical(value) -> str:
@@ -176,7 +177,10 @@ def operate(
     ):
         event(db, record, user, "binding_denied", result="denied")
         return identity.Result(409, {"detail": "Approval is stale or does not match"})
-    if operation in {"cancel", "consume"} and record.requested_by != str(user.id):
+    sender_only = {"cancel", "consume"}
+    if record.action_type == SEND_ACTION:
+        sender_only |= {"approve", "reject"}  # no other member may authorize, veto or hold it
+    if operation in sender_only and record.requested_by != str(user.id):
         event(db, record, user, "owner_denied", result="denied")
         return identity.Result(403, {"detail": "Access denied"})
     allowed = (

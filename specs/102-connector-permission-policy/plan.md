@@ -18,6 +18,23 @@
 - Correction after the independent A4 review of `be0eb0e`: `filing_worker.claim` requires current
   scope membership before an external lookup; filing tests for no `read` grant (then exactly one
   lookup), revoked scope and failed audit. Rename the connector migration file to
-  `0049_connector_policy.py` (name only; not done, the file keeps its old name, see tasks T13). The adapter boundary stays `isinstance`: the contract says
+  `0049_connector_policy.py` (name only; done in the revision below). The adapter boundary stays `isinstance`: the contract says
   "instance of", and existing test doubles, including PostgreSQL ones, subclass the built-ins.
+- Revision after the owner decision of 11 December 2026 (administrator grants, sender-only approval):
+  - `git mv` the migration file to `0049_connector_policy.py`; revision ID, parent, schema and grants
+    unchanged.
+  - `policy.owner_actor` reports whether the session holds current `technical_admin` membership and
+    locks the signed-in and designated person rows in id order. `Change` gains optional `person_id`.
+    `designated` applies the rules of contract 3; `grant` and `revoke` act on the designated person.
+  - `approvals.operate`: for `connector.external_send` (`approvals.SEND_ACTION`) `approve` and
+    `reject` join `cancel` and `consume` as sender-only. `authorize_send` already required
+    `approved_by == sender`; unchanged.
+  - Tests (SQLite): administrator vs ordinary user, self and other designation, other action
+    classes, unknown/inactive person, current (not remembered) authority, audit failure on grant and
+    on the refusal; a non-sender in scope, an unrelated person outside the scope and an administrator
+    each cannot approve, reject, consume or cancel; the sender still approves afterwards, the
+    effect is sent once; exact effect, replay and audit rollback tests kept. The PostgreSQL gate
+    test grants through an administrator (written, not run here).
+  - Spec, plan, tasks and convergence are rewritten; `DECISIONS.md` records the owner decision.
+    Master, register, dashboard and other status records are updated in the A6 step.
 - Status records are updated in the A6 step.
