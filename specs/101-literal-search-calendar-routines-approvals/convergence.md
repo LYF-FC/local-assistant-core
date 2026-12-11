@@ -23,6 +23,11 @@ responses of calendars and routines carry `checked_at`, and the tests live in ne
 
 ## Tested, as separate facts
 
+### First run, before the merge of spec 099
+
+These results are for the implementation (`2c63b06`) on base `5c7e0fe`, before spec 099 and the Node guard
+were merged into the branch.
+
 - Default lane (SQLite): `tests/test_record_search.py` (40 cases), the leakage sweep, boundary cases,
   inventory and control tests (58 passed).
 - Sensitivity: breaking, one at a time, calendar matching, calendar case folding, the display-range refusal,
@@ -37,10 +42,25 @@ responses of calendars and routines carry `checked_at`, and the tests live in ne
   inference, not a result.
 - `make frontend` was not run as a target; `npm ci`, `npm test` and `npm run build` were run directly.
 
+### Local validation of `70e58c9`, after the merge
+
+Head `70e58c9` includes `origin/main` at `08aded0` (merge `a9fb40c`). The validation log reports:
+
+- passed: Ruff check and format, repository policy, CI scope tests, the frontend install, tests and build,
+  the owner rehearsal, Cobrain and readiness tests, and the PostgreSQL integration suite in a disposable
+  container. For PostgreSQL it gives one result for the suite, with no test names, counts or database role.
+- backend unit tests: 2872 passed, 51 failed, 652 errors, 1375 deselected. The validation step counts this as
+  a pass because it allows only known Mac-baseline failures; the log does not list the failures.
+
+### Review fix after `70e58c9`
+
+Independent review found that provider-calendar hits showed the unchanging `setup_required` status and no
+fetch time. They now show the sync status, blocked reason and last successful fetch. Frontend tests then
+passed (44 files, 1208 tests) on Node 22, although the project requires Node 26. The production build,
+`make policy`, the backend tests and PostgreSQL were not run again; the fix changes no backend code.
+
 ## Not run
 
-- PostgreSQL under the restricted role, including the new leakage sweeps and boundary cases (only the
-  boundary-list assertion was run, which needs no database).
 - Browser tests. None was written for the new sections or the calendar and routine reread. The existing
   scoped-search browser tests in `e2e/calendars.spec.ts` now make three more real requests per search and
   have not been run against this change.

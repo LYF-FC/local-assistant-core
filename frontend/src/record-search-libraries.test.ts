@@ -70,6 +70,31 @@ it.each(["calendars", "routines", "approvals"])("withdraws the whole search when
   }
 });
 
+// A provider source never leaves the `setup_required` data it was created with; `sync` carries its state.
+const sync = { status: "ok", last_success_at: now, blocked_reason: null, last_error_code: null };
+const providerHit = (change: object = {}) => ({ ...calendarHit(), status: "setup_required", fetched_at: null, mode: "provider", sync: { ...sync, ...change } });
+const calendarsAnswering = (hit: object) => mock(path => path === "/api/v1/calendars/query" ? found([hit]) : undefined);
+
+it.each([
+  ["healthy", {}, `Calendar · provider sync ok · last successful fetch ${now}`],
+  ["blocked", { status: "blocked", blocked_reason: "synthetic_block", last_error_code: "synthetic_error" }, `Calendar · provider sync blocked (synthetic_block) · last successful fetch ${now}`],
+  ["blocked, never fetched", { status: "blocked", last_success_at: null, blocked_reason: "synthetic_block" }, "Calendar · provider sync blocked (synthetic_block) · last successful fetch never"],
+])("shows the sync state of a %s provider calendar hit", async (_name, change, status) => {
+  calendarsAnswering(providerHit(change));
+  const result = await api.searchRecords(session, selection, signal());
+  expect(result.calendars).toMatchObject({ state: "available", page: { items: [{ status }] } });
+  expect(JSON.stringify(result.calendars)).not.toMatch(/setup_required|synthetic_error/);
+});
+
+it.each([
+  { ...providerHit(), sync: undefined }, { ...providerHit(), mode: undefined }, { ...providerHit(), mode: "other" },
+  providerHit({ status: "healthy" }), providerHit({ last_success_at: "unknown" }), providerHit({ last_success_at: undefined }),
+  providerHit({ blocked_reason: "x".repeat(33) }), providerHit({ last_error_code: 1 }),
+])("treats a malformed provider calendar hit as unavailable: %j", async hit => {
+  calendarsAnswering(hit);
+  expect((await api.searchRecords(session, selection, signal())).calendars).toEqual({ state: "unavailable" });
+});
+
 const routineTarget: api.RoutineTarget = { kind: "routine", id, owner_id: owner, scope: "member_a_private", revision: 1, created_at: now };
 const calendarTarget: api.CalendarTarget = { ...routineTarget, kind: "calendar" };
 const values = { scope: "member_a_private", title: "Synthetic routine", details: "Synthetic details", source_reference: "Synthetic reference", timezone: "UTC", local_time: "10:00", frequency: "daily", interval: 1, weekdays: [], month_days: [], months: [], nth: null, weekday: null, exceptions: [], starts_on: "2026-11-11", ends_on: "2026-11-12", remind: false };

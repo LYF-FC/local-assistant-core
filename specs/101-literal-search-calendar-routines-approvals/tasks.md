@@ -6,7 +6,8 @@
 - [x] Leakage-suite search surfaces and completeness counts (SQLite run; the PostgreSQL mirror is not run)
 - [x] Contract documentation (`docs/SCOPED_RECORD_SEARCH.md`)
 - [ ] `make check` clean in one run on this machine (see convergence)
-- [ ] PostgreSQL tests on the restricted role: not run
+- [x] PostgreSQL integration suite in a disposable container: passed at `70e58c9` (see convergence)
+- [x] Review fix: provider-calendar hits show sync state, with regression cases
 - [ ] Browser tests: none written for the new sections, none run
 - [x] Gate entry and register rows (A6 step)
 - [ ] Owner acceptance

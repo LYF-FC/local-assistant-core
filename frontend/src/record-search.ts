@@ -106,9 +106,17 @@ async function calendarPage(session: Session, selection: SearchSelection, after:
       if (!bounded(event.title, 160) || !["confirmed", "tentative", "cancelled"].includes(event.status as string) || !(event.starts === null || date(event.starts))) invalid();
       return `${event.title} (${event.status}, starts ${event.starts ?? "unknown"})`;
     });
-    const fetched = row.mode === "provider" ? "provider source" : `fetched ${row.fetched_at ?? "never"}`;
-    return { target: { kind: "calendar", ...target }, title: row.label, source: `${count} matching event${count === 1 ? "" : "s"}: ${events.join("; ")}`, status: `Calendar · ${row.status} · ${fetched}` };
+    return { target: { kind: "calendar", ...target }, title: row.label, source: `${count} matching event${count === 1 ? "" : "s"}: ${events.join("; ")}`, status: `Calendar · ${calendarState(row)}` };
   }) };
+}
+// A provider source keeps the `status` and `fetched_at` it was created with: only `sync` says how fresh it is.
+// The sync error code is checked but not shown, as in the Calendar view.
+function calendarState(row: Record<string, unknown>): string {
+  if (row.mode === undefined && row.sync === undefined) return `${row.status} · fetched ${row.fetched_at ?? "never"}`;
+  if (row.mode !== "provider") invalid();
+  const sync = record(row.sync);
+  if (!["never", "ok", "retry_wait", "failed", "blocked"].includes(sync.status as string) || !(sync.last_success_at === null || date(sync.last_success_at)) || !(sync.blocked_reason === null || bounded(sync.blocked_reason, 32)) || !(sync.last_error_code === null || bounded(sync.last_error_code, 32))) invalid();
+  return `provider sync ${sync.status}${sync.blocked_reason ? ` (${sync.blocked_reason})` : ""} · last successful fetch ${sync.last_success_at ?? "never"}`;
 }
 async function routinePage(session: Session, selection: SearchSelection, after: string | null, signal: AbortSignal): Promise<SearchPage> {
   const value = await post("/api/v1/routines/query", { scope: selection.scope, search: selection.query, after }, session, signal, routines.RoutineError);
