@@ -6,8 +6,8 @@ export type Window={complete:true;cursor:string;fetched_at:string;timezone:strin
 type Status="setup_required"|"ready"|"offline"|"failed";
 export type Data={label:string;status:Status;window:Window|null;attempt_at:string|null;changes:{added:number;updated:number;removed_in_coverage:number;outside_coverage_unknown:number}|null};
 export type SourceMeta={id:string;owner_id:string;scope:CalendarScope;state:"active"|"forgotten";revision:number;created_at:string;updated_at:string;can_edit:boolean};
-export type Source=SourceMeta&{data:Data|null};
 export type SyncSummary={status:"never"|"ok"|"retry_wait"|"failed"|"blocked";last_success_at:string|null;blocked_reason:string|null;last_error_code:string|null};
+export type Source=SourceMeta&{data:Data|null;mode?:"provider";sync?:SyncSummary};
 export type Card=SourceMeta&{label:string;status:Status;fetched_at:string|null;start_date:string|null;end_date:string|null;timezone:string|null;mode?:"provider";sync?:SyncSummary};
 export type SourceState="available"|"stale"|"unavailable"|"blocked"|"unknown_coverage"|"limit_reached";
 export const sourceStates:readonly SourceState[]=["available","stale","unavailable","blocked","unknown_coverage","limit_reached"];
@@ -67,15 +67,19 @@ function meta(v:unknown,scope:CalendarScope):SourceMeta{
  if(!obj(v)||!uuid(v.id)||!uuid(v.owner_id)||v.scope!==scope||!["active","forgotten"].includes(v.state as string)||!int(v.revision,101,1)||!instant(v.created_at)||!instant(v.updated_at)||typeof v.can_edit!=="boolean")invalid();
  return {id:v.id,owner_id:v.owner_id,scope,state:v.state as SourceMeta["state"],revision:v.revision,created_at:v.created_at,updated_at:v.updated_at,can_edit:v.can_edit};
 }
+// Present only on a provider-mode source.
+function syncSummary(v:Record<string,unknown>):{mode?:"provider";sync?:SyncSummary}{
+ if(v.mode===undefined&&v.sync===undefined)return {};
+ const s=v.sync;if(v.mode!=="provider"||!obj(s)||!["never","ok","retry_wait","failed","blocked"].includes(s.status as string)||!(s.last_success_at===null||instant(s.last_success_at))||!(s.blocked_reason===null||text(s.blocked_reason,32,1))||!(s.last_error_code===null||text(s.last_error_code,32,1)))invalid();
+ return {mode:"provider",sync:{status:s.status as SyncSummary["status"],last_success_at:s.last_success_at as string|null,blocked_reason:s.blocked_reason as string|null,last_error_code:s.last_error_code as string|null}};
+}
 export function parseSource(v:unknown,scope:CalendarScope):Source{
- const m=meta(v,scope);if(!obj(v)||(m.state==="forgotten"&&v.data!==null)||(m.state==="active"&&v.data===null))invalid();return {...m,data:v.data===null?null:data(v.data)};
+ const m=meta(v,scope);if(!obj(v)||(m.state==="forgotten"&&v.data!==null)||(m.state==="active"&&v.data===null))invalid();return {...m,data:v.data===null?null:data(v.data),...syncSummary(v)};
 }
 function card(v:unknown,scope:CalendarScope):Card{
  const m=meta(v,scope);if(!obj(v)||m.state!=="active"||!text(v.label,160,1)||!status(v.status))invalid();
  if(!((v.fetched_at===null&&v.start_date===null&&v.end_date===null&&v.timezone===null)||(instant(v.fetched_at)&&date(v.start_date)&&date(v.end_date)&&v.start_date<v.end_date&&timezone(v.timezone))))invalid();
- const result:Card={...m,label:v.label,status:v.status,fetched_at:v.fetched_at as string|null,start_date:v.start_date as string|null,end_date:v.end_date as string|null,timezone:v.timezone as string|null};
- if(v.mode!==undefined){const s=v.sync;if(v.mode!=="provider"||!obj(s)||!["never","ok","retry_wait","failed","blocked"].includes(s.status as string)||!(s.last_success_at===null||instant(s.last_success_at))||!(s.blocked_reason===null||text(s.blocked_reason,32,1))||!(s.last_error_code===null||text(s.last_error_code,32,1)))invalid();result.mode="provider";result.sync={status:s.status as SyncSummary["status"],last_success_at:s.last_success_at as string|null,blocked_reason:s.blocked_reason as string|null,last_error_code:s.last_error_code as string|null};}
- return result;
+ return {...m,label:v.label,status:v.status,fetched_at:v.fetched_at as string|null,start_date:v.start_date as string|null,end_date:v.end_date as string|null,timezone:v.timezone as string|null,...syncSummary(v)};
 }
 function limit(v:unknown):Limit{if(!obj(v)||!int(v.shown,100)||typeof v.truncated!=="boolean"||!int(v.omitted_at_least,1000000)||(v.omitted_at_least>0&&!v.truncated))invalid();return {shown:v.shown,truncated:v.truncated,omitted_at_least:v.omitted_at_least};}
 function routineItem(v:unknown,start:number,end:number):RoutineItem{

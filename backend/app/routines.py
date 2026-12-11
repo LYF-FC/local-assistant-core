@@ -1,6 +1,7 @@
 """Human-authorized finite routines and aggregate lifecycle. No provider/model I/O."""
 
 from datetime import date, timedelta
+from itertools import islice
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -512,6 +513,19 @@ def operate(db, token, csrf, identifier, body, operation):
     return identity.Result(200, presented(row, user))
 
 
+def matches(row, needle):
+    """Literal match over the definition's title and details (spec 101)."""
+    values = (row.data or {}).get("values") or {}
+    return any(needle in str(values.get(key) or "").casefold() for key in ("title", "details"))
+
+
+def hit(row, user):
+    """Metadata and title only; details are reread through the protected record route."""
+    full = presented(row, user)
+    del full["data"]
+    return {**full, "title": row.data["values"]["title"]}
+
+
 def listing(db, token, csrf, body):
     current = tasks.authority(db, token, csrf, body.scope, event_prefix="routines")
     if isinstance(current, identity.Result):
@@ -520,14 +534,20 @@ def listing(db, token, csrf, body):
     query = select(Routine).where(*visible(user, body.scope), Routine.state != "forgotten")
     if body.after:
         query = query.where(Routine.id > body.after)
-    rows = list(
-        db.scalars(
-            query.order_by(Routine.id)
-            .limit(26)
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
-        )
+    query = (
+        query.order_by(Routine.id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
     )
+    searching = bool(body.search.strip())
+    if searching:
+        # The definition is JSON, so match decoded values here rather than escaped database text.
+        needle = body.search.casefold()
+        found = db.scalars(query.execution_options(yield_per=100))
+        rows = list(islice((row for row in found if matches(row, needle)), 26))
+        found.close()
+    else:
+        rows = list(db.scalars(query.limit(26)))
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "routines.session_denied", user=user)
     identity.audit(
@@ -543,7 +563,12 @@ def listing(db, token, csrf, body):
         {
             "schema_version": 1,
             "scope": body.scope,
-            "items": [presented(r, user) for r in rows[:25]],
+            "items": [(hit if searching else presented)(r, user) for r in rows[:25]],
             "next_cursor": str(rows[24].id) if len(rows) > 25 else None,
+            **(
+                {"search": body.search, "checked_at": identity.now_utc().isoformat()}
+                if searching
+                else {}
+            ),
         },
     )

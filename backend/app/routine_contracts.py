@@ -126,6 +126,7 @@ class Action(Expected):
 
 class Query(Scoped):
     after: UUID | None = None
+    search: str = Field(default="", max_length=160, pattern=r"^[^\x00]*$")
 
 
 class History(Scoped):

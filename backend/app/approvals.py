@@ -5,7 +5,7 @@ import json
 from datetime import UTC, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import identity, manual_tasks
@@ -219,12 +219,15 @@ def operate(
 PAGE = 25
 
 
-def listing(db: Session, token, csrf, scope: str, after: UUID | None = None) -> identity.Result:
+def listing(
+    db: Session, token, csrf, scope: str, after: UUID | None = None, search: str = ""
+) -> identity.Result:
     """Read-only page of pending, unexpired, bound approvals for one granted scope.
 
     Writes no approval row and applies no lazy expiry; it records exactly one metadata-only
     audit event. The payload, hash, policy version and every other person's identifier are
-    deliberately not selected into the response.
+    deliberately not selected into the response. A search (spec 101) matches the action type only,
+    so it reveals nothing about those withheld values.
     """
     current = manual_tasks.authority(db, token, csrf, scope, event_prefix="approval")
     if isinstance(current, identity.Result):
@@ -241,6 +244,10 @@ def listing(db: Session, token, csrf, scope: str, after: UUID | None = None) -> 
     )
     if after is not None:
         query = query.where(Approval.id > after)
+    if search.strip():
+        query = query.where(
+            func.lower(Approval.action_type).contains(search.lower(), autoescape=True)
+        )
     rows = list(
         db.scalars(
             query.order_by(Approval.id)
@@ -282,6 +289,7 @@ def listing(db: Session, token, csrf, scope: str, after: UUID | None = None) -> 
                 for row in rows[:PAGE]
             ],
             "next_cursor": str(rows[PAGE - 1].id) if len(rows) > PAGE else None,
+            **({"search": search} if search.strip() else {}),
         },
     )
 

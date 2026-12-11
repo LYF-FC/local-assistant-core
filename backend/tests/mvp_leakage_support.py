@@ -526,6 +526,21 @@ class MemorySearch(Memory):
         )
 
 
+class RecordSearch:
+    """A spec 101 literal search as a listing of its own. The term matches every record this suite
+    seeds, so visibility and paging are exercised on the filtering path. By-ID mutations belong to
+    the adapter of the plain listing."""
+
+    path = ""
+    term = ""
+    mutations = ()
+    shared_mutations = ()
+    export = Adapter.export  # search has no export
+
+    def listing(self, caller, scope, cursor=None):
+        return caller.post(self.path, {"scope": scope, "after": cursor, "search": self.term})
+
+
 class Finance(Adapter):
     name = "finance"
     private_scope = FINANCE
@@ -655,6 +670,12 @@ class Routines(Adapter):
         return self.mutate(caller, rec, "forget")
 
 
+class RoutineSearch(RecordSearch, Routines):
+    name = "routine-search"
+    path = "/api/v1/routines/query"
+    term = "ROUTINE"
+
+
 def calendar_window(label):
     return {
         "complete": True,
@@ -739,6 +760,15 @@ class Calendars(Adapter):
 
     def views(self):
         return {"briefing": (self.briefing, lambda r: [c["id"] for c in r.json()["calendars"]])}
+
+
+class CalendarSearch(RecordSearch, Calendars):
+    name = "calendar-search"
+    path = "/api/v1/calendars/query"
+    term = "EVENT"
+
+    def views(self):
+        return {}  # the briefing belongs to the ``calendars`` adapter
 
 
 class Reminders(Adapter):
@@ -887,6 +917,14 @@ class Approvals(Adapter):
 
     def forget(self, caller, rec):
         return self.mutate(caller, rec, "cancel")
+
+
+class ApprovalSearch(RecordSearch, Approvals):
+    """Approval search matches the action type, the only searchable text an approval has."""
+
+    name = "approval-search"
+    path = "/api/v1/approvals/query"
+    term = "NOOP"
 
 
 class Discovery(Adapter):
@@ -1611,6 +1649,7 @@ ADAPTERS = {
         Tasks(), Memory(), Finance(), Routines(), Calendars(), Reminders(), Approvals(),
         Discovery(), ContextCandidates(), EmailIntake(), Invoices(), Documents(), MemorySearch(),
         CalendarProviderRoutes(), DocumentStorage(), Filing(), Jobs(), Notifications(),
+        RoutineSearch(), CalendarSearch(), ApprovalSearch(),
     )
 }  # fmt: skip
 
@@ -2075,14 +2114,23 @@ def configure_boundaries():
         "memory": (models.MemoryRecord, 2),  # the memory adapter lists with limit=2
         "context": (models.MemoryRecord, 25),
         "memory-search": (models.MemoryRecord, 2),  # searched with limit=2
+        "routine-search": (models.Routine, 25),
+        "calendar-search": (models.CalendarSource, 25),
+        "approval-search": (models.Approval, 25),
         "filing": (models.FilingExecution, 25),
         "notifications": (models.NotificationDelivery, 25),
     }
     for name, (model, page) in table.items():
         ADAPTERS[name].boundary_model = model
         ADAPTERS[name].boundary_page = page
-    ADAPTERS["approvals"].boundary_layout = "foreign_scope"
-    for name in ("calendars", "routines"):  # a creator may hold at most ten
+    for name in ("approvals", "approval-search"):
+        ADAPTERS[name].boundary_layout = "foreign_scope"
+    for name in (
+        "calendars",
+        "routines",
+        "calendar-search",
+        "routine-search",
+    ):  # a creator may hold at most ten
         ADAPTERS[name].boundary_layout = "shared_spread"
         ADAPTERS[name].boundary_fresh_world = True
 
@@ -2167,6 +2215,33 @@ def sweep_memory_search(world, seed_):
                     assert_no_leak(response, [rec], where, kind)
 
 
+def sweep_record_search(world, adapter, seed_):
+    """Spec 101: search for each record's own canary. Only an entitled actor finds it and nobody
+    gets a continuation. Approval payloads are never matched, so for approvals nobody finds it."""
+    for kind, caller in world.callers.items():
+        for rec in seed_.everything:
+            entitled = kind in SHARED_GRANTED if rec.shared else kind == creator_kind(world, rec)
+            holds = kind in (SHARED_GRANTED if rec.shared else {OWNER, PEER, ADMIN_SAME})
+            if adapter.scope_visibility:
+                entitled = False
+            response = caller.post(
+                adapter.path, {"scope": rec.scope, "after": None, "search": rec.mark}
+            )
+            where = (adapter.name, kind, rec.mark)
+            expected = 401 if kind in SESSION_DENIED else 200 if holds else 403
+            assert response.status_code == expected, (where, response.status_code, expected)
+            if expected == 200:
+                found = [rec.id] if entitled else []
+                assert adapter.ids(response) == found, (where, "wrong search result")
+                assert response.json()["next_cursor"] is None, (where, "continuation")
+            if expected != 200:
+                assert_no_leak(response, [rec], where, kind)
+            elif not entitled:
+                body = strip_filters(response)  # the response repeats the query, which is the mark
+                body = body.replace(json.dumps(rec.mark), "")
+                assert rec.id not in body and rec.mark not in body, (where, "leak in search")
+
+
 def registered_operations(application=None):
     """Every (METHOD, path template) registered on the application, walked from ``app.routes``.
     Included routers are followed through ``original_router``; hidden (not in the OpenAPI schema)
@@ -2208,6 +2283,8 @@ def run_sweep(world, name, caplog):
         sweep_reminder_preferences(world)
     if name == "memory-search":
         sweep_memory_search(world, seeded)
+    if isinstance(adapter, RecordSearch):
+        sweep_record_search(world, adapter, seeded)
     relogin(world)
     marks = content_marks([seeded])
     assert_logs_clean(caplog.records, marks)
