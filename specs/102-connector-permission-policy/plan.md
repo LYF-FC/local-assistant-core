@@ -15,4 +15,4 @@
 - Correction after the integrator's review of `78f1992` (spec, test and test record only; no
   application code): list `approvals.policy_not_found` among the audit events, assert it on a failed
   revoke, and record the PostgreSQL run at that head.
-- The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
+- The CORE-04 row in `docs/FEATURE_REGISTER.md` and the Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.

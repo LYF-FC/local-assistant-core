@@ -76,4 +76,4 @@ hosted CI remain due. The restore drill and browser tests have not run. No new b
 - The migration revision is now `0049_connector_policy`, after spec 100's
   `0048_needs_calendar_rule`. The file is still named `0048_connector_policy.py`: the rename was not
   permitted in the session that made this change and remains to be done.
-- The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
+- The CORE-04 row in `docs/FEATURE_REGISTER.md` and the Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
