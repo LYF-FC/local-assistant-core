@@ -4,7 +4,7 @@ Branch engineering only, synthetic data. Not merged, not accepted. Base: `main` 
 
 ## Implemented
 
-Everything in `spec.md`: the `calendar_overload_day` rule with `freshness`, `next_actions` and its audit key, confirm/dismiss/snooze for the new rule, migration `0048_needs_calendar_rule` (**awaiting owner approval**), parser, wording and the read-only list in both briefing views, and `docs/CALENDARS.md`.
+Everything in `spec.md`: the `calendar_overload_day` rule with `freshness`, `next_actions` and its audit key, confirm and time-limited snooze (at most 90 days) for the new rule, with permanent dismiss withheld, migration `0048_needs_calendar_rule` (approved by the owner for this scope on 11 December 2026, see `DECISIONS.md`), parser, wording and the read-only list in both briefing views, and `docs/CALENDARS.md`.
 
 ## Tested here
 
@@ -17,7 +17,7 @@ Everything in `spec.md`: the `calendar_overload_day` rule with `freshness`, `nex
 
 - The full validation (`validate_slice.sh`, mode full) passed at `fa83166` with 0 failures, including the disposable PostgreSQL 17 integration suite (the constraint and runtime-role case, the `0048` round trip and the head pins) and the restore step it contains; log `receipts/spec100/a5exec/validate.log` in the durable folder.
 - The backend unit stage there still accepts 51 failures and 652 errors as the known Mac baseline; that was not compared against the base commit, so hosted CI must cover it.
-- An independent reviewer (A4, report `receipts/spec100/a4/report.md`) found no logic defect and asked for the changes in the next commit: a test for the `truncated` condition, a downgrade-with-data check in the migration test, this section, and the disclosure that no screen restores a dismissed busy-calendar candidate. A reviewer report is not a gate.
+- An independent reviewer (A4, report `receipts/spec100/a4/report.md`) found no logic defect and asked for the changes in the next commit: a test for the `truncated` condition, a downgrade-with-data check in the migration test, this section, and the disclosure that no screen restores a dismissed busy-calendar candidate (the rule still offered dismiss at that head; see the correction below). A reviewer report is not a gate.
 
 ## Not run
 
@@ -32,4 +32,5 @@ Implemented after the evidence above, which therefore does not cover it: the ser
 
 - Run `make check`, the disposable PostgreSQL suite and the browser case on the new head.
 - A4 and A5 post-fix checks.
+- Hosted CI on the exact final head.
 - Owner: the `next_actions` audit key and question 5 in `spec.md` are not answered.
