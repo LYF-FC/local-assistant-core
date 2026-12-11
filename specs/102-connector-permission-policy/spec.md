@@ -30,6 +30,9 @@ Synthetic data and synthetic connectors only. Backend only.
 8. Built-in synthetic adapters behave as before. No filing request or invoice approval path can
    name an external destination (the database allows only `synthetic` and `local_folder`), so no
    check is added there.
+9. An audit insert that fails rolls back its whole transaction: a grant or revoke changes no row, a
+   query releases nothing (both answer 503), and a worker claim sends and consumes nothing and
+   counts an error.
 
 ## Owner decisions awaited (not approved)
 
@@ -50,6 +53,7 @@ Synthetic data and synthetic connectors only. Backend only.
 | Is the permission also per scope? | No; person × connector × action class. Scope membership is still checked by the workers | yes |
 | Are the built-in synthetic adapters external? | No | yes |
 | May another household member satisfy a send approval? | No | yes |
+| May another member's rejection block a person's send? | Yes (it fails closed) | yes |
 | Does an external lookup need an approval as well as `read`? | No | yes |
 | How long is a pending send approval valid? | One hour (the existing maximum) | yes |
 | One approval per attempt, or per record? | Per attempt | yes |

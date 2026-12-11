@@ -4,11 +4,13 @@
 of any built-in synthetic adapter, and they record every call made to them.
 """
 
+from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from test_approvals import signin
 from test_filing import clock, filed, plan_ready, rows
 from test_notifications import delivered_reminder
@@ -105,6 +107,14 @@ def decide(client, h, record, decision="approve"):
 def events(store, name):
     with store() as db:
         return list(db.scalars(select(AuditEvent).where(AuditEvent.event_type == name)))
+
+
+def policy_rows(store):
+    with store() as db:
+        return [
+            (row.action_class, row.granted_at, row.revoked_at)
+            for row in db.scalars(select(ConnectorPolicy).order_by(ConnectorPolicy.action_class))
+        ]
 
 
 def delivery(store):
@@ -205,6 +215,78 @@ def test_a_refused_change_writes_nothing(auth_client, auth_store):
         assert auth_client.post("/api/v1/policy/grant", headers=h, json=extra).status_code == 422
     with auth_store() as db:
         assert db.scalar(select(func.count()).select_from(ConnectorPolicy)) == 0
+
+
+@pytest.mark.parametrize("operation", ["query", "grant", "revoke"])
+def test_every_route_refuses_a_missing_session_or_bad_csrf_token(
+    auth_client, auth_store, operation
+):
+    h = signin(auth_client)
+    grant(auth_client, h, "read")
+    before = policy_rows(auth_store)
+    # A grant of a new class and a revoke of the held one would each change a row if accepted.
+    action_class = "read" if operation == "revoke" else "write"
+    body = {"connector": "synthetic_stub", "action_class": action_class}
+    if operation == "query":
+        body = {}
+
+    def post(headers):
+        return auth_client.post(f"/api/v1/policy/{operation}", headers=headers, json=body)
+
+    for headers in ({"X-CSRF-Token": "wrong"}, {}):
+        refused = post(headers)
+        assert refused.status_code == 403 and refused.json() == {"detail": "Access denied"}
+    auth_client.cookies.clear()
+    for headers in (h, {}):
+        refused = post(headers)
+        assert refused.status_code == 401 and refused.json() == {"detail": "Access denied"}
+    assert policy_rows(auth_store) == before
+    assert len(events(auth_store, "approvals.policy_grant")) == 1
+    assert events(auth_store, "approvals.policy_revoke") == []
+    assert events(auth_store, "approvals.policy_query") == []
+
+
+@contextmanager
+def audit_failing(event_type):
+    """Make the insert of exactly this audit event fail, as an unavailable audit store would."""
+    failed = []
+
+    def refuse(mapper, connection, target):
+        if target.event_type == event_type:
+            failed.append(target)
+            raise SQLAlchemyError("synthetic audit failure")
+
+    event.listen(AuditEvent, "before_insert", refuse)
+    try:
+        yield failed
+    finally:
+        event.remove(AuditEvent, "before_insert", refuse)
+
+
+@pytest.mark.parametrize("revoked_first", [False, True])
+def test_a_grant_that_cannot_be_audited_grants_nothing(auth_client, auth_store, revoked_first):
+    h = signin(auth_client)
+    if revoked_first:
+        grant(auth_client, h)
+        assert change(auth_client, h, "revoke").status_code == 200
+    before = policy_rows(auth_store)
+    with audit_failing("approvals.policy_grant") as failed:
+        assert change(auth_client, h, "grant").status_code == 503
+    assert len(failed) == 1
+    assert policy_rows(auth_store) == before
+    assert check(auth_store, person(auth_store), "synthetic_stub", "external_send") is False
+
+
+def test_a_revoke_or_query_that_cannot_be_audited_is_not_released(auth_client, auth_store):
+    h = signin(auth_client)
+    grant(auth_client, h)
+    before = policy_rows(auth_store)
+    with audit_failing("approvals.policy_revoke") as failed:
+        assert change(auth_client, h, "revoke").status_code == 503
+    assert len(failed) == 1 and policy_rows(auth_store) == before
+    with audit_failing("approvals.policy_query") as failed:
+        refused = auth_client.post("/api/v1/policy/query", headers=h, json={})
+    assert len(failed) == 1 and refused.status_code == 503 and "items" not in refused.json()
 
 
 def test_without_permission_the_stub_is_never_called(auth_client, auth_store, clock):
@@ -320,6 +402,95 @@ def test_another_member_cannot_approve_the_send(auth_client, auth_store, clock):
     decide(auth_client, {"X-CSRF-Token": login.json()["csrf_token"]}, send_approvals(auth_store)[0])
     assert run(stub, auth_store)["denied"] == 1
     assert stub.calls == []
+
+
+def test_another_members_rejection_blocks_the_send(auth_client, auth_store, clock):
+    password = "another-synthetic-password-0123"
+    with auth_store.begin() as db:
+        provision(db, "second", "Second", password, {"household_shared"})
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    run(stub, auth_store)
+    auth_client.cookies.clear()
+    login = auth_client.post("/api/v1/auth/login", json={"slug": "second", "password": password})
+    other = {"X-CSRF-Token": login.json()["csrf_token"]}
+    decide(auth_client, other, send_approvals(auth_store)[0], "reject")
+    assert run(stub, auth_store)["denied"] == 1
+    clock["now"] += timedelta(hours=2)
+    assert run(stub, auth_store)["denied"] == 1
+    (record,) = send_approvals(auth_store)
+    assert stub.calls == [] and record.status == "rejected" and record.consumed_at is None
+    assert (delivery(auth_store).state, delivery(auth_store).attempts) == ("pending", 0)
+
+
+# The claim's audit inserts, in the order the gate writes them.
+@pytest.mark.parametrize(
+    "event_type,approved",
+    [
+        ("approvals.policy_allow", True),
+        ("approval.consumed", True),
+        ("approval.created", False),
+    ],
+)
+def test_an_unaudited_send_claim_rolls_back(auth_client, auth_store, clock, event_type, approved):
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    stub = StubChannel()
+    if approved:
+        run(stub, auth_store)
+        decide(auth_client, h, send_approvals(auth_store)[0])
+    else:
+        # Enqueue the delivery with a denied pass, so only the claim can meet the failure.
+        change(auth_client, h, "revoke")
+        run(stub, auth_store)
+        grant(auth_client, h)
+    row = delivery(auth_store)
+    before = (row.state, row.attempts, row.revision, row.attempt_started_at)
+    with audit_failing(event_type) as failed:
+        result = run(stub, auth_store)
+    assert len(failed) == 1 and result["errors"] == 1 and result["delivered"] == 0
+    assert stub.calls == []
+    row = delivery(auth_store)
+    assert (row.state, row.attempts, row.revision, row.attempt_started_at) == before
+    records = send_approvals(auth_store)
+    assert [(r.status, r.consumed_at) for r in records] == (
+        [("approved", None)] if approved else []
+    )
+    assert events(auth_store, "approval.consumed") == []
+
+
+@pytest.mark.parametrize("event_type", ["approvals.policy_allow", "approval.consumed"])
+def test_an_unaudited_filing_claim_rolls_back(auth_client, auth_store, clock, event_type):
+    h = signin(auth_client)
+    doc, receipt, _ = plan_ready(auth_client, h)
+    filed(auth_client, h, doc, receipt)
+    grant(auth_client, h)
+    stub = StubDestination()
+    filing_worker.run_once(stub, auth_store)
+    decide(auth_client, h, send_approvals(auth_store)[0])
+    with audit_failing(event_type) as failed:
+        result = filing_worker.run_once(stub, auth_store)
+    assert len(failed) == 1 and result["errors"] == 1 and result["filed"] == 0
+    assert stub.calls == []
+    (row,) = rows(auth_store)
+    assert (row.state, row.attempts, row.authorization_consumed_at) == ("pending", 0, None)
+    (record,) = send_approvals(auth_store)
+    assert (record.status, record.consumed_at) == ("approved", None)
+
+
+def test_an_unaudited_lookup_is_not_made(auth_client, auth_store, clock):
+    h = ready(auth_client, auth_store, clock)
+    grant(auth_client, h)
+    grant(auth_client, h, "read")
+    stub = StubChannel(notes.Outcome.TIMEOUT)
+    run(stub, auth_store)
+    decide(auth_client, h, send_approvals(auth_store)[0])
+    assert run(stub, auth_store)["unknown"] == 1
+    clock["now"] += notes.RECONCILE_INTERVAL
+    with audit_failing("approvals.policy_allow") as failed:
+        assert run(stub, auth_store)["errors"] == 1
+    assert len(failed) == 1 and [call[0] for call in stub.calls] == ["send"]
 
 
 def test_an_approval_does_not_cover_a_different_effect_or_connector(auth_client, auth_store, clock):

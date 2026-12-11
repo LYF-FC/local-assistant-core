@@ -7,3 +7,7 @@
 - [x] T5 SQLite tests with a recording connector stub
 - [x] T6 PostgreSQL, migration and restore coverage (written; not run)
 - [x] T7 Leakage inventory, `make check`, convergence (backend target fails here; see convergence)
+- [x] T8 Negative tests for audit failure (contract 9; SQLite only)
+- [x] T9 Missing session and bad or absent CSRF token on `query`, `grant` and `revoke`; leakage
+  inventory claim tied to that test (contract 3)
+- [x] T10 Another member's rejection blocks the effect (contract 6)

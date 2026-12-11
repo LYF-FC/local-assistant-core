@@ -128,9 +128,10 @@ group(
             f"/{action}",
             credited(
                 "own-person rows only: another member never sees or revokes them, and a missing session "
-                "or bad CSRF token is refused without a write; no household content is stored",
+                "or bad CSRF token is refused without changing a policy row; no household content is "
+                "stored",
                 "test_connector_policy.py::test_permissions_are_private_to_their_person",
-                "test_connector_policy.py::test_a_refused_change_writes_nothing",
+                "test_connector_policy.py::test_every_route_refuses_a_missing_session_or_bad_csrf_token",
             ),
         )
         for action in ("query", "grant", "revoke")
