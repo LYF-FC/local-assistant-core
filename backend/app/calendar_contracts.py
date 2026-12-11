@@ -234,6 +234,7 @@ class Query(Scoped):
     day: date | None = None
     days: int | None = Field(default=None, strict=True)
     timezone: str | None = Field(default=None, max_length=64)
+    search: str = Field(default="", max_length=160, pattern=r"^[^\x00]*$")
 
     @field_validator("timezone")
     @classmethod
@@ -251,6 +252,9 @@ class Query(Scoped):
             self.timezone is None
         ):
             raise ValueError("day, days and timezone are given together")
+        if self.search.strip() and self.day is not None:
+            # A hit would otherwise carry whole expanded events.
+            raise ValueError("search takes no display range")
         return self
 
 

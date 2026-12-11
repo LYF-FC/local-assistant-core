@@ -3,19 +3,27 @@ import * as tasks from "./tasks-api";
 import * as documents from "./documents-api";
 import * as memory from "./memory-api";
 import * as notes from "./work-notes-api";
+import * as calendars from "./calendars-api";
+import * as routines from "./routines-api";
+import { AttentionError, parseApprovalPage } from "./attention-api";
 import { listWorkspaces, WorkError, type WorkPage } from "./work-api";
 
 export type SearchKind = "task" | "document";
-export type Library = SearchKind | "memory" | "work";
+export type Library = SearchKind | "memory" | "work" | "calendar" | "routine" | "approval";
 export type SearchSelection = { scope: tasks.TaskScope; query: string; workspace?: string | null };
 export type SourceTarget = { kind: SearchKind; id: string; owner_id: string; scope: tasks.TaskScope; revision: number; created_at: string };
 export type MemoryTarget = { kind: "memory"; id: string; owner_id: string; scope: tasks.TaskScope; revision: number; created_at: string };
 export type WorkTarget = { kind: "work"; id: string; workspace: string; revision: number };
-export type SearchHit = { target: SourceTarget | MemoryTarget | WorkTarget; title: string; source: string; status: string };
+export type CalendarTarget = { kind: "calendar"; id: string; owner_id: string; scope: tasks.TaskScope; revision: number; created_at: string };
+export type RoutineTarget = { kind: "routine"; id: string; owner_id: string; scope: tasks.TaskScope; revision: number; created_at: string };
+// An approval hit is evidence only: it is never reread here, because the read returns the payload.
+export type ApprovalTarget = { kind: "approval"; id: string; revision?: undefined };
+export type LibraryTarget = MemoryTarget | WorkTarget | CalendarTarget | RoutineTarget;
+export type SearchHit = { target: SourceTarget | LibraryTarget | ApprovalTarget; title: string; source: string; status: string };
 export type SearchPage = { checkedAt: string; items: SearchHit[]; nextCursor: string | null; lifetimeMs?: number };
 export type SearchSection = { state: "available"; page: SearchPage } | { state: "unavailable" } | { state: "not_searched" };
-export type SearchResult = { selection: SearchSelection; startedAt: number; tasks: SearchSection; documents: SearchSection; memory: SearchSection; work: SearchSection };
-export type LibrarySource = { kind: "memory"; record: memory.ActiveMemory } | { kind: "work"; record: notes.Inspection };
+export type SearchResult = { selection: SearchSelection; startedAt: number; tasks: SearchSection; documents: SearchSection; memory: SearchSection; work: SearchSection; calendars: SearchSection; routines: SearchSection; approvals: SearchSection };
+export type LibrarySource = { kind: "memory"; record: memory.ActiveMemory } | { kind: "work"; record: notes.Inspection } | { kind: "calendar"; record: calendars.Source & { data: calendars.Data } } | { kind: "routine"; record: routines.Routine & { data: routines.Data } };
 export type CurrentSource = { kind: "task"; record: tasks.ActiveTask } | { kind: "document"; record: documents.Document };
 export class SearchDenied extends Error { constructor(public status: number) { super("Search access is no longer available. Reload your session before searching again."); } }
 function invalid(): never { throw new Error("Invalid search source or receipt"); }
@@ -28,7 +36,7 @@ function owner(session: Session, row: { owner_id: string; scope: tasks.TaskScope
   if (row.scope !== scope || (scope !== "household_shared" && row.owner_id !== session.user.id) || row.can_edit !== (row.owner_id === session.user.id)) invalid();
 }
 export function targetOf(source: CurrentSource): SourceTarget { const row = source.record; return { kind: source.kind, id: row.id, owner_id: row.owner_id, scope: row.scope, revision: row.revision, created_at: row.created_at }; }
-function code(error: unknown): number | null { return error instanceof tasks.TaskError || error instanceof documents.DocumentError || error instanceof memory.MemoryError || error instanceof notes.NotesError || error instanceof WorkError || error instanceof SearchDenied ? error.status : null; }
+function code(error: unknown): number | null { return error instanceof tasks.TaskError || error instanceof documents.DocumentError || error instanceof memory.MemoryError || error instanceof notes.NotesError || error instanceof WorkError || error instanceof calendars.CalendarError || error instanceof routines.RoutineError || error instanceof AttentionError || error instanceof SearchDenied ? error.status : null; }
 function rejectDenial(error: unknown) { const status = code(error); if (status !== null && [401,403,404,410].includes(status)) throw new SearchDenied(status); }
 const record = (v: unknown): Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : invalid();
 const revision = (v: unknown): number => Number.isSafeInteger(v) && (v as number) >= 1 ? v as number : invalid();
@@ -73,6 +81,59 @@ async function workPage(session: Session, selection: SearchSelection, after: str
     return { target: { kind: "work", id: row.id as string, workspace, revision: revision(row.revision) }, title: row.label, source: "Synthetic Work note", status: `Work note · ${row.state}` };
   }) };
 }
+const bounded = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && Array.from(v).length <= max;
+// The envelope shared by the calendar and routine searches: it must answer this query, now.
+function searched(value: Record<string, unknown>, selection: SearchSelection, after: string | null) {
+  if (value.schema_version !== 1 || value.scope !== selection.scope || value.search !== selection.query) invalid();
+  const checkedAt = value.checked_at as string;
+  checked(checkedAt);
+  const [rows, nextCursor] = paged(value.items, value.next_cursor, after);
+  return { checkedAt, rows, nextCursor };
+}
+function identified(session: Session, row: Record<string, unknown>, scope: tasks.TaskScope) {
+  if (!uuid(row.owner_id) || !date(row.created_at)) invalid();
+  owner(session, row as { owner_id: string; scope: tasks.TaskScope; can_edit: boolean }, scope);
+  return { id: row.id as string, owner_id: row.owner_id, scope, revision: revision(row.revision), created_at: row.created_at };
+}
+async function calendarPage(session: Session, selection: SearchSelection, after: string | null, signal: AbortSignal): Promise<SearchPage> {
+  const value = await post("/api/v1/calendars/query", { scope: selection.scope, search: selection.query, after }, session, signal, calendars.CalendarError);
+  const { checkedAt, rows, nextCursor } = searched(value, selection, after);
+  return { checkedAt, nextCursor, items: rows.map(row => {
+    const target = identified(session, row, selection.scope), matches = row.matches, count = row.match_count;
+    if (row.state !== "active" || !bounded(row.label, 160) || !["setup_required", "ready", "offline", "failed"].includes(row.status as string) || !(row.fetched_at === null || date(row.fetched_at)) || !Number.isSafeInteger(count) || (count as number) < 1 || !Array.isArray(matches) || matches.length !== Math.min(count as number, 5)) invalid();
+    const events = matches.map(item => {
+      const event = record(item);
+      if (!bounded(event.title, 160) || !["confirmed", "tentative", "cancelled"].includes(event.status as string) || !(event.starts === null || date(event.starts))) invalid();
+      return `${event.title} (${event.status}, starts ${event.starts ?? "unknown"})`;
+    });
+    return { target: { kind: "calendar", ...target }, title: row.label, source: `${count} matching event${count === 1 ? "" : "s"}: ${events.join("; ")}`, status: `Calendar · ${calendarState(row)}` };
+  }) };
+}
+// A provider source keeps the `status` and `fetched_at` it was created with: only `sync` says how fresh it is.
+// The sync error code is checked but not shown, as in the Calendar view.
+export function calendarState(row: { mode?: unknown; sync?: unknown; status?: unknown; fetched_at?: unknown }): string {
+  if (row.mode === undefined && row.sync === undefined) return `${row.status} · fetched ${row.fetched_at ?? "never"}`;
+  if (row.mode !== "provider") invalid();
+  const sync = record(row.sync);
+  if (!["never", "ok", "retry_wait", "failed", "blocked"].includes(sync.status as string) || !(sync.last_success_at === null || date(sync.last_success_at)) || !(sync.blocked_reason === null || bounded(sync.blocked_reason, 32)) || !(sync.last_error_code === null || bounded(sync.last_error_code, 32))) invalid();
+  return `provider sync ${sync.status}${sync.blocked_reason ? ` (${sync.blocked_reason})` : ""} · last successful fetch ${sync.last_success_at ?? "never"}`;
+}
+async function routinePage(session: Session, selection: SearchSelection, after: string | null, signal: AbortSignal): Promise<SearchPage> {
+  const value = await post("/api/v1/routines/query", { scope: selection.scope, search: selection.query, after }, session, signal, routines.RoutineError);
+  const { checkedAt, rows, nextCursor } = searched(value, selection, after);
+  return { checkedAt, nextCursor, items: rows.map(row => {
+    const target = identified(session, row, selection.scope);
+    if (!["active", "paused", "finished", "blocked"].includes(row.state as string) || !bounded(row.title, 160) || !(row.next_at === null || date(row.next_at))) invalid();
+    return { target: { kind: "routine", ...target }, title: row.title, source: `Next occurrence: ${row.next_at ?? "none scheduled"}`, status: `Routine · ${row.state}` };
+  }) };
+}
+async function approvalPage(session: Session, selection: SearchSelection, after: string | null, signal: AbortSignal): Promise<SearchPage> {
+  const { search, ...listed } = await post("/api/v1/approvals/query", { scope: selection.scope, search: selection.query, after }, session, signal, AttentionError);
+  if (search !== selection.query) invalid();
+  const page = parseApprovalPage(listed, selection.scope, after);
+  checked(page.checked_at);
+  return { checkedAt: page.checked_at, nextCursor: page.next_cursor, items: page.items.map(row => ({ target: { kind: "approval", id: row.id }, title: row.action_type, source: `Requested ${row.requested_at} by ${row.requested_by_you ? "you" : "another member"} · expires ${row.expires_at}`, status: "Approval · pending" })) };
+}
 export async function loadSearchWorkspaces(after: string | null, signal: AbortSignal): Promise<WorkPage> {
   try { return await listWorkspaces(after, signal); } catch (error) { rejectDenial(error); throw error; }
 }
@@ -81,6 +142,9 @@ export async function searchPage(session: Session, selection: SearchSelection, k
   if (!validQuery(selection.query) || (after !== null && !uuid(after))) invalid();
   try {
     if (kind === "memory") return await memoryPage(session, selection, after, signal);
+    if (kind === "calendar") return await calendarPage(session, selection, after, signal);
+    if (kind === "routine") return await routinePage(session, selection, after, signal);
+    if (kind === "approval") return await approvalPage(session, selection, after, signal);
     if (kind === "work") {
       // A 404 from the Work query means "this workspace is not searchable", not a withdrawn session:
       // only the Work section becomes unavailable. 401, 403 and 410 still withdraw the whole search.
@@ -104,15 +168,14 @@ export async function searchRecords(session: Session, selection: SearchSelection
   allowed(session, selection.scope);
   if (!validQuery(selection.query)) invalid();
   const startedAt = Date.now();
-  const libraries: Library[] = ["task", "document", "memory", ...(selection.workspace ? ["work" as const] : [])];
+  const libraries: Library[] = ["task", "document", "memory", ...(selection.workspace ? ["work" as const] : []), "calendar", "routine", "approval"];
   const results = await Promise.allSettled(libraries.map(kind => searchPage(session, selection, kind, null, signal)));
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   for (const result of results) if (result.status === "rejected") rejectDenial(result.reason);
-  const section = (result: PromiseSettledResult<SearchPage> | undefined): SearchSection => result === undefined ? { state: "not_searched" } : result.status === "fulfilled" ? { state: "available", page: result.value } : { state: "unavailable" };
-  const [taskResult, documentResult, memoryResult, workResult] = results;
-  return { selection: { ...selection }, startedAt, tasks: section(taskResult), documents: section(documentResult), memory: section(memoryResult), work: section(workResult) };
+  const section = (kind: Library): SearchSection => { const result = results[libraries.indexOf(kind)]; return result === undefined ? { state: "not_searched" } : result.status === "fulfilled" ? { state: "available", page: result.value } : { state: "unavailable" }; };
+  return { selection: { ...selection }, startedAt, tasks: section("task"), documents: section("document"), memory: section("memory"), work: section("work"), calendars: section("calendar"), routines: section("routine"), approvals: section("approval") };
 }
-export async function readLibrarySource(session: Session, target: MemoryTarget | WorkTarget, signal: AbortSignal): Promise<LibrarySource> {
+export async function readLibrarySource(session: Session, target: LibraryTarget, signal: AbortSignal): Promise<LibrarySource> {
   if (!uuid(target.id) || !Number.isSafeInteger(target.revision) || target.revision < 1) invalid();
   try {
     if (target.kind === "work") {
@@ -123,6 +186,17 @@ export async function readLibrarySource(session: Session, target: MemoryTarget |
       return { kind: "work", record: inspection };
     }
     allowed(session, target.scope);
+    if (target.kind === "calendar" || target.kind === "routine") {
+      if (!uuid(target.owner_id) || !date(target.created_at) || (target.scope !== "household_shared" && target.owner_id !== session.user.id)) invalid();
+      // Both clients check the identity of the answer against the row they are given.
+      const row = target.kind === "calendar"
+        ? await calendars.sourceAction({ ...target, state: "active", updated_at: target.created_at, can_edit: false }, "read", session.csrfToken, signal)
+        : await routines.action({ ...target, delegate_id: null, state: "active", changes: 0, position: 0, next_at: null, data: null, updated_at: target.created_at, can_edit: false }, "read", session.csrfToken, signal);
+      if (row.state === "forgotten") throw new SearchDenied(410);
+      owner(session, row, target.scope);
+      if (row.created_at !== target.created_at || row.revision < target.revision || !row.data) invalid();
+      return { kind: target.kind, record: row } as LibrarySource;
+    }
     if (target.kind !== "memory" || !uuid(target.owner_id) || !date(target.created_at) || (target.scope !== "household_shared" && target.owner_id !== session.user.id)) invalid();
     const entry = await memory.readMemory(target.id, false, signal);
     if (entry.state === "forgotten") throw new SearchDenied(410);

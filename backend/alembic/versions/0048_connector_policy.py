@@ -8,8 +8,8 @@ table and so forgets every grant, which leaves every external connector denied.
 
 from alembic import op
 
-revision = "0048_connector_policy"
-down_revision = "0047_needs_candidate_states"
+revision = "0049_connector_policy"
+down_revision = "0048_needs_calendar_rule"
 branch_labels = None
 depends_on = None
 

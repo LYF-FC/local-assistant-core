@@ -36,8 +36,8 @@ Synthetic data and synthetic connectors only. Backend only.
 
 ## Owner decisions awaited (not approved)
 
-- **Migration** `0048_connector_policy`: table `connector_policies`. The number must be re-checked
-  at merge: the unmerged spec 100 branch also uses 0048.
+- **Migration** `0049_connector_policy` (after `0048_needs_calendar_rule`, spec 100): table
+  `connector_policies`. Renumbered from `0048` when verified `main` was merged into this branch.
 - **Runtime grant**: `butler_runtime` gets SELECT, INSERT, UPDATE on `connector_policies`; no
   DELETE, no TRUNCATE.
 - **Audit event names**: `approvals.policy_grant`, `approvals.policy_revoke`,

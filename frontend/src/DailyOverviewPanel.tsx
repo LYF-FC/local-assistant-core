@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import NeedsCandidates from "./NeedsCandidates";
+import NextActions from "./NextActions";
 import type { Session } from "./api";
 import { assigneeText, taskScopes, type TaskScope } from "./tasks-api";
 import { displayTimezone, documentAttention, eventMarks, limitNotes, loadOverview, localDay, OverviewDenied, routineNote, sourceNote, type Destination, type Overview, type Selection } from "./daily-overview";
@@ -84,6 +85,7 @@ export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: 
           </>}
           <h4>Open due tasks shown: {briefing.tasks.length}</h4><ul>{briefing.tasks.map(row => <li key={row.id}>{row.title} · {row.overdue ? "Overdue before this day" : "Due in this day"} · {row.due_at}. {assigneeText(row, session.user.id)}</li>)}</ul>
           {briefing.needs_candidates && <NeedsCandidates needs={briefing.needs_candidates} scope={briefing.scope} csrf={session.csrfToken} onChanged={() => void refresh()} onUnauthorized={onUnauthorized} />}
+          {briefing.next_actions && <NextActions actions={briefing.next_actions} />}
           <p>Undated and later tasks are outside this day view. Memory details and job health are not aggregated here.</p>
         </>}
         <div className="memory-actions"><button onClick={() => open({ view: "calendar", selection: data.selection })}>Open calendar and briefing</button><button onClick={() => open({ view: "tasks", scope: data.selection.scope })}>Open scoped task list</button></div>

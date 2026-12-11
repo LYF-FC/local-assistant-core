@@ -32,6 +32,18 @@ for that person, as `denied` (SQLite in process). No application code changed.
 `ruff format --check`, `policy` and `frontend` pass. `make check` stops in `backend` with 51 failed,
 2859 passed and 652 errors, the same failure and error counts as before.
 
+## Merge of `main` at `0b857c1` (specs 100 and 101)
+
+Source conflicts were the migration head checks only. The connector migration now follows spec 100's
+(revision `0049_connector_policy`), and the spec 102 round-trip step downgrades to
+`0048_needs_calendar_rule`. On the merged tree: `alembic heads` reports the single head
+`0049_connector_policy`; the calendar schema, connector policy, leakage inventory, calendar-derived
+needs and record search tests give 115 passed (SQLite, in process); `policy` and `frontend` pass.
+`make check` stops in `backend` with 51 failed, 2931 passed and 652 errors, the same failure and
+error counts as before the merge, all in the recovery-set, recovery-staging and calendar-fetch test
+files. The PostgreSQL suite (including the changed migration round-trip), restore drill and browser
+tests were not run on the merged tree. The migration and runtime grant remain unapproved.
+
 ## `make check`
 
 `policy` and `frontend` targets pass (frontend: 1177 tests, build). The `backend` target **fails on
@@ -61,6 +73,7 @@ hosted CI remain due. The restore drill and browser tests have not run. No new b
 - The approvals screen lists a send approval but offers decisions for `validation.noop` only;
   deciding one needs the API or a later UI slice.
 - Policy rows have no export.
-- Migration number 0048 collides with the unmerged spec 100 branch; whichever merges second must
-  renumber and re-parent, including the head checks in tests and the restore drill.
+- The migration revision is now `0049_connector_policy`, after spec 100's
+  `0048_needs_calendar_rule`. The file is still named `0048_connector_policy.py`: the rename was not
+  permitted in the session that made this change and remains to be done.
 - The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.

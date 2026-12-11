@@ -462,6 +462,15 @@ def classified(operations):
     return entries
 
 
+# Routes whose request body can turn the listing into a search (spec 101). The route keeps its one
+# classification above; the search branch is swept by this second adapter.
+SEARCH_VARIANTS = {
+    ("POST", "/api/v1/approvals/query"): "approval-search",
+    ("POST", "/api/v1/calendars/query"): "calendar-search",
+    ("POST", "/api/v1/routines/query"): "routine-search",
+}
+
+
 NOT_PAGINATED = {
     "view": "a single bounded snapshot (a briefing); it has no cursor",
     "by_id": "a by-ID operation: its pages, where it has any, are the record's own revisions, "

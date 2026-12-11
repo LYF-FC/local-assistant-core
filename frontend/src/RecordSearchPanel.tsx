@@ -3,13 +3,16 @@ import type { Session } from "./api";
 import { taskScopes, type TaskScope } from "./tasks-api";
 import { ContentView } from "./MemoryContent";
 import type { WorkPage } from "./work-api";
-import { loadSearchWorkspaces, readLibrarySource, readSearchSource, SearchDenied, searchPage, searchRecords, targetOf, validQuery, type CurrentSource, type Library, type LibrarySource, type SearchHit, type SearchResult, type SearchSelection, type SearchSection, type SourceTarget } from "./record-search";
+import { calendarState, loadSearchWorkspaces,readLibrarySource, readSearchSource, SearchDenied, searchPage, searchRecords, targetOf, validQuery, type CurrentSource, type Library, type LibrarySource, type SearchHit, type SearchResult, type SearchSelection, type SearchSection, type SourceTarget } from "./record-search";
 
 const libraries = {
   task: { key: "tasks", label: "Task", noun: "task" },
   document: { key: "documents", label: "Document", noun: "document" },
   memory: { key: "memory", label: "Memory", noun: "memory" },
   work: { key: "work", label: "Work note", noun: "work note" },
+  calendar: { key: "calendars", label: "Calendar", noun: "calendar" },
+  routine: { key: "routines", label: "Routine", noun: "routine" },
+  approval: { key: "approvals", label: "Approval", noun: "approval" },
 } as const;
 
 export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: { session: Session; onUnauthorized: () => void; onOpen: (target: SourceTarget) => void }) {
@@ -50,17 +53,17 @@ export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: {
     const saved = data, started = Date.now(); setSource(null); setData({ ...saved, [key]: { state: "unavailable" } });
     void run(until, async signal => { try { return { state: "available", page: await searchPage(session, saved.selection, kind, section.page.nextCursor, signal) } as SearchSection; } catch (error) { if (error instanceof SearchDenied || signal.aborted) throw error; return { state: "unavailable" } as SearchSection; } }, value => { setData({ ...saved, [key]: value }); setMessage("Only the selected library page changed. The original search deadline still applies."); if (kind === "work" && value.state === "available") shorten(until, started, value.page.lifetimeMs); });
   }
-  function read(target: SearchHit["target"]) {
+  function read(target: Exclude<SearchHit["target"], { kind: "approval" }>) {
     if (!data || !until) return;
     const started = Date.now(); setSource(null);
-    void run<CurrentSource | LibrarySource>(until, signal => target.kind === "memory" || target.kind === "work" ? readLibrarySource(session, target, signal) : readSearchSource(session, target, signal), value => { setSource(value); setMessage("Current source reread. A changed record can differ from the earlier match."); if (value.kind === "work") shorten(until, started, Date.parse(value.record.valid_until) - Date.parse(value.record.checked_at)); });
+    void run<CurrentSource | LibrarySource>(until, signal => target.kind === "memory" || target.kind === "work" || target.kind === "calendar" || target.kind === "routine" ? readLibrarySource(session, target, signal) : readSearchSource(session, target, signal), value => { setSource(value); setMessage("Current source reread. A changed record can differ from the earlier match."); if (value.kind === "work") shorten(until, started, Date.parse(value.record.valid_until) - Date.parse(value.record.checked_at)); });
   }
   function loadWorkspaces(after: string | null) {
     clear("Choose a Work workspace, then search explicitly."); forgetWorkspaces();
     void run(Date.now() + 60000, signal => loadSearchWorkspaces(after, signal), value => { setWorkspaces(value); setMessage("Choose a Work workspace, then search explicitly."); });
   }
   function open() {
-    if (source?.kind === "memory" || source?.kind === "work") return;
+    if (source && source.kind !== "task" && source.kind !== "document") return;
     if (!source || !until || Date.now() >= until || document.hidden) { clear("Search expired. Search again.", true); return; }
     const target = targetOf(source); clear("", true); onOpen(target);
   }
@@ -73,7 +76,7 @@ export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: {
   }, [session.user.id, session.csrfToken, membership]);
   function results(kind: Library, section: SearchSection) {
     const { label, noun } = libraries[kind];
-    return <section aria-label={`${label} search results`}><h3>{label} results — one page</h3>{section.state === "not_searched" ? <p>Work not searched: no workspace was chosen. This is not an empty result.</p> : section.state === "unavailable" ? <p>{label} search unavailable. This is not an empty result.</p> : <><p>{section.page.items.length} shown, at most 25. {section.page.nextCursor ? "More matching records exist; request the next page explicitly." : "No additional page reported for this library query."} Checked {section.page.checkedAt}.</p><ul>{section.page.items.map(hit => <li key={hit.target.id}><button disabled={busy} onClick={() => read(hit.target)}>Read current {noun}: {hit.title}</button><p>{hit.status} · revision {hit.target.revision} · {hit.source}</p></li>)}</ul>{section.page.nextCursor && <button disabled={busy} onClick={() => next(kind)}>Next {noun} search page</button>}</>}</section>;
+    return <section aria-label={`${label} search results`}><h3>{label} results — one page</h3>{section.state === "not_searched" ? <p>Work not searched: no workspace was chosen. This is not an empty result.</p> : section.state === "unavailable" ? <p>{label} search unavailable. This is not an empty result.</p> : <><p>{section.page.items.length} shown, at most 25. {section.page.nextCursor ? "More matching records exist; request the next page explicitly." : "No additional page reported for this library query."} Checked {section.page.checkedAt}.</p><ul>{section.page.items.map(({ target, title, status, source }) => <li key={target.id}>{target.kind === "approval" ? <p>Pending approval: {title}. Review it in the Approvals view.</p> : <button disabled={busy} onClick={() => read(target)}>Read current {noun}: {title}</button>}<p>{status}{target.revision === undefined ? "" : ` · revision ${target.revision}`} · {source}</p></li>)}</ul>{section.page.nextCursor && <button disabled={busy} onClick={() => next(kind)}>Next {noun} search page</button>}</>}</section>;
   }
   function preview(current: CurrentSource | LibrarySource) {
     if (current.kind === "memory") {
@@ -84,13 +87,22 @@ export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: {
       const { item, references } = current.record;
       return <><h3>{item.marker.slice(10)}</h3><p>work note · {item.kind} · {item.state} · revision {item.revision} · {item.id}</p><p>Sources: {references.sources.map(s => s.label).join(", ") || "None selected"}</p><p>Owner: {references.owner?.label ?? (item.owner_id ? "Previous owner unavailable" : "Unknown")} · Due: {item.due_at ?? "Unknown"} · Expiry: {item.retain_until}</p><p>Read-only here. Use Work Companion for confirmation, corrections or forgetting.</p></>;
     }
+    if (current.kind === "routine") {
+      const record = current.record, values = record.data.values;
+      return <><h3>{values.title}</h3><p>routine · {record.state} · revision {record.revision} · {record.id} · {taskScopes[record.scope]}</p><p>{values.details}</p><p>Source: {values.source_reference}</p><p>{values.frequency} at {values.local_time} {values.timezone} · {values.starts_on} to {values.ends_on} · Next: {record.next_at ?? "none scheduled"}</p><p>Read-only here. Use the Routines view to change, pause or forget it.</p></>;
+    }
+    if (current.kind === "calendar") {
+      const record = current.record, { label, status, window } = record.data;
+      const synced = record.mode === "provider";
+      return <><h3>{label}</h3><p>calendar source · {synced ? calendarState(record) : status} · revision {record.revision} · {record.id} · {taskScopes[record.scope]}</p>{synced ? <p>Synchronized events are not listed in this preview. The Calendar view's daily agenda shows them.</p> : window ?<><p>Snapshot fetched {window.fetched_at}; covers {window.start_date} to {window.end_date}.</p><ul>{window.events.map(event => <li key={JSON.stringify([event.uid, event.recurrence_id])}>{event.title} · {event.status} · {event.kind === "timed" ? event.start : event.start_date}{event.description && ` · ${event.description}`}</li>)}</ul></> : <p>No stored snapshot to show here. Open the Calendar view for this source.</p>}<p>Read-only here. Use the Calendar view to import, export or forget it.</p></>;
+    }
     return <><h3>{current.record.title}</h3><p>{current.kind} · revision {current.record.revision} · {current.record.id} · {taskScopes[current.record.scope]}</p><p>Source: {current.record.source_reference}</p>{current.kind === "task" ? <><p>Status: {current.record.status} · Due: {current.record.due_at ?? "Unknown"}</p><p>{current.record.details}</p></> : <><p>{current.record.reviewed ? "Reviewed text" : "Text review needed"} · {current.record.filename}</p><p>Original hash: {current.record.sha256}. Text origin: {current.record.text_origin}. Extracted lines: {current.record.line_count}.</p>{current.record.extraction && <p>Extraction: {current.record.extraction.status}.</p>}<p>Original and extracted bodies are not retained in this preview. Open the document to inspect authorized lines.</p></>}<p>{current.record.can_edit ? "You own this record; edits remain in its source view." : "Read-only shared record; creator review is required."}</p><button disabled={busy} onClick={open}>Open full {current.kind} record</button></>;
   }
-  return <section className="memory-panel record-search-panel" aria-label="Scoped record search"><h2>Search tasks, documents, memory and Work notes</h2><p>Search one granted scope at a time. Tasks match title/details across all statuses; documents match title/extracted text, including unreviewed text; memory matches title, content and entry type of current entries; Work matches note text in one chosen workspace. This is literal keyword search, with separate library pages and no combined rank or global count.</p><p>Finance, approvals and other libraries are not searched here. No model, automatic action or source-link fetch.</p><p role="status">{message}</p>
+  return <section className="memory-panel record-search-panel" aria-label="Scoped record search"><h2>Search local records</h2><p>Search one granted scope at a time. Tasks match title/details across all statuses; documents match title/extracted text, including unreviewed text; memory matches title, content and entry type of current entries; Work matches note text in one chosen workspace; calendars match event titles and descriptions; routines match title and details; pending approvals match their action type only, never the payload. This is literal keyword search, with separate library pages and no combined rank or global count.</p><p>Finance, notifications and other libraries are not searched here. No model, automatic action or source-link fetch.</p><p role="status">{message}</p>
     {!scopes.length ? <p>No supported search scope is currently granted.</p> : <><form onSubmit={submit}><label>Search scope<select aria-label="Search scope" value={scope} onChange={e => { clear("Scope changed. Enter keywords again.", true); setScope(e.target.value as TaskScope); }}>{scopes.map(s => <option key={s} value={s}>{taskScopes[s]}</option>)}</select></label><label>Keywords<input aria-label="Search keywords" maxLength={320} value={query} onChange={e => { clear("Query changed. Search explicitly."); setQuery(e.target.value); arm(Date.now() + 60000); }} required/></label><button disabled={busy}>Search records</button></form>
       <div><button type="button" disabled={busy} onClick={() => loadWorkspaces(null)}>Load Work workspaces</button>{workspaces && (workspaces.items.length ? <label>Work workspace<select aria-label="Work workspace" value={workspace} onChange={e => { clear("Workspace changed. Search explicitly."); setWorkspace(e.target.value); }}><option value="">Do not search Work</option>{workspaces.items.map(w => <option key={w.id} value={w.id}>{w.slug}</option>)}</select></label> : <p>No active Work workspaces are assigned to your account.</p>)}{workspaces?.next_cursor && <button type="button" disabled={busy} onClick={() => loadWorkspaces(workspaces.next_cursor)}>Next Work workspaces</button>}</div>
       <p>Queries, results and current-source previews clear within 60 seconds, on hidden tab or when you leave. Paging and source reads do not extend the original deadline. {until ? `Privacy deadline: ${new Date(until).toLocaleTimeString()}.` : ""}</p></>}
-    {data && <><p>Checked query: {data.selection.query} · {taskScopes[data.selection.scope]}. A failed library and later pages are not included in shown counts.</p>{results("task", data.tasks)}{results("document", data.documents)}{results("memory", data.memory)}{results("work", data.work)}</>}
+    {data && <><p>Checked query: {data.selection.query} · {taskScopes[data.selection.scope]}. A failed library and later pages are not included in shown counts.</p>{results("task", data.tasks)}{results("document", data.documents)}{results("memory", data.memory)}{results("work", data.work)}{results("calendar", data.calendars)}{results("routine", data.routines)}{results("approval", data.approvals)}</>}
     {source && <article className="memory-detail" aria-label="Current search source">{preview(source)}</article>}
   </section>;
 }
