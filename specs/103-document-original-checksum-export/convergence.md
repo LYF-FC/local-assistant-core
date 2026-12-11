@@ -4,7 +4,8 @@ Cross-check of spec.md, plan.md and tasks.md against the code.
 
 ## Implemented
 
-- R1, R2: "Export original with checksum" in the selected document, current revision, own acknowledgement.
+- R1, R2: "Export original with checksum" in the selected document, current revision, own checkbox whose state is
+  shared with the panel's other copy-limits checkboxes.
 - R3: reuses `POST /api/v1/documents/{id}/original`. No backend product code, migration or grant changed.
 - R4, R5: `frontend/src/original-package.ts` writes the two-entry stored ZIP under generated names.
 - R6: refusals come from the existing read; the browser's existing digest check rejects mismatched bytes.

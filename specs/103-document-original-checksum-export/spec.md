@@ -11,8 +11,9 @@ original, byte for byte, plus its SHA-256 checksum in a form standard tools can 
 
 ## Requirements
 
-- R1. The selected active document shows an action **Export original with checksum**, behind its own copy-limits
-  acknowledgement. The acknowledgement is spent by each export.
+- R1. The selected active document shows an action **Export original with checksum**, behind a copy-limits
+  acknowledgement. The section has its own checkbox, but its state is shared with the panel's other copy-limits
+  checkboxes, so ticking any of them enables the export. A completed export clears it.
 - R2. The action exports the **current revision** of the selected document only.
 - R3. It uses the existing `POST /api/v1/documents/{id}/original` read: same session, CSRF, Origin, scope grant, private
   ownership, `expected_revision` freshness and `documents.original_exported` audit committed before release. No new
