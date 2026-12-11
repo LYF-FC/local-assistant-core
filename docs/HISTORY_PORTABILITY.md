@@ -17,6 +17,10 @@ The approval scope list is that of `/approvals/query` (`household_shared`, `memb
 
 The approval export releases `payload_hash` and `policy_version`, which a decision must echo, without the payload; the list route withholds them. This adds no authority, because the same member can already read a request by id.
 
+## Document original with checksum (Spec 103)
+
+The selected document record offers **Export original with checksum**, after its own copy-limits acknowledgement. It reads the current revision through `POST /api/v1/documents/{id}/original` (same session, CSRF, scope, ownership, `expected_revision` and `documents.original_exported` audit as a download) and, in the browser, saves `<id>-v<revision>-original-with-checksum.zip` holding the unchanged stored bytes (`<id>-v<revision>.txt` or `.pdf`) and `SHA256SUMS`. After unzipping, run `shasum -a 256 -c SHA256SUMS` (Linux: `sha256sum -c SHA256SUMS`). The package holds no title, uploaded filename, source reference or text. A refused read or a checksum mismatch saves nothing. The ZIP is an unmanaged copy; the checksum detects change but does not prove who produced the file. Older versions have no package.
+
 ## Audit history: blocked
 
 The restricted runtime role may only insert into `audit_events` ([approval foundation](APPROVALS.md); migration 0037 exposes aggregate counts only). An audit export needs an owner decision that audit history should be owner-visible, then a reviewed migration (a narrow, scope-bound read function with redaction) or a new grant. Neither is in this slice.
