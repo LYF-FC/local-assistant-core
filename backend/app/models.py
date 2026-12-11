@@ -1508,7 +1508,8 @@ class NeedsCandidateState(Base):
             "OR (rule='document_review' AND source_type='document') "
             "OR (rule='filing_failed' AND source_type='filing_execution') "
             "OR (rule='notification_failed' AND source_type='notification_delivery') "
-            "OR (rule='approval_pending' AND source_type='approval')",
+            "OR (rule='approval_pending' AND source_type='approval') "
+            "OR (rule='calendar_overload_day' AND source_type='calendar_source')",
             name="ck_needs_candidate_rule",
         ),
         CheckConstraint(
