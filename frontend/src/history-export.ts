@@ -57,7 +57,7 @@ const fenced = (value: string) => { const f = "`".repeat(Math.max(3, longestRun(
 
 export function historyMarkdown(c: Extract<Collected, { complete: true }>): string {
   const out = [`# Document history`, "", `- Document: ${span(c.documentId)}`, `- Scope: ${span(c.scope)}`, `- Revisions: ${span(c.items.length)} (oldest first, complete)`,
-    "- Original files are not included. Each revision lists its SHA-256 and the name under which that original can be downloaded one at a time from the document history.",
+    "- Original files are not included. Each revision lists its SHA-256 and the name under which that original can be downloaded one at a time from the document history, if it is still retained.",
     "- This file is an unmanaged copy that Butler cannot revoke or erase. Stored values are shown as inert code.", ""];
   for (const item of c.items) {
     const e = entry(c.documentId, item), s = e.snapshot;

@@ -23,6 +23,10 @@ Cross-check of spec.md, plan.md and tasks.md against the code. Reconciled agains
   `history-export.test.ts` covers 27 revisions over two pages, order, original references, no identifiers or
   original payload, PDF extraction fields, inert Markdown, a gap, a change between pages, a short page, a last
   revision not matching the record, a never-ending cursor, a forgotten record and a refusal on the second page.
+  Follow-up to the independent review: `history-export-incomplete.test.ts` replaces the API reader and checks that
+  an active page with a null snapshot, and a cursor that disagrees with the item count, each save nothing. After it
+  the frontend suite passed with 47 files and 1244 tests. These two tests were not mutation-checked (the checks they
+  guard were not removed to see them fail).
   The ZIP is read back by the Spec 103 test-support reader; no system unzip tool was run.
 - Frontend build (`tsc -b && vite build`): passed. The `e2e/` and `browser/` specs are not covered by it and were
   **not type-checked** (the one attempt needed approval that was not available).

@@ -1,7 +1,7 @@
 # Spec 104 — Export the history of one document
 
 CORE-03 / Gate 1, reduced A9. Source: the slice brief (proposed by the A8 planner, reviewed by A1 for MVP scope,
-released by standing delegation), [history portability](../../docs/HISTORY_PORTABILITY.md) and the current
+released under the owner's 11 December delegation, which this text does not treat as acceptance of the slice), [history portability](../../docs/HISTORY_PORTABILITY.md) and the current
 scoped document-history contract (`POST /api/v1/documents/{id}/history`). Reconciled against main `cf352ac`
 (Spec 103 merged in PR #137). Synthetic data only. This text is not a review verdict or acceptance.
 
@@ -51,8 +51,10 @@ These are the engineer's reading of the slice brief, not owner answers.
   (`documents.history_read`) before release; there is no separate export event (open question 1).
 - Paging is not a snapshot. A change between pages shows as a different `current_revision` and refuses the export.
 - The history route returns a snapshot's text, so the export contains it; that is what the creator can already read.
-- Originals are referenced, not included. Each earlier version's original is still downloaded one at a time from
-  the history view (raw, creator only).
+- Originals are referenced, not included. Each earlier version's original can be downloaded one at a time from
+  the history view (raw, creator only) **only while it is retained**: the original route answers 404 when the
+  stored bytes are missing, so a listed reference does not promise a download. Leaving originals out follows the
+  explicit 11 December A1 scope decision for this slice; whether to include them remains open question 3.
 - The 50-version cap means at most two pages; the loop stops after three requests and refuses if the end is not
   reached.
 
