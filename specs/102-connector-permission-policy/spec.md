@@ -21,7 +21,9 @@ Synthetic data and synthetic connectors only. Backend only.
    id plus path, hash and size). A lookup on an external connector needs the `read` permission,
    and the person must still be active and in the record's scope: a filing lookup is denied
    otherwise (the row stays `unknown`), a notification delivery is cancelled as before. A refusal
-   for lost scope or an inactive person is not a permission question and records no policy event.
+   for lost scope is not a permission question and records no policy event. A filing lookup for an
+   inactive person who still has the scope membership is refused by `evaluate` and records
+   `approvals.policy_deny`.
 6. When permission is present but no approval exists, the worker records a pending approval
    (`connector.external_send`, one hour) in the existing approval store and does not send. Only the
    person themself can satisfy it, but another member of the scope can still decide it through the

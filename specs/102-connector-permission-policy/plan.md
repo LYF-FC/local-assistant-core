@@ -18,6 +18,6 @@
 - Correction after the independent A4 review of `be0eb0e`: `filing_worker.claim` requires current
   scope membership before an external lookup; filing tests for no `read` grant (then exactly one
   lookup), revoked scope and failed audit. Rename the connector migration file to
-  `0049_connector_policy.py` (name only). The adapter boundary stays `isinstance`: the contract says
+  `0049_connector_policy.py` (name only; not done, the file keeps its old name, see tasks T13). The adapter boundary stays `isinstance`: the contract says
   "instance of", and existing test doubles, including PostgreSQL ones, subclass the built-ins.
 - Status records are updated in the A6 step.
