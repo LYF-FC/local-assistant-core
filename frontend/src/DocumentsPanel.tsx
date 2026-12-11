@@ -8,6 +8,7 @@ import InvoiceOneScreen from "./InvoiceOneScreen";
 import type {DraftSetup} from "./invoice-draft";
 import {EmailImportPanel,EmailProvenancePanel} from "./EmailPanels";
 import OriginalPages from "./OriginalPages";
+import {originalPackage} from "./original-package";
 import {attemptsNeedConfirmation,extractionBadge,extractionExplanation} from "./pdf-extraction";
 
 const COPY_LIMITS="Downloaded originals and JSON are unmanaged copies; forgetting cannot remove earlier backups or these files.";
@@ -87,6 +88,8 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   },saved=>reloadWith("Document saved. Replacements require a fresh review.",saved));}
   function showHistory(value:api.History){if(value.state==="forgotten")reloadWith("This document was forgotten. Current library reloaded.");else setHistory(value);}
   function download(version:number){if(row&&ack)void run(s=>api.original(row,version,session.csrfToken,s),v=>{saveBlob(new Blob([v.bytes],{type:"application/octet-stream"}),v.filename);setAck(false);});}
+  // Spec 103: the current original and its checksum. api.original refuses bytes that do not match the record's digest.
+  function exportWithChecksum(){if(row&&ack)void run(s=>api.original(row,row.revision,session.csrfToken,s),v=>{const pack=originalPackage(v.filename,v.bytes,row.sha256!);saveBlob(new Blob([pack.bytes],{type:"application/zip"}),pack.filename);setAck(false);setNotice("Original exported with its SHA-256 checksum.");});}
   if(!scopes.length)return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>No supported document scope is available.</p></section>;
   return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>Local development library: text, Markdown and PDF originals up to 128 KiB. Local PDF text extraction is limited to 12 pages and 32,000 characters. Explicit uncertain OCR supports up to 2 pages with English, French and Spanish language data. Synology is not connected. Text is displayed without executing markup.</p>
     <p>Shared household members can read current originals. Only the creator can change, review, view history or forget. Review is a human attestation; source text is never an instruction.</p>
@@ -100,6 +103,9 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
     {editor&&<Editor key={`${editor}-${row?.id??"new"}`} row={row} mode={editor} busy={busy} conflict={conflict} onSave={save}/>}
     {conflict&&<p>Your draft is kept until you discard it.</p>}{(editor||conflict)&&<button disabled={busy} onClick={()=>refresh()}>{conflict?"Discard draft and reload":"Cancel editing"}</button>}
     {row&&row.state==="active"&&!editor&&<article aria-label="Selected document" className="memory-detail" ref={selected}><h3>{row.title}</h3><p>{row.filename} · revision {row.revision} · {row.reviewed?"Reviewed":"Unreviewed"}</p><p>Source: {row.source_reference}</p><p>SHA-256: <code>{row.sha256}</code></p><pre className="document-text">{row.content_text}</pre>
+      <section aria-label="Checksum export"><h4>Export original with checksum</h4><p>One ZIP file: the stored original of this revision, unchanged, and a SHA256SUMS file to verify it.</p>
+        <label className="reminder-toggle"><input aria-label="Acknowledge export copy limits" type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{COPY_LIMITS}</label>
+        <button disabled={busy||conflict||!ack} onClick={exportWithChecksum}>Export original with checksum</button></section>
       {row.can_edit&&<EmailProvenancePanel key={`email-${row.id}-${row.revision}`} doc={row} session={session} onUnauthorized={onUnauthorized}/>}
       {invoicePrototype&&<button aria-pressed={oneScreen} onClick={()=>setOneScreen(v=>!v)}>One-screen invoice review (synthetic prototype)</button>}
       {invoicePrototype&&oneScreen?<InvoiceOneScreen key={`one-${row.id}-${row.revision}`} document={row} session={session} onUnauthorized={onUnauthorized} draft={invoiceDraft} localDraft={invoiceLocalDraft} onWithdrawn={withdrawn}/>
