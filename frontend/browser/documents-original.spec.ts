@@ -24,16 +24,16 @@ function pdf(width: number, height: number, content?: string): Buffer {
   return Buffer.from(out, "latin1");
 }
 
-async function view(page: Page, width: number, height: number, options: { content?: string; anotherDocument?: boolean; bytes?: Buffer } = {}) {
+async function view(page: Page, width: number, height: number, options: { content?: string; anotherDocument?: boolean; bytes?: Buffer; revision?: number } = {}) {
   const bytes = options.bytes ?? pdf(width, height, options.content), sha256 = createHash("sha256").update(bytes).digest("hex");
-  const row = doc({ id: uid(90), revision: 1, owner_id: me, title: "Synthetic sized page", filename: "sized.pdf", sha256, byte_size: bytes.length, content_text: "synthetic", line_count: 1, text_origin: "pdf_text", text_sha256: "d".repeat(64), extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: 1 }], empty_pages: [] } });
+  const rev = options.revision ?? 1, row = doc({ id: uid(90), revision: rev, owner_id: me, title: "Synthetic sized page", filename: "sized.pdf", sha256, byte_size: bytes.length, content_text: "synthetic", line_count: 1, text_origin: "pdf_text", text_sha256: "d".repeat(64), extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: 1 }], empty_pages: [] } });
   const other = { ...row, id: uid(91), title: "Other synthetic document" };
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/documents/query") return route.fulfill({ json: { ...documentPage((options.anotherDocument ? [row, other] : [row]).map(item => ({ ...item, content_text: undefined }))), filters: route.request().postDataJSON() } });
     const selected = path.includes(other.id) ? other : row;
     if (path.endsWith("/read")) return route.fulfill({ json: selected });
-    if (path.endsWith("/original")) return route.fulfill({ json: { schema_version: 1, document_id: selected.id, current_revision: 1, revision: 1, managed_copy: false, original_base64: bytes.toString("base64"), sha256, download_filename: `${selected.id}-v1.pdf` } });
+    if (path.endsWith("/original")) return route.fulfill({ json: { schema_version: 1, document_id: selected.id, current_revision: rev, revision: rev, managed_copy: false, original_base64: bytes.toString("base64"), sha256, download_filename: `${selected.id}-v${rev}.pdf` } });
     return route.fulfill({ status: 404, json: { detail: "Unexpected request" } });
   });
   await page.goto("/test-harness/documents.html");
@@ -224,6 +224,30 @@ for (const [name, reply] of [
     await page.getByLabel("Acknowledge export copy limits", { exact: true }).check();
     await page.getByRole("button", { name: "Export original with checksum", exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: /unavailable|no longer available/ })).toBeVisible();
+    expect(downloads).toBe(0);
+  });
+}
+
+// Spec 104 R4/R6 with a mocked API: an incomplete, changed, forgotten or refused history gives no file.
+const snap = (revision: number) => doc({ id: uid(90), revision, can_edit: false, filename: "sized.pdf", content_text: "synthetic", line_count: 1, text_origin: "pdf_text", text_sha256: "d".repeat(64), extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: 1 }], empty_pages: [] } });
+const entry = (revision: number) => ({ revision, actor_id: me, operation: revision === 1 ? "uploaded" : "corrected", created_at: "2026-12-01T10:00:00Z", snapshot: snap(revision) });
+const historyPage = (after: number, current: number, change: object = {}) => ({ schema_version: 1, document_id: uid(90), current_revision: current, state: "active", items: Array.from({ length: Math.min(25, current - after) }, (_, i) => entry(after + i + 1)), next_cursor: current - after > 25 ? after + 25 : null, ...change });
+for (const [name, handler, expected] of [
+  ["the second page is refused", (after: number) => (after === 25 ? { status: 503, json: { detail: "Synthetic outage" } } : { json: historyPage(0, 27) }), /unavailable|no longer available/],
+  ["the record changed between pages", (after: number) => ({ json: historyPage(after, after === 25 ? 28 : 27) }), /changed while its history was being read/],
+  ["the document was forgotten meanwhile", (after: number) => ({ json: { ...historyPage(after, 27), state: "forgotten", items: [], next_cursor: null } }), /forgotten/],
+  ["the scope is refused", () => ({ status: 403, json: { detail: "Synthetic denial" } }), /no longer available/],
+  ["the history stops short of the open record", (after: number) => ({ json: historyPage(after, 27, after === 25 ? { items: [entry(26)] } : {}) }), /cannot be exported completely|does not match/],
+] as const) {
+  test(`no history export is saved when ${name}`, async ({ page: browser }) => {
+    await view(browser, 612, 792, { revision: 27 });
+    await expect(browser.getByRole("img", { name: /Original page 1/ })).toBeVisible({ timeout: 15000 });
+    await browser.route("**/api/v1/documents/*/history", async route => route.fulfill(handler((route.request().postDataJSON() as { after: number }).after)));
+    let downloads = 0;
+    browser.on("download", () => downloads++);
+    await browser.getByLabel("Acknowledge export copy limits", { exact: true }).check();
+    await browser.getByRole("button", { name: "Export document history", exact: true }).click();
+    await expect(browser.getByRole("alert").filter({ hasText: expected }).or(browser.getByRole("status").filter({ hasText: expected }))).toBeVisible();
     expect(downloads).toBe(0);
   });
 }

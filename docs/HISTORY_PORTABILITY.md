@@ -21,6 +21,15 @@ The approval export releases `payload_hash` and `policy_version`, which a decisi
 
 The selected document record offers **Export original with checksum**, after a copy-limits acknowledgement shared with the panel’s other copy-limits checkboxes. It reads the current revision through `POST /api/v1/documents/{id}/original` (same session, CSRF, scope, ownership, `expected_revision` and `documents.original_exported` audit as a download) and, in the browser, saves `<id>-v<revision>-original-with-checksum.zip` holding the unchanged stored bytes (`<id>-v<revision>.txt` or `.pdf`) and `SHA256SUMS`. After unzipping, run `shasum -a 256 -c SHA256SUMS` (Linux: `sha256sum -c SHA256SUMS`). The package holds no title, uploaded filename, source reference or text. A refused read or a checksum mismatch saves nothing. The ZIP is an unmanaged copy; the checksum detects change but does not prove who produced the file. Older versions have no package.
 
+## Document history export (Spec 104)
+
+The selected document record, for its creator, offers **Export document history**, after the same copy-limits acknowledgement. The browser reads every page of `POST /api/v1/documents/{id}/history` (25 revisions per page, at most 50 revisions; same session, CSRF, scope, creator-only ownership, and a `documents.history_read` audit committed before each page is released) and saves `<id>-history.zip` with two entries:
+
+- `<id>-history.json`: `schema_version` 1, `kind: butler-document-history`, `current_revision`, `revision_count`, `complete: true`, `managed_copy: false` and every revision oldest first with its operation, UTC time, the snapshot (title, uploaded filename, source reference, reviewed flag, original SHA-256 and size, text origin, line count, PDF extraction summary and derived-text checksum, text) and an `original` reference (`sha256`, `download_filename`, `included: false`).
+- `<id>-history.md`: the same revisions as Markdown, stored values as inert code spans and text in a fence its own lines cannot close.
+
+No file is saved unless every page was read, every page reports the revision of the open record, the revisions are exactly 1 to current, no snapshot is missing and the last one carries the record's checksum. A refused read (wrong user or scope, revoked session, missing or forgotten record, failed audit, service error) discards what earlier pages returned; a forgotten document has no readable snapshot and exports nothing. Paging is not a snapshot: a change between pages refuses the export and it must be repeated. The package holds no original files (an earlier version's original is downloaded one at a time from the history view), no actor or owner identifier and no export time. Shared-scope readers cannot read history, so they cannot export it. The ZIP is an unmanaged copy that Butler cannot revoke or erase. There is no separate export audit event; this and the other choices are listed as open questions in [Spec 104](../specs/104-document-history-export/spec.md).
+
 ## Audit history: blocked
 
 The restricted runtime role may only insert into `audit_events` ([approval foundation](APPROVALS.md); migration 0037 exposes aggregate counts only). An audit export needs an owner decision that audit history should be owner-visible, then a reviewed migration (a narrow, scope-bound read function with redaction) or a new grant. Neither is in this slice.
@@ -39,7 +48,7 @@ The restricted runtime role may only insert into `audit_events` ([approval found
 | work notes | per workspace, default disabled; covered by its own tests | notes | no |
 | audit | none (blocked) | nothing | no |
 
-Open gaps: the history of memory, tasks, documents and reminders is readable through their `/history` routes but has no export; the documents export has no text or original. Filing executions, synthetic durable jobs and stored recovery observations have no export.
+Open gaps: the history of memory, tasks and reminders is readable through their `/history` routes but has no export; the documents page export has no text or original (a single document's history has the export above, without originals). Filing executions, synthetic durable jobs and stored recovery observations have no export.
 
 ## Required evidence
 

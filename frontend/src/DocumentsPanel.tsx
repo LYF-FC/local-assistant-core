@@ -9,6 +9,7 @@ import type {DraftSetup} from "./invoice-draft";
 import {EmailImportPanel,EmailProvenancePanel} from "./EmailPanels";
 import OriginalPages from "./OriginalPages";
 import {originalPackage} from "./original-package";
+import {collectHistory,historyPackage} from "./history-export";
 import {attemptsNeedConfirmation,extractionBadge,extractionExplanation} from "./pdf-extraction";
 
 const COPY_LIMITS="Downloaded originals and JSON are unmanaged copies; forgetting cannot remove earlier backups or these files.";
@@ -88,6 +89,10 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   },saved=>reloadWith("Document saved. Replacements require a fresh review.",saved));}
   function showHistory(value:api.History){if(value.state==="forgotten")reloadWith("This document was forgotten. Current library reloaded.");else setHistory(value);}
   function download(version:number){if(row&&ack)void run(s=>api.original(row,version,session.csrfToken,s),v=>{saveBlob(new Blob([v.bytes],{type:"application/octet-stream"}),v.filename);setAck(false);});}
+  // Spec 104: every history page is read and checked before anything is saved; an incomplete or refused read saves nothing.
+  function exportHistory(){if(row&&ack&&row.can_edit)void run(s=>collectHistory(row,session.csrfToken,s),v=>{
+    if(!v.complete){setAck(false);if(v.forgotten)reloadWith(v.reason);else setError(v.reason);return;}
+    const pack=historyPackage(v);saveBlob(new Blob([pack.bytes],{type:"application/zip"}),pack.filename);setAck(false);setNotice(`History of ${v.items.length} revision${v.items.length===1?"":"s"} exported as JSON and Markdown. Original files are not included.`);});}
   // Spec 103: the current original and its checksum. api.original refuses bytes that do not match the record's digest.
   function exportWithChecksum(){if(row&&ack)void run(s=>api.original(row,row.revision,session.csrfToken,s),v=>{const pack=originalPackage(v.filename,v.bytes,row.sha256!);saveBlob(new Blob([pack.bytes],{type:"application/zip"}),pack.filename);setAck(false);setNotice("Original exported with its SHA-256 checksum.");});}
   if(!scopes.length)return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>No supported document scope is available.</p></section>;
@@ -105,7 +110,9 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
     {row&&row.state==="active"&&!editor&&<article aria-label="Selected document" className="memory-detail" ref={selected}><h3>{row.title}</h3><p>{row.filename} · revision {row.revision} · {row.reviewed?"Reviewed":"Unreviewed"}</p><p>Source: {row.source_reference}</p><p>SHA-256: <code>{row.sha256}</code></p><pre className="document-text">{row.content_text}</pre>
       <section aria-label="Checksum export"><h4>Export original with checksum</h4><p>One ZIP file: the stored original of this revision, unchanged, and a SHA256SUMS file to verify it.</p>
         <label className="reminder-toggle"><input aria-label="Acknowledge export copy limits" type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{COPY_LIMITS}</label>
-        <button disabled={busy||conflict||!ack} onClick={exportWithChecksum}>Export original with checksum</button></section>
+        <button disabled={busy||conflict||!ack} onClick={exportWithChecksum}>Export original with checksum</button>
+        <h4>Export document history</h4>{row.can_edit?<><p>One ZIP with every revision you can read in the history, oldest first, as JSON and as readable Markdown. It lists each original's SHA-256 and download name but contains no original files.</p>
+        <button disabled={busy||conflict||!ack} onClick={exportHistory}>Export document history</button></>:<p>Only the creator can read and export a document's history.</p>}</section>
       {row.can_edit&&<EmailProvenancePanel key={`email-${row.id}-${row.revision}`} doc={row} session={session} onUnauthorized={onUnauthorized}/>}
       {invoicePrototype&&<button aria-pressed={oneScreen} onClick={()=>setOneScreen(v=>!v)}>One-screen invoice review (synthetic prototype)</button>}
       {invoicePrototype&&oneScreen?<InvoiceOneScreen key={`one-${row.id}-${row.revision}`} document={row} session={session} onUnauthorized={onUnauthorized} draft={invoiceDraft} localDraft={invoiceLocalDraft} onWithdrawn={withdrawn}/>
@@ -127,6 +134,6 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
     {history&&<section aria-label="Document version history"><h3>Document version history</h3>{history.items.map(v=><article key={v.revision}><p>Revision {v.revision} · {v.operation} · {v.created_at}</p>{v.snapshot&&<><p>{v.snapshot.title} · {v.snapshot.filename} · {v.snapshot.sha256}</p>{v.snapshot.extraction?.engine==="poppler-tesseract-v1"&&<p>Uncertain OCR · {v.snapshot.extraction.version}. Compare with the original; review is not independent verification.</p>}<pre className="document-text">{v.snapshot.content_text}</pre><button disabled={busy||conflict||!ack} onClick={()=>download(v.revision)}>Download original version {v.revision}</button></>}</article>)}{history.next_cursor&&row&&<button disabled={busy||conflict} onClick={()=>void run(s=>api.history(row,history.next_cursor!,session.csrfToken,s),showHistory)}>Next history page</button>}</section>}
     <label className="reminder-toggle"><input aria-label="Acknowledge document copy limits" type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>{COPY_LIMITS}</label>
     <div className="memory-actions">{row&&<button disabled={busy||conflict||!ack} onClick={()=>download(row.revision)}>Download current original</button>}<button disabled={busy||conflict||!ack||!page} onClick={()=>void run(s=>api.list(filters,session.csrfToken,s,true),v=>{saveBlob(new Blob([JSON.stringify(v,null,2)],{type:"application/json"}),"butler-documents-v1.json");setAck(false);})}>Export current document page</button></div>
-    <p className="hint">Exports contain current page metadata, not every original/history. Original files download as attachments with generated filenames. Scope/view/session changes discard unsaved drafts. Per creator: 64 active documents, 128 lifetime entries, 50 versions per document and 8 MiB of retained original/text content. Metadata edits also consume versions. This is not a production archive or an AI answer service.</p>
+    <p className="hint">The page export contains current metadata only. The history export (creator only) has text and metadata of every revision but no original files. Original files download as attachments with generated filenames. Scope/view/session changes discard unsaved drafts. Per creator: 64 active documents, 128 lifetime entries, 50 versions per document and 8 MiB of retained original/text content. Metadata edits also consume versions. This is not a production archive or an AI answer service.</p>
   </section>;
 }
