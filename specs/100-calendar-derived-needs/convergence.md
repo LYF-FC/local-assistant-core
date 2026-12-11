@@ -24,8 +24,12 @@ Everything in `spec.md`: the `calendar_overload_day` rule with `freshness`, `nex
 - Browser tests, including the new case in `frontend/e2e/calendars.spec.ts`; hosted CI covers them once the pull request is open.
 - The backend unit failures listed above against the base commit.
 
+## Correction of 11 December 2026 (dismiss withheld)
+
+Implemented after the evidence above, which therefore does not cover it: the server refusal, stored calendar-rule dismissals hiding nothing, no Dismiss button, new wording, and the owner decision in `DECISIONS.md`. New SQLite cases and changes to one unit test and one browser case are written. **None of them, and no lint or build, was run:** the session's permission mode refused `uv` and `make`. `scripts/check_repository.py` stopped at once under the system Python (`yaml` is not installed), so the repository policy check did not run either. `python3 scripts/build_feature_overview.py` did run and verified the regenerated views, after the register fingerprint in `docs/FEATURE_PROGRESS.json` was updated. A4 and A5 post-fix checks are pending.
+
 ## Remaining
 
-- Owner: approve or reject migration `0048` and the `next_actions` audit key; answer the open questions in `spec.md`.
-- Hosted CI for the PostgreSQL and browser cases.
-- Status records are updated in the A6 step.
+- Run `make check`, the disposable PostgreSQL suite and the browser case on the new head.
+- A4 and A5 post-fix checks.
+- Owner: the `next_actions` audit key and question 5 in `spec.md` are not answered.

@@ -89,7 +89,9 @@ test.describe.serial("scoped daily overview",()=>{
   await expect(busy).toContainText("Calendar freshness cannot be trusted.");
   const actions=panel(page).getByRole("region",{name:"Suggested next actions",exact:true});
   await expect(actions).toContainText(`Review an overdue task: manual task ${task.id}.`);await expect(actions.getByRole("button")).toHaveCount(0);
-  await busy.getByRole("button",{name:"Dismiss",exact:true}).click();await expect(busy).toHaveCount(0);
+  await expect(busy).toContainText("applies to this whole calendar, on every day");await expect(busy.getByRole("button",{name:"Dismiss",exact:true})).toHaveCount(0);
+  const refused=await page.request.post("/api/v1/needs/dismiss",{headers:{"X-CSRF-Token":csrf,Origin:new URL(page.url()).origin},data:{scope,rule:"calendar_overload_day",source_id:calendar.id}});expect(refused.status()).toBe(422);
+  await busy.getByRole("button",{name:"Confirm",exact:true}).click();await expect(busy).toContainText("Confirmed candidate");await expect(busy).toContainText("Calendar freshness cannot be trusted.");
  });
  test("overview discloses first-page review limits and isolates ordinary service/malformed failures",async({page})=>{
   const csrf=await enter(page);for(let i=0;i<24;i++)await upload(page,csrf,`Synthetic overview page ${i}`);await refresh(page);await expect(panel(page)).toContainText("First page: 25 documents examined");await expect(panel(page)).toContainText("later pages may contain additional review work");

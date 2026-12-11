@@ -31,13 +31,13 @@ export default function NeedsCandidates({ needs, scope, csrf, onChanged, onUnaut
   }
   return <section aria-label="Needs candidates">
     <h4>Needs candidates</h4>
-    <p>Confirm, dismiss or snooze changes only your own list, never the record itself.</p>
+    <p>Confirm, dismiss or snooze changes only your own list, never the record itself. A busy-calendar candidate cannot be dismissed.</p>
     {!needs.items.length && <p>No candidate from the records checked. This does not mean nothing is needed.</p>}
     {error && <p role="alert">{error}</p>}
     <ul>{needs.items.map(row => <li key={row.code}>{needText(row)}
       <div className="memory-actions">
         {!row.confirmed && <button disabled={busy} onClick={() => void choose(row, "confirm")}>Confirm</button>}
-        <button disabled={busy} onClick={() => void choose(row, "dismiss")}>Dismiss</button>
+        {row.rule !== "calendar_overload_day" && <button disabled={busy} onClick={() => void choose(row, "dismiss")}>Dismiss</button>}
         <label>Snooze until (this device's time)<input type="datetime-local" value={until[row.code] ?? ""} onChange={event => setUntil(current => ({ ...current, [row.code]: event.target.value }))} /></label>
         <button disabled={busy || !until[row.code]} onClick={() => void choose(row, "snooze")}>Snooze</button>
       </div>

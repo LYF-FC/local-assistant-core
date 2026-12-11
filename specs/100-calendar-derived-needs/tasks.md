@@ -9,13 +9,15 @@
 - [x] T7 Frontend unit tests
 - [x] T8 PostgreSQL and browser cases written (not run here; run in CI)
 - [x] T9 `docs/CALENDARS.md`, checks, convergence
+- [x] T10 Withhold dismiss for the calendar rule (server, view, wording, tests written); record the owner decision of 11 December 2026
+- [ ] T11 Run the checks for T10, then A4 and A5 post-fix checks (derived views are regenerated)
 
 ## Checklist (before code)
 
 - Synthetic data only; no provider, network or model call.
 - Identifiers only in candidates, next actions, state and audit.
 - One requested scope; owner-only private records; commit-before-release audit unchanged.
-- Migration described and marked as awaiting the owner.
+- Migration described; approved by the owner for the smaller scope on 11 December 2026.
 
 ## Analyze (spec against plan against tasks)
 

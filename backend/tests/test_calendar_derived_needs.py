@@ -14,7 +14,7 @@ from test_needs_candidate_controls import choose, grant, items, snooze, stored
 
 from app import calendar_view, calendars, identity
 from app.config import settings
-from app.models import AuditEvent, User
+from app.models import AuditEvent, NeedsCandidateState, User
 
 NOW = datetime(2026, 11, 8, 12, tzinfo=UTC)
 OVERDUE = "2026-11-01T09:00:00Z"
@@ -110,21 +110,65 @@ def test_a_stale_snapshot_still_produces_a_flagged_candidate(auth_client, clock)
     assert overload(body) == {f"calendar_overload_day:{source}": "untrusted"}
 
 
-def test_confirm_dismiss_and_snooze_apply_per_viewer(auth_client, auth_store, clock):
+def test_confirm_and_snooze_apply_per_viewer_and_calendar_wide(auth_client, auth_store, clock):
     h = signin(auth_client)
     source = calendar(auth_client, h, events(7) + events(7, "2026-11-10"))
     code = f"calendar_overload_day:{source}"
     assert choose(auth_client, h, "confirm", code).status_code == 200
     assert items(view(auth_client, h)) == {code: True}
+    # The choice is for the calendar, so it covers a later day too.
+    assert items(view(auth_client, h, day="2026-11-10")) == {code: True}
     assert snooze(auth_client, h, code, NOW + timedelta(days=1)).status_code == 200
     assert overload(view(auth_client, h)) == {}
-    assert choose(auth_client, h, "dismiss", code).status_code == 200
-    # The choice is for the calendar, so it covers a later day too.
     assert overload(view(auth_client, h, day="2026-11-10")) == {}
     grant(auth_store, "bob")
     bob = signin(auth_client, "bob")
     assert items(view(auth_client, bob)) == {code: False}
     assert [r.source_type for r in stored(auth_store)] == ["calendar_source"]
+    # The snooze ends; the candidate returns unconfirmed.
+    clock["now"] += timedelta(days=1)
+    assert items(view(auth_client, signin(auth_client))) == {code: False}
+
+
+@pytest.mark.parametrize("before", [None, "confirm", "snooze"])
+def test_the_calendar_rule_cannot_be_dismissed(auth_client, auth_store, clock, before):
+    h = signin(auth_client)
+    source = calendar(auth_client, h, events(7))
+    code = f"calendar_overload_day:{source}"
+    if before == "confirm":
+        assert choose(auth_client, h, "confirm", code).status_code == 200
+    if before == "snooze":
+        assert snooze(auth_client, h, code, NOW + timedelta(days=1)).status_code == 200
+    kept = [(r.state, r.snoozed_until) for r in stored(auth_store)]
+    refused = choose(auth_client, h, "dismiss", code)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "Access denied"})
+    assert [(r.state, r.snoozed_until) for r in stored(auth_store)] == kept
+    with auth_store() as db:
+        written = db.scalars(
+            select(AuditEvent.event_type).where(AuditEvent.event_type.startswith("needs.dismiss"))
+        ).all()
+    assert written == ["needs.dismiss_withheld"]
+
+
+def test_a_stored_calendar_dismissal_hides_nothing(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    source = calendar(auth_client, h, events(7))
+    code = f"calendar_overload_day:{source}"
+    assert choose(auth_client, h, "confirm", code).status_code == 200
+    # A row an earlier build of this branch could write.
+    with auth_store.begin() as db:
+        db.scalars(select(NeedsCandidateState)).one().state = "dismissed"
+    assert items(view(auth_client, h)) == {code: False}
+    assert choose(auth_client, h, "confirm", code).status_code == 200
+    assert items(view(auth_client, h)) == {code: True}
+
+
+def test_other_rules_can_still_be_dismissed(auth_client, clock):
+    h = signin(auth_client)
+    late = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{late['id']}"
+    assert choose(auth_client, h, "dismiss", code).status_code == 200
+    assert code not in items(view(auth_client, h))
 
 
 def test_a_private_calendar_never_reaches_another_member(auth_client, auth_store, clock):
@@ -139,7 +183,7 @@ def test_a_private_calendar_never_reaches_another_member(auth_client, auth_store
     bob = signin(auth_client, "bob")
     assert overload(view(auth_client, bob, scope="member_a_private")) == {}
     for scope in ("member_a_private", "household_shared"):
-        assert choose(auth_client, bob, "dismiss", code, scope=scope).status_code == 404
+        assert choose(auth_client, bob, "confirm", code, scope=scope).status_code == 404
     assert stored(auth_store) == []
 
 

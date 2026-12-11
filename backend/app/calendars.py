@@ -30,8 +30,8 @@ NEEDS_NOTICE = (
     " Needs candidates come only from existing records and are unconfirmed unless marked confirmed;"
     " dismissed and snoozed ones are left out; apart from the busy-calendar rule, missing, unknown"
     " or stale coverage never produces one; a busy-calendar candidate says when freshness cannot be"
-    " trusted; and an empty list does not mean nothing is needed. Suggested next actions follow"
-    " fixed rules, not a model."
+    " trusted and cannot be dismissed; and an empty list does not mean nothing is needed. Suggested"
+    " next actions follow fixed rules, not a model."
 )
 
 
@@ -439,14 +439,14 @@ def needs_candidates(db, user, scope, first_day, last_day, start, tasks, busiest
         for identifier, (count, state) in busiest.items()
         if count > OVERLOAD_EVENTS
     }
-    dismissed = needs.hidden_among(db, "calendar_overload_day", user, scope, now, list(crowded))
+    snoozed = needs.hidden_among(db, "calendar_overload_day", user, scope, now, list(crowded))
     overload = [
         {
             **_candidate("calendar_overload_day", ("calendar_source", identifier)),
             "freshness": "trusted" if state == "available" else "untrusted",
         }
         for identifier, state in crowded.items()
-        if identifier not in dismissed
+        if identifier not in snoozed
     ]
     rules = (due, ending, unreviewed, filings, notifications, overdue, approvals, overload)
     items = [item for found in rules for item in found[:NEEDS_PER_RULE]]
