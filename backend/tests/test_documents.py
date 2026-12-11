@@ -240,3 +240,54 @@ def test_audit_failure_rolls_back_bytes_and_record(auth_client, auth_store):
     with auth_store() as db:
         assert db.scalar(select(DocumentRecord.id)) is None
         assert db.scalar(select(DocumentVersion.id)) is None
+
+
+@pytest.mark.parametrize(
+    "case,status",
+    [
+        ("wrong_user", 404),
+        ("wrong_scope", 404),
+        ("stale", 409),
+        ("missing_original", 404),
+        ("forgotten", 410),
+        ("audit_failure", 503),
+    ],
+)
+def test_original_export_refusals_release_nothing(auth_client, auth_store, case, status):
+    # Spec 103 R6: the checksum export is this read, so a refusal must carry no bytes, name or digest.
+    with auth_store.begin() as db:
+        bob = db.scalar(select(User).where(User.slug == "bob"))
+        alice = db.scalar(select(User).where(User.slug == "alice"))
+        set_scope(db, bob, "household_shared", True)
+        set_scope(db, bob, "member_a_private", True)
+        set_scope(db, alice, "member_a_private", True)
+    h = signin(auth_client)
+    row = upload(auth_client, h, scope="member_a_private").json()
+    changes = {}
+    if case == "wrong_user":
+        h = signin(auth_client, "bob")
+    elif case == "wrong_scope":
+        changes["scope"] = "household_shared"
+    elif case == "stale":
+        changes["expected_revision"] = 2
+    elif case == "missing_original":
+        with auth_store.begin() as db:
+            # A database constraint forbids an active version without bytes, so remove the version.
+            db.delete(db.scalar(select(DocumentVersion)))
+    elif case == "forgotten":
+        assert call(auth_client, h, row, "forget").status_code == 200
+        changes["expected_revision"] = 2
+
+    def stop(mapper, connection, target):
+        raise SQLAlchemyError("Synthetic audit outage")
+
+    if case == "audit_failure":
+        event.listen(AuditEvent, "before_insert", stop)
+    try:
+        response = call(auth_client, h, row, "original", **changes)
+    finally:
+        if case == "audit_failure":
+            event.remove(AuditEvent, "before_insert", stop)
+    assert response.status_code == status, response.text
+    for private in (base64.b64encode(ORIGINAL).decode(), row["sha256"], "source.md"):
+        assert private not in response.text

@@ -201,3 +201,29 @@ test("a synthetic JPX scan renders using the same-origin non-WASM codec", async 
   expect((await requested).ok()).toBe(true);
   await expect(page.getByRole("img", { name: /Original page 1/ })).toBeVisible();
 });
+
+// Spec 103 R6 with a mocked API: bytes that do not match the checksum, or a refused read, produce no file.
+for (const [name, reply] of [
+  ["the bytes do not match the checksum", "tampered"],
+  ["the audit or service fails", 503],
+  ["the stored original is missing", 404],
+  ["the document was forgotten", 410],
+  ["the scope is refused", 403],
+] as const) {
+  test(`no checksum export is saved when ${name}`, async ({ page }) => {
+    await view(page, 612, 792);
+    // The viewer's own original read must finish before the reply is replaced.
+    await expect(page.getByRole("img", { name: /Original page 1/ })).toBeVisible({ timeout: 15000 });
+    await page.route("**/api/v1/documents/*/original", async route => {
+      if (reply !== "tampered") return route.fulfill({ status: reply, json: { detail: "Synthetic denial" } });
+      const sha256 = createHash("sha256").update(pdf(612, 792)).digest("hex");
+      return route.fulfill({ json: { schema_version: 1, document_id: uid(90), current_revision: 1, revision: 1, managed_copy: false, original_base64: Buffer.from("%PDF-tampered").toString("base64"), sha256, download_filename: `${uid(90)}-v1.pdf` } });
+    });
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.getByLabel("Acknowledge export copy limits", { exact: true }).check();
+    await page.getByRole("button", { name: "Export original with checksum", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: /unavailable|no longer available/ })).toBeVisible();
+    expect(downloads).toBe(0);
+  });
+}
