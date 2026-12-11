@@ -456,10 +456,12 @@ def test_post_write_expiry_rolls_back_forget_and_correction_redaction(note_case,
 def test_expired_correction_is_denied_and_redacted(note_case):
     case = note_case
     value = body(case)
-    value["draft"]["retain_until"] = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    # Preparation must finish before the deadline, so leave slack for a slow runner.
+    deadline = datetime.now(UTC) + timedelta(seconds=5)
+    value["draft"]["retain_until"] = deadline.isoformat()
     command = prepare(case, value=value)
     with connect() as db:
-        db.execute("SELECT pg_sleep(1.1)")
+        db.execute("SELECT pg_sleep_until(%s)", (deadline + timedelta(milliseconds=100),))
     assert execute(command)["state"] == "denied"
     assert stored(case)[0][3:5] == (None, None) and current(case)[0] == 1
 
