@@ -25,6 +25,13 @@ At this head `make check` stops in `backend` with 51 failed and 652 errors, the 
 integrator recorded for `c7d3c04`; `policy` and `frontend` pass when run on their own.
 The audit-failure cases have **not** been exercised on PostgreSQL.
 
+Added after the integrator's review of `78f1992`: `spec.md` now lists
+`approvals.policy_not_found`, and the grant/revoke test asserts that a failed revoke records it once,
+for that person, as `denied` (SQLite in process). No application code changed.
+`test_connector_policy.py` and `test_mvp_leakage_inventory.py`: 43 passed; `ruff check`,
+`ruff format --check`, `policy` and `frontend` pass. `make check` stops in `backend` with 51 failed,
+2859 passed and 652 errors, the same failure and error counts as before.
+
 ## `make check`
 
 `policy` and `frontend` targets pass (frontend: 1177 tests, build). The `backend` target **fails on
@@ -35,7 +42,11 @@ comparison run on `main` was made. Lint and format pass.
 
 ## Earlier evidence and checks still due
 
-A5 recorded a passing disposable PostgreSQL suite at `c7d3c043` before the correction. That run does not cover the new tests at `0ebe5fcb`. Exact-head disposable PostgreSQL and hosted CI remain due. The restore drill and browser and container tests have not run. No new browser test exists.
+A5 recorded a passing disposable PostgreSQL suite at `c7d3c043`. The later full validation run at
+`78f199220aab2e4fff08a455f97c7ad4d10801d3` also passed it ("postgres integration suite (disposable
+container)"). Neither run covers any later commit, and the SQLite-only cases above, including the
+audit-failure cases, are not PostgreSQL evidence. A disposable PostgreSQL run at the new head and
+hosted CI remain due. The restore drill and browser tests have not run. No new browser test exists.
 
 ## Remains and limits
 

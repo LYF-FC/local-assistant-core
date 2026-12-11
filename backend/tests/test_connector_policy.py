@@ -163,7 +163,10 @@ def test_grant_and_revoke_are_audited_and_revocation_is_immediate(auth_client, a
     revoked = change(auth_client, h, "revoke")
     assert revoked.status_code == 200 and revoked.json()["revoked_at"]
     assert check(auth_store, alice, "synthetic_stub", "external_send") is False
+    assert events(auth_store, "approvals.policy_not_found") == []
     assert change(auth_client, h, "revoke").status_code == 404
+    (missing,) = events(auth_store, "approvals.policy_not_found")
+    assert (missing.initiator_id, missing.result_status) == (str(alice), "denied")
     assert grant(auth_client, h)["id"] == first["id"]
     assert check(auth_store, alice, "synthetic_stub", "external_send") is True
     with auth_store() as db:

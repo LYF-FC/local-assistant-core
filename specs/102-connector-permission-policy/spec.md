@@ -41,8 +41,10 @@ Synthetic data and synthetic connectors only. Backend only.
 - **Runtime grant**: `butler_runtime` gets SELECT, INSERT, UPDATE on `connector_policies`; no
   DELETE, no TRUNCATE.
 - **Audit event names**: `approvals.policy_grant`, `approvals.policy_revoke`,
-  `approvals.policy_query`, `approvals.policy_allow`, `approvals.policy_deny`. Gate-created and
-  gate-consumed approvals reuse `approval.created` and `approval.consumed` with a system initiator.
+  `approvals.policy_query`, `approvals.policy_allow`, `approvals.policy_deny`,
+  `approvals.policy_not_found` (a revoke of a permission the person does not actively hold; answers
+  404 and records a `denied` result). Gate-created and gate-consumed approvals reuse
+  `approval.created` and `approval.consumed` with a system initiator.
 
 ## Clarifications (working choices; every one is open until the owner answers)
 

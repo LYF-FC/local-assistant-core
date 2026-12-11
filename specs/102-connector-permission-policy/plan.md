@@ -12,4 +12,7 @@
 - Correction after the integrator's review of `c7d3c04` (tests and the leakage inventory entry only;
   no application code): force each gate audit insert to fail, sweep all three routes for a missing
   session and a bad CSRF token, and cover another member's rejection.
+- Correction after the integrator's review of `78f1992` (spec, test and test record only; no
+  application code): list `approvals.policy_not_found` among the audit events, assert it on a failed
+  revoke, and record the PostgreSQL run at that head.
 - The CORE-04 register row and Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
