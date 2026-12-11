@@ -383,3 +383,4 @@ Merge facts only; no verification or acceptance.
 - PR #133 (spec 099): merge commit `2c4f9ab7729f580833b7335d18e39f6c13e400c3`.
 - PR #134 (Spec 100): merge commit `d8d360f10a4e4a2aa5ff8cc9ef04a13352bfc70f`.
 - PR #135 (Spec 101): merge commit `0b857c1cfbf4bd0a9812f78773e6b41775d37e8f`. [Exact PR CI](https://github.com/LYF-FC/local-assistant-core/actions/runs/48776985581) passed all six checks.
+- PR #136 (Foundation CI test repair): merge commit `b01338de41e35eab6965e0f743a01bd7aebc0863`. [Exact PR CI](https://github.com/LYF-FC/local-assistant-core/actions/runs/48808212330) passed all six checks.
