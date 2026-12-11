@@ -42,7 +42,7 @@ test("scope, view and refreshed session discard unsaved upload drafts",async({pa
 });
 
 test("shared viewers read current originals but cannot edit, inspect history or read private documents",async({page,browser})=>{
- await login(page);await scope(page,"household_shared");const shared=await add(page,"Synthetic shared document");await scope(page);const privateRow=await add(page,"Synthetic private document");const context=await browser.newContext({baseURL:process.env.BUTLER_E2E_ORIGIN});const viewer=await context.newPage();try{const csrf=await login(viewer,true);await scope(viewer,"household_shared");await open(viewer,shared.title);await expect(viewer.getByRole("button",{name:"Correct and review",exact:true})).toHaveCount(0);expect((await post(viewer,csrf,`/${shared.id}/history`,{scope:shared.scope})).status).toBe(403);expect((await post(viewer,csrf,`/${shared.id}/forget`,{scope:shared.scope,expected_revision:1})).status).toBe(403);expect((await post(viewer,csrf,`/${privateRow.id}/read`,{scope:privateRow.scope})).status).toBe(404);await viewer.getByLabel("Acknowledge document copy limits",{exact:true}).check();const pending=viewer.waitForEvent("download");await viewer.getByRole("button",{name:"Download current original",exact:true}).click();expect(await bytes(await pending)).toEqual(original);await expectChecksumExport(viewer,shared.id,1,original,[shared.title,"synthetic.md","Manual upload"]);expect((await post(viewer,csrf,`/${privateRow.id}/original`,{scope:privateRow.scope,expected_revision:1,acknowledge_copy_limits:true})).status).toBe(404);}finally{await context.close();}
+ await login(page);await scope(page,"household_shared");const shared=await add(page,"Synthetic shared document");await scope(page);const privateRow=await add(page,"Synthetic private document");const context=await browser.newContext({baseURL:process.env.BUTLER_E2E_ORIGIN});const viewer=await context.newPage();try{const csrf=await login(viewer,true);await scope(viewer,"household_shared");await open(viewer,shared.title);await expect(viewer.getByRole("button",{name:"Correct and review",exact:true})).toHaveCount(0);await expect(viewer.getByRole("button",{name:"Export document history",exact:true})).toHaveCount(0);await expect(detail(viewer)).toContainText("Only the creator can read and export a document's history.");expect((await post(viewer,csrf,`/${shared.id}/history`,{scope:shared.scope})).status).toBe(403);expect((await post(viewer,csrf,`/${shared.id}/forget`,{scope:shared.scope,expected_revision:1})).status).toBe(403);expect((await post(viewer,csrf,`/${privateRow.id}/read`,{scope:privateRow.scope})).status).toBe(404);await viewer.getByLabel("Acknowledge document copy limits",{exact:true}).check();const pending=viewer.waitForEvent("download");await viewer.getByRole("button",{name:"Download current original",exact:true}).click();expect(await bytes(await pending)).toEqual(original);await expectChecksumExport(viewer,shared.id,1,original,[shared.title,"synthetic.md","Manual upload"]);expect((await post(viewer,csrf,`/${privateRow.id}/original`,{scope:privateRow.scope,expected_revision:1,acknowledge_copy_limits:true})).status).toBe(404);}finally{await context.close();}
 });
 
 test("a late actual read is suppressed after switching document scope",async({page})=>{
@@ -86,4 +86,33 @@ test("archive is optional and disabled in the base deployment",async({page})=>{
 
 test("a disabled PDF worker retains the bounded original as unavailable and unreviewed",async({page})=>{
  await login(page);await page.getByRole("button",{name:"Upload document",exact:true}).click();await page.getByLabel("Document title",{exact:true}).fill("Synthetic offline PDF");await page.getByLabel("Original file",{exact:true}).setInputFiles({name:"synthetic.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\nSynthetic unavailable parser\n")});await page.getByRole("button",{name:"Save document",exact:true}).click();await page.getByRole("button",{name:"Synthetic offline PDF",exact:true}).click();await expect(page.getByRole("region",{name:"PDF extraction",exact:true})).toContainText("unavailable");await expect(page.getByRole("button",{name:"Prepare cited excerpt",exact:true})).toHaveCount(0);
+});
+
+// Spec 104: the history of one document beyond one history page, exported from the normal UI and checked here, not by the page.
+test("document history export lists every revision beyond one page in order with original references",async({page})=>{
+ test.setTimeout(90000);const csrf=await login(page);await scope(page);const row=await add(page,"Synthetic history export");
+ for(let i=1;i<=25;i++){const r=await post(page,csrf,`/${row.id}/correct`,{scope:row.scope,expected_revision:i,title:row.title,source_reference:`Synthetic source ${i}`,reviewed:false});expect(r.status).toBe(200);}
+ const replacement=Buffer.from("Synthetic replacement text");expect((await post(page,csrf,`/${row.id}/replace`,{scope:row.scope,expected_revision:26,filename:"replacement.txt",original_base64:replacement.toString("base64")})).status).toBe(200);
+ await page.getByRole("button",{name:"Reload documents",exact:true}).click();await open(page,row.title);await expect(detail(page)).toContainText("revision 27");
+ const button=page.getByRole("button",{name:"Export document history",exact:true});await expect(button).toBeDisabled();await page.getByLabel("Acknowledge export copy limits",{exact:true}).check();
+ const reads:number[]=[];page.on("request",r=>{if(r.url().endsWith(`/${row.id}/history`))reads.push(r.postDataJSON().after);});
+ const pending=page.waitForEvent("download");await button.click();const download=await pending;expect(download.suggestedFilename()).toBe(`${row.id}-history.zip`);expect(reads).toEqual([0,25]);
+ const zip=await bytes(download),entries=storedEntries(zip);expect(entries.map(e=>e.name)).toEqual([`${row.id}-history.json`,`${row.id}-history.md`]);
+ const json=JSON.parse(Buffer.from(entries[0].data).toString()),markdown=Buffer.from(entries[1].data).toString();
+ expect(json).toMatchObject({schema_version:1,kind:"butler-document-history",document_id:row.id,current_revision:27,revision_count:27,complete:true,managed_copy:false});
+ expect(json.items.map((x:{revision:number})=>x.revision)).toEqual(Array.from({length:27},(_,i)=>i+1));
+ expect(json.items.map((x:{operation:string})=>x.operation)).toEqual(["uploaded",...Array(25).fill("corrected"),"replaced"]);
+ expect(json.items[0].snapshot.source_reference).toBe("Manual upload");expect(json.items[25].snapshot.source_reference).toBe("Synthetic source 25");
+ const sha=(b:Buffer)=>createHash("sha256").update(b).digest("hex");
+ for(const x of json.items){const last=x.revision===27;expect(x.original).toEqual({sha256:sha(last?replacement:original),download_filename:`${row.id}-v${x.revision}.txt`,included:false});expect(x.snapshot.sha256).toBe(x.original.sha256);}
+ expect(markdown.indexOf("## Revision 27 ")).toBeGreaterThan(markdown.indexOf("## Revision 26 "));expect(markdown).toContain(sha(replacement));
+ for(const absent of [original.toString("base64"),replacement.toString("base64"),"original_base64",row.owner_id])expect(zip.includes(absent)).toBe(false);
+ await expect(page.getByLabel("Acknowledge export copy limits",{exact:true})).not.toBeChecked();await expect(button).toBeDisabled();
+});
+
+test("document history export saves nothing for a document forgotten meanwhile",async({page})=>{
+ const csrf=await login(page);await scope(page);const row=await add(page,"Synthetic history forgotten");await open(page,row.title);
+ expect((await post(page,csrf,`/${row.id}/forget`,{scope:row.scope,expected_revision:1})).status).toBe(200);
+ let downloads=0;page.on("download",()=>downloads++);await page.getByLabel("Acknowledge export copy limits",{exact:true}).check();await page.getByRole("button",{name:"Export document history",exact:true}).click();
+ await expect(page.getByRole("status").filter({hasText:"forgotten"})).toBeVisible();await expect(detail(page)).toHaveCount(0);expect(downloads).toBe(0);
 });

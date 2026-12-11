@@ -291,3 +291,103 @@ def test_original_export_refusals_release_nothing(auth_client, auth_store, case,
     assert response.status_code == status, response.text
     for private in (base64.b64encode(ORIGINAL).decode(), row["sha256"], "source.md"):
         assert private not in response.text
+
+
+def grant_private(auth_store):
+    with auth_store.begin() as db:
+        set_scope(db, db.scalar(select(User).where(User.slug == "alice")), "member_a_private", True)
+
+
+def test_history_pages_are_complete_ordered_and_audited_before_release(auth_client, auth_store):
+    # Spec 104: the history export is composed from these reads, so 27 revisions must arrive as exactly 1..27 over two
+    # pages, with no snapshot missing and one audit event per page read.
+    grant_private(auth_store)
+    h = signin(auth_client)
+    row = upload(auth_client, h, scope="member_a_private").json()
+    for i in range(26):
+        row = call(auth_client, h, row, "correct", title=f"Synthetic correction {i}").json()
+    assert row["revision"] == 27
+    first = call(auth_client, h, row, "history", after=0).json()
+    second = call(auth_client, h, row, "history", after=first["next_cursor"]).json()
+    items = first["items"] + second["items"]
+    assert [x["revision"] for x in items] == list(range(1, 28))
+    assert first["next_cursor"] == 25 and second["next_cursor"] is None
+    assert first["current_revision"] == second["current_revision"] == 27
+    assert all(x["snapshot"]["revision"] == x["revision"] for x in items)
+    assert items[-1]["snapshot"]["sha256"] == row["sha256"]
+    # The original bytes are never part of a history page.
+    assert base64.b64encode(ORIGINAL).decode() not in json.dumps([first, second])
+    with auth_store() as db:
+        events = db.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "documents.history_read")
+        ).all()
+        assert len(events) == 2
+
+
+@pytest.mark.parametrize(
+    "case,status",
+    [
+        ("wrong_user", 404),
+        ("wrong_scope", 404),
+        ("shared_reader", 403),
+        ("revoked_scope", 403),
+        ("audit_failure", 503),
+    ],
+)
+def test_history_refusals_release_nothing(auth_client, auth_store, case, status):
+    # Spec 104 R6: a refused history read carries no text, title, checksum or revision.
+    with auth_store.begin() as db:
+        bob = db.scalar(select(User).where(User.slug == "bob"))
+        alice = db.scalar(select(User).where(User.slug == "alice"))
+        set_scope(db, bob, "household_shared", True)
+        set_scope(db, bob, "member_a_private", True)
+        set_scope(db, alice, "member_a_private", True)
+    h = signin(auth_client)
+    scope = "household_shared" if case == "shared_reader" else "member_a_private"
+    row = upload(auth_client, h, scope=scope, title="Synthetic private title").json()
+    changes = {}
+    if case in {"wrong_user", "shared_reader"}:
+        h = signin(auth_client, "bob")
+    elif case == "wrong_scope":
+        changes["scope"] = "household_shared"
+    elif case == "revoked_scope":
+        with auth_store.begin() as db:
+            alice = db.scalar(select(User).where(User.slug == "alice"))
+            set_scope(db, alice, "member_a_private", False)
+
+    def stop(mapper, connection, target):
+        raise SQLAlchemyError("Synthetic audit outage")
+
+    if case == "audit_failure":
+        event.listen(AuditEvent, "before_insert", stop)
+    try:
+        response = call(auth_client, h, row, "history", after=0, **changes)
+    finally:
+        if case == "audit_failure":
+            event.remove(AuditEvent, "before_insert", stop)
+    assert response.status_code == status, response.text
+    for private in (
+        "Synthetic private title",
+        "Synthetic manual source",
+        row["sha256"],
+        "source.md",
+    ):
+        assert private not in response.text
+
+
+def test_forgotten_history_has_no_readable_snapshot(auth_client, auth_store):
+    # Spec 104 R5: nothing of a forgotten document is readable, so there is nothing to export.
+    grant_private(auth_store)
+    h = signin(auth_client)
+    row = upload(auth_client, h, scope="member_a_private", title="Synthetic forgotten title").json()
+    row = call(auth_client, h, row, "correct", title="Synthetic second title").json()
+    assert call(auth_client, h, row, "forget").status_code == 200
+    forgotten = call(auth_client, h, row, "history", after=0).json()
+    assert forgotten["state"] == "forgotten"
+    assert [x["snapshot"] for x in forgotten["items"]] == [None, None, None]
+    for private in (
+        "Synthetic forgotten title",
+        "Synthetic second title",
+        "Synthetic manual source",
+    ):
+        assert private not in json.dumps(forgotten)
