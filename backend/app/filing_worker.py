@@ -167,9 +167,10 @@ def claim(db, candidate, kind=filing.DESTINATION, connector=None):
         )
         return "unknown", None
     if row.state == "unknown":
-        # A lookup contacts the connector too (spec 102).
-        if connector is not None and not policy.evaluate(
-            db, candidate.owner_id, connector, "read", candidate.scope_key
+        # A lookup contacts the connector too (spec 102): never for a lost scope or without `read`.
+        if connector is not None and not (
+            granted
+            and policy.evaluate(db, candidate.owner_id, connector, "read", candidate.scope_key)
         ):
             return "denied", None
         # The episode is identified by the revision that put the row into this unknown state.

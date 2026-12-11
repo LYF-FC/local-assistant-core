@@ -13,3 +13,5 @@
   inventory claim tied to that test (contract 3)
 - [x] T10 Another member's rejection blocks the effect (contract 6)
 - [x] T11 List `approvals.policy_not_found` and assert it on a failed revoke (SQLite)
+- [x] T12 Deny an external filing lookup after scope loss; negative and positive filing tests (SQLite)
+- [ ] T13 Rename the migration file to `0049_connector_policy.py` (not permitted in this session)

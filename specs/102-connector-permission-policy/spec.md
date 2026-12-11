@@ -18,7 +18,10 @@ Synthetic data and synthetic connectors only. Backend only.
    An external adapter cannot use the local-folder filing kind.
 5. A send to an external connector needs the `external_send` permission **and** a single-use
    approval bound to that connector and to the exact effect (record id plus recipient, or record
-   id plus path, hash and size). A lookup on an external connector needs the `read` permission.
+   id plus path, hash and size). A lookup on an external connector needs the `read` permission,
+   and the person must still be active and in the record's scope: a filing lookup is denied
+   otherwise (the row stays `unknown`), a notification delivery is cancelled as before. A refusal
+   for lost scope or an inactive person is not a permission question and records no policy event.
 6. When permission is present but no approval exists, the worker records a pending approval
    (`connector.external_send`, one hour) in the existing approval store and does not send. Only the
    person themself can satisfy it, but another member of the scope can still decide it through the
@@ -59,6 +62,8 @@ Synthetic data and synthetic connectors only. Backend only.
 | Does an external lookup need an approval as well as `read`? | No | yes |
 | How long is a pending send approval valid? | One hour (the existing maximum) | yes |
 | One approval per attempt, or per record? | Per attempt | yes |
+| What happens to an unknown external filing after the person loses the scope? | Left `unknown` with no lookup and no new audit event; it is looked up again if the scope returns | yes |
+| Should a subclass of a built-in synthetic adapter be external? | No; contract 4 says "instance of" | yes |
 
 ## Out of scope
 

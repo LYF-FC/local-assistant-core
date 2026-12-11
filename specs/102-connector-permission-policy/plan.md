@@ -15,4 +15,9 @@
 - Correction after the integrator's review of `78f1992` (spec, test and test record only; no
   application code): list `approvals.policy_not_found` among the audit events, assert it on a failed
   revoke, and record the PostgreSQL run at that head.
-- The CORE-04 row in `docs/FEATURE_REGISTER.md` and the Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
+- Correction after the independent A4 review of `be0eb0e`: `filing_worker.claim` requires current
+  scope membership before an external lookup; filing tests for no `read` grant (then exactly one
+  lookup), revoked scope and failed audit. Rename the connector migration file to
+  `0049_connector_policy.py` (name only). The adapter boundary stays `isinstance`: the contract says
+  "instance of", and existing test doubles, including PostgreSQL ones, subclass the built-ins.
+- Status records are updated in the A6 step.

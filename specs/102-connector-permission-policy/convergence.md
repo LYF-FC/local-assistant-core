@@ -44,6 +44,20 @@ error counts as before the merge, all in the recovery-set, recovery-staging and 
 files. The PostgreSQL suite (including the changed migration round-trip), restore drill and browser
 tests were not run on the merged tree. The migration and runtime grant remain unapproved.
 
+## Correction after the independent A4 review of `be0eb0e`
+
+An external filing lookup now needs current scope membership as well as `read`. New filing tests
+(SQLite, in process): no `read` grant means no lookup and an unchanged row, then exactly one lookup
+after the grant; removed scope memberships mean no lookup, and restoring them allows one; a failed
+`approvals.policy_allow` insert means no lookup and an unchanged row. With the scope check removed,
+the revoked-scope test fails. `test_connector_policy.py`, `test_filing.py`,
+`test_mvp_leakage_inventory.py` and `test_calendar_schema.py`: 105 passed. PostgreSQL, restore drill
+and browser tests were not run on this correction; no new PostgreSQL test was written for it.
+Contract items 1-9 in `spec.md` were checked against this change.
+`make check` stops in `backend` with 51 failed, 2934 passed and 652 errors, the same failure and
+error counts as before, all in the recovery-set, recovery-staging and calendar-fetch test files.
+`make policy frontend` passes (frontend: 1230 tests, build; local Node 22, the package asks for 26).
+
 ## `make check`
 
 `policy` and `frontend` targets pass (frontend: 1177 tests, build). The `backend` target **fails on
@@ -74,6 +88,13 @@ hosted CI remain due. The restore drill and browser tests have not run. No new b
   deciding one needs the API or a later UI slice.
 - Policy rows have no export.
 - The migration revision is now `0049_connector_policy`, after spec 100's
-  `0048_needs_calendar_rule`. The file is still named `0048_connector_policy.py`: the rename was not
-  permitted in the session that made this change and remains to be done.
-- The CORE-04 row in `docs/FEATURE_REGISTER.md` and the Gate 1 entry in `PROJECT_MASTER.md` record this as branch engineering.
+  `0048_needs_calendar_rule`. The file is still named `0048_connector_policy.py`: `git mv` and
+  `git rm` were not permitted in the correction session either, and the rename remains to be done.
+- An unknown external filing whose owner lost the scope stays due and records no event; it counts
+  toward the crowding above.
+- An expired send request neither authorizes nor blocks, so a due row with permission gets a new
+  pending approval each time one expires; approval and audit rows grow without limit. Needs the
+  parked state before a real connector.
+- The inactive-person denial, the approval policy-version and payload-hash checks and `cancelled`
+  blocking a new request have no test (found by A4's mutations).
+- Status records are updated in the A6 step.

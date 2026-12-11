@@ -9,16 +9,24 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from test_approvals import signin
 from test_filing import clock, filed, plan_ready, rows
 from test_notifications import delivered_reminder
 
-from app import filing, filing_worker, notification_worker, policy
+from app import filing, filing_worker, identity, notification_worker, policy
 from app import notifications as notes
 from app.manage import provision
-from app.models import Approval, AuditEvent, ConnectorPolicy, NotificationDelivery, User
+from app.models import (
+    Approval,
+    AuditEvent,
+    ConnectorPolicy,
+    NotificationDelivery,
+    Scope,
+    User,
+    UserScope,
+)
 
 __all__ = ["clock"]
 
@@ -569,6 +577,81 @@ def test_the_filing_worker_applies_the_same_gate(auth_client, auth_store, clock)
     assert filing_worker.run_once(stub, auth_store)["filed"] == 1
     assert filing_worker.run_once(stub, auth_store)["checked"] == 0
     assert [call[0] for call in stub.calls] == ["put"]
+
+
+def timed_out_filing(client, store, clock):
+    """An approved external put that timed out, now due for its lookup; no ``read`` permission yet."""
+
+    class TimingOut(StubDestination):
+        def put(self, key, path, sha256, size):
+            super().put(key, path, sha256, size)
+            return filing.Outcome.TIMEOUT
+
+    h = signin(client)
+    doc, receipt, _ = plan_ready(client, h)
+    filed(client, h, doc, receipt)
+    grant(client, h)
+    stub = TimingOut()
+    filing_worker.run_once(stub, store)
+    decide(client, h, send_approvals(store)[0])
+    assert filing_worker.run_once(stub, store)["unknown"] == 1
+    clock["now"] += filing.RECONCILE_INTERVAL
+    return signin(client), doc, stub
+
+
+def filing_snapshot(store):
+    (row,) = rows(store)
+    return (row.state, row.attempts, row.revision, row.next_attempt_at)
+
+
+def set_scopes(store, slug, keys):
+    """Replace the person's scope memberships; returns the previous ones."""
+    with store.begin() as db:
+        user = db.scalar(select(User).where(User.slug == slug))
+        before = set(identity.memberships(db, user))
+        db.execute(delete(UserScope).where(UserScope.user_id == user.id))
+        for scope in db.scalars(select(Scope).where(Scope.key.in_(keys))):
+            db.add(UserScope(user_id=user.id, scope_id=scope.id))
+    return before
+
+
+def test_a_filing_lookup_needs_the_read_permission(auth_client, auth_store, clock):
+    h, _, stub = timed_out_filing(auth_client, auth_store, clock)
+    before = filing_snapshot(auth_store)
+    assert filing_worker.run_once(stub, auth_store)["denied"] == 1
+    assert [call[0] for call in stub.calls] == ["put"]
+    assert filing_snapshot(auth_store) == before and before[0] == "unknown"
+
+    grant(auth_client, h, "read")
+    assert filing_worker.run_once(stub, auth_store)["filed"] == 1
+    assert filing_worker.run_once(stub, auth_store)["checked"] == 0
+    assert [call[0] for call in stub.calls] == ["put", "lookup"]
+
+
+def test_a_revoked_scope_stops_the_filing_lookup(auth_client, auth_store, clock):
+    h, doc, stub = timed_out_filing(auth_client, auth_store, clock)
+    grant(auth_client, h, "read")
+    before = filing_snapshot(auth_store)
+    held = set_scopes(auth_store, "alice", set())
+    assert doc["scope"] in held
+    assert filing_worker.run_once(stub, auth_store)["denied"] == 1
+    assert [call[0] for call in stub.calls] == ["put"]
+    assert filing_snapshot(auth_store) == before
+
+    set_scopes(auth_store, "alice", held)
+    assert filing_worker.run_once(stub, auth_store)["filed"] == 1
+    assert [call[0] for call in stub.calls] == ["put", "lookup"]
+
+
+def test_an_unaudited_filing_lookup_is_not_made(auth_client, auth_store, clock):
+    h, _, stub = timed_out_filing(auth_client, auth_store, clock)
+    grant(auth_client, h, "read")
+    before = filing_snapshot(auth_store)
+    with audit_failing("approvals.policy_allow") as failed:
+        result = filing_worker.run_once(stub, auth_store)
+    assert len(failed) == 1 and result["errors"] == 1 and result["filed"] == 0
+    assert [call[0] for call in stub.calls] == ["put"]
+    assert filing_snapshot(auth_store) == before
 
 
 def test_an_external_connector_cannot_use_the_local_folder_kind(auth_store):
