@@ -13,7 +13,10 @@ account, connector, model or host is touched. "FINDING" marks a limit recorded i
 assertion next to it pins today's behaviour, it does not endorse it.
 """
 
+import json
 import socket
+import subprocess
+import sys
 from collections import Counter
 from contextlib import contextmanager
 from datetime import timedelta
@@ -81,10 +84,38 @@ def world(ws, tmp_path, monkeypatch):
     return built
 
 
+# The answer adapter reaches the model through a separate child process (app.local_answer_transport),
+# so a socket patch in this process cannot see its networking. The child is therefore started through
+# this shim, which logs every connect address to a file (in pytest's temporary directory) and then runs
+# the real transport module unchanged. The adapter's own stdin and environment are left as they are.
+CHILD_SHIM = """
+import json, runpy, socket, sys
+log = sys.argv[1]
+for name in ("connect", "connect_ex"):
+    real = getattr(socket.socket, name)
+    def wrapper(self, address, *args, _real=real, **kwargs):
+        with open(log, "a") as handle:
+            handle.write(json.dumps(address) + chr(10))
+        return _real(self, address, *args, **kwargs)
+    setattr(socket.socket, name, wrapper)
+sys.argv = ["app.local_answer_transport"]
+runpy.run_module("app.local_answer_transport", run_name="__main__")
+"""
+
+
 @contextmanager
-def watched_sockets(monkeypatch):
-    """Record every address a Python socket is asked to connect to (a no-cloud-fallback probe)."""
+def watched_sockets(monkeypatch, tmp_path):
+    """Record every address connected to, by this process and by the answer transport child."""
     attempts = []
+    log = tmp_path / "child-connects.log"
+    log.write_text("")
+    real_popen = subprocess.Popen
+
+    def popen(argv, *args, **kwargs):
+        if list(argv)[1:] != ["-m", "app.local_answer_transport"]:
+            return real_popen(argv, *args, **kwargs)  # unrelated processes run unchanged
+        return real_popen([sys.executable, "-c", CHILD_SHIM, str(log)], *args, **kwargs)
+
     with monkeypatch.context() as patch:
         for name in ("connect", "connect_ex"):
             real = getattr(socket.socket, name)
@@ -94,7 +125,13 @@ def watched_sockets(monkeypatch):
                 return _real(self, address, *args, **kwargs)
 
             patch.setattr(socket.socket, name, wrapper)
-        yield attempts
+        patch.setattr(subprocess, "Popen", popen)
+        try:
+            yield attempts
+        finally:
+            for line in log.read_text().splitlines():
+                address = json.loads(line)
+                attempts.append(tuple(address) if isinstance(address, list) else address)
 
 
 def non_loopback(attempts):
@@ -190,7 +227,7 @@ def ledger(world, filings, reminders, source):
         }
 
 
-def test_gate_8_whole_mvp_outage_and_recovery_in_order(world, monkeypatch):
+def test_gate_8_whole_mvp_outage_and_recovery_in_order(world, monkeypatch, tmp_path):
     client, h, _, admin, _ = world.scenario
     maker, runtime_engine = world.maker, world.runtime_engine
     destination = OutageDestination()
@@ -227,7 +264,7 @@ def test_gate_8_whole_mvp_outage_and_recovery_in_order(world, monkeypatch):
     calls_before_outage = destination.put_calls
     stop_answer_service(monkeypatch)
     events_before = answer_events(world)
-    with watched_sockets(monkeypatch) as attempts:
+    with watched_sockets(monkeypatch, tmp_path) as attempts:
         # Local work stays useful: a manual task is made and read back.
         made = create_task(client, h, title="Synthetic offline task")
         assert made.status_code in {200, 201}, made.text
