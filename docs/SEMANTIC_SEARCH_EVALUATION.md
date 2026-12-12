@@ -45,7 +45,7 @@ For a case with relevant set `R` (ids) and returned list `L` (top `k`, default 5
 
 ## Criteria and pass conditions
 
-All conditions are exact on the fixtures; none is a statistical threshold.
+All conditions are exact on the fixtures; none is a statistical threshold. The stub uses a minimum score of 0.30 and a maximum excerpt length of 160 characters. These fixture parameters are not calibrated for a real model.
 
 | ID | Criterion | Pass condition |
 | --- | --- | --- |
