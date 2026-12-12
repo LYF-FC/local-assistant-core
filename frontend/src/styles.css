@@ -451,9 +451,3 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .home-dashboard li { margin-block: .5rem; }
 .home-dashboard label { display: block; margin-block: .5rem; }
 .home-dashboard input { max-width: 100%; box-sizing: border-box; }
-
-.home-dashboard { min-width: 0; overflow-wrap: anywhere; }
-.home-dashboard .overview-grid > section { min-width: 0; }
-.home-dashboard li { margin-block: .5rem; }
-.home-dashboard label { display: block; margin-block: .5rem; }
-.home-dashboard input { max-width: 100
