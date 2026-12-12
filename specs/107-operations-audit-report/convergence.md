@@ -96,3 +96,20 @@ any A4 finding not in that text is **not** known to be addressed.
   the hidden message still shown. No assertion, parser or product code was weakened or changed.
 - Level: not run. The browser cases need the Linux host; the fix is unverified until the A5 exact-head rerun, which
   must show all eight cases passed and none skipped.
+
+## Correction: non-admin browser case waited for network idle
+
+- The exact-head run at 9baa0329 had 6 passed, 1 failed, 1 skipped. The failing case ("is not shown, and nothing is
+  requested, without technical administration") timed out at its last line, `waitForLoadState('networkidle')`. The
+  skipped case ("discarded when the session is signed out while a read is in flight") follows it in the same serial
+  group; Playwright skips the rest of a serial group after a failure, so it is collateral, not a separate defect. This
+  is read from the run record and the serial structure; the skipped case was not run separately.
+- Cause, by reading: network idle is an event the page may never reach, so the wait could not be relied on. No
+  distinct product defect was shown; server and client authorization are unchanged, and the finance peer 403 cases stay
+  in "finance membership alone exposes no operations view and server denies access".
+- Fix: the case keeps the request counter and `expect(requested).toEqual([])`. The final wait is now `load`, then one
+  same-origin `/api/v1/auth/session` fetch (not an operations path) awaited inside the page, then one timer turn. That
+  gives any stray operations request from the rendered view a real chance to be issued and counted first. It is a
+  bounded readiness signal, not proof of absence beyond that point.
+- Level: frontend typecheck, lint and unit suite are recorded in the handoff. The browser case was not run here; it is
+  unverified until the A5 exact-head rerun, which must show all eight cases passed and none skipped.

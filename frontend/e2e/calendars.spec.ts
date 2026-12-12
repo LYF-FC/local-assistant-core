@@ -348,7 +348,9 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
  test('operations audit report is not shown, and nothing is requested, without technical administration',async({page})=>{
   const requested:string[]=[];page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.startsWith('/api/v1/operations'))requested.push(path);});
   await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);await expect(page.getByRole('region',{name:'Operations audit report',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:/operations audit report/i})).toHaveCount(0);
-  await page.waitForLoadState('networkidle');expect(requested).toEqual([]);
+  // networkidle may never fire (the app keeps a connection or timer alive), so wait for a deterministic signal instead: the page's own load, then one same-origin round trip the server answers in order, then one more task turn so any effect scheduled by the rendered view has run.
+  await page.waitForLoadState('load');await page.evaluate(async()=>{await fetch('/api/v1/auth/session',{credentials:'same-origin'});await new Promise<void>(r=>setTimeout(r,0));});
+  expect(requested).toEqual([]);
  });
  test('operations audit report is discarded when the session is signed out while a read is in flight',async({page})=>{
   const csrf=await enter(page);await synthetic(page);
