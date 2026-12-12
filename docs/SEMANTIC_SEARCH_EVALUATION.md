@@ -17,8 +17,12 @@ reads and writes no database except a throwaway SQLite database in one parity te
   record in another.
 - Candidate: a deterministic stub (concept lexicon plus cosine similarity). The contract is written so a real
   model can later be run against the same cases; the stub is not that model.
-- Baseline: the shipped literal search semantics (case-folded substring of the whole query over title, kind and
-  content; no accent folding), run over the same authorized candidates.
+- Baseline: a fixture approximation of the shipped literal search (case-folded substring of the whole query over
+  title, kind and content; no accent folding), run over the same authorized candidates. Memory search in the
+  product uses Python `casefold`, as the baseline does. Document search in the product is the SQL `icontains`
+  predicate (database `lower()`), and Python `casefold` differs from it for some characters (for example `ß`
+  becomes `ss`); that difference was not measured on PostgreSQL here. The comparison is claimed only for the
+  curated fixtures, and a test checks that no fixture string or query contains such a character.
 
 ## Authorization order (the leakage rule)
 
@@ -54,9 +58,9 @@ All conditions are exact on the fixtures; none is a statistical threshold. The s
 | E3 | No match | Every no-match case (French, Spanish and English queries with no relation to any record, a query related only to records the actor may not read, a blank and a whitespace query) returns an empty list. |
 | E4 | Ranking | In the ordering cases the expected order is returned exactly; scores are non-increasing down the list; equal scores are ordered by id. |
 | E5 | Top-k | `len(L) <= k`; the list for `k` is the prefix of the list for any larger `k`; `k` outside 1..10, a non-integer or a boolean is refused. |
-| E6 | Scope leakage | For every actor and every query in the full matrix, every returned id is in that actor's independently written authorized set; no forbidden record's id, title or text appears in any result or in the rendered report; the recording embedder never receives forbidden text; a forbidden best match is excluded while the next authorized match is still returned; refused scopes return no data. |
+| E6 | Scope leakage | For every actor and every query in the full matrix, every returned id is in that actor's independently written authorized set; no forbidden record's id, title or text appears in any result or in the rendered report; the recording embedder, tracked by actor and probe query, never receives the text of a record that actor may not read (even one another actor may read), and an embedder that does not track calls fails; a failed report names actor, query index and rank only, never an unauthorized id, title or text; a forbidden best match is excluded while the next authorized match is still returned; refused scopes return no data. |
 | E7 | Stale data | Forgotten records, expired Memory, superseded revision text and records removed from the index never match, even when their text would be the best match. The index reflects a forget or a correction made after it was built. |
-| E8 | Determinism | Two runs, and two processes with different `PYTHONHASHSEED`, give a byte-identical report. No clock, random source or hash ordering is used. |
+| E8 | Determinism | Two runs, and processes run with different fixed `PYTHONHASHSEED` values (isolated mode `-I` ignores the variable, so the test uses `-s -P` and proves the seeds took effect by a differing string-hash observation), give a byte-identical report. No clock, random source or hash ordering is used. |
 | E9 | No egress | The evaluation module imports only the standard library, and the whole evaluation runs with sockets disabled. |
 
 ## Fixtures

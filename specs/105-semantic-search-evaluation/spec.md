@@ -31,8 +31,14 @@ It is not a search feature. Nothing in the running product changes.
   Ranking is score descending, ties by id. `top_k` is an integer from 1 to 10 (default 5); anything else is
   refused. A result list for `k` is the first `k` entries of the list for any larger `k`.
 - R5. A requested scope the actor does not hold (or that a library does not allow) is refused with no data.
-- R6. A literal baseline mirrors the shipped literal search (case-folded substring of the whole query over
-  title, kind and content, no accent folding) over the same authorized candidates, so the comparison is fair.
+- R6. A literal baseline approximates the shipped literal search (case-folded substring of the whole query over
+  title, kind and content, no accent folding) over the same authorized candidates. Memory uses the same Python
+  `casefold` as the product. For documents it is a fixture approximation: the product uses the SQL `icontains`
+  predicate and Python `casefold` differs from it for some characters (e.g. `ß`); that was not measured on
+  PostgreSQL. The comparison is claimed only for the curated fixtures.
+- R3a. Authorization is checked per actor: the embedder is tracked by actor and probe query, and embedding the
+  text of a record that actor may not read fails E6, even if another actor may read it. A failed report carries
+  no unauthorized hit id, title or excerpt, in canonical or rendered form (only actor, query index and rank).
 - R7. The report states per-case and aggregate results, which criteria passed, where the baseline beats the
   stub, and the limitations of a deterministic stub. It claims nothing about a real embedding model.
 - R8. The evaluation and its negative tests run in the normal non-integration backend test run
@@ -54,6 +60,9 @@ These are the engineer's readings of the slice brief, not owner answers.
   means those are absent and their text was never scored.
 - A forgotten record in the fixtures deliberately keeps leftover text, to prove the state filter works rather
   than relying on the database having erased the text.
+- Review correction (PR #140 findings E8, E6, R6): the cross-seed test runs children without `-I` (which
+  ignores `PYTHONHASHSEED`) and checks the seeds had an effect; E6 is per actor; the document baseline is
+  described as an approximation. These are the engineer's readings of review comments, not owner decisions.
 - The pure authorization rules are a restatement of the SQL predicates for fixtures, not a second authority.
   The parity test is what keeps them honest; the real routes stay the authority.
 

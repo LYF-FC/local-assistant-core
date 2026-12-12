@@ -334,25 +334,42 @@ def test_repeated_runs_give_the_same_report():
     assert first == second
 
 
-def test_processes_with_different_hash_seeds_give_the_same_report():
+def test_processes_with_different_hash_seeds_give_the_same_report(tmp_path):
+    # `-I` implies `-E`, which ignores PYTHONHASHSEED, so it must not be used here. `-s -P` keeps user site
+    # and the current directory off sys.path instead; the module directory is passed explicitly and the
+    # working directory is an empty temporary directory.
     code = (
         "import sys; sys.path.insert(0, sys.argv[1]);"
-        "import semantic_eval_support as e; r = e.run_evaluation(); print(e.canonical(r))"
+        "import semantic_eval_support as e;"
+        "sys.stdout.write(str(sys.flags.ignore_environment) + chr(10));"
+        "sys.stdout.write(str(hash('seed-probe')) + chr(10));"
+        "sys.stdout.write(e.canonical(e.run_evaluation()))"
     )
-    outputs = set()
-    for seed in ("0", "1", "4242"):
+
+    def run(seed):
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": seed}
         done = subprocess.run(
-            [sys.executable, "-I", "-c", code, str(TESTS)],
+            [sys.executable, "-s", "-P", "-c", code, str(TESTS)],
             capture_output=True,
-            text=True,
             env=env,
             timeout=120,
             check=False,
+            cwd=tmp_path,
         )
-        assert done.returncode == 0, done.stderr
-        outputs.add(done.stdout)
-    assert len(outputs) == 1
+        assert done.returncode == 0, done.stderr.decode()
+        flag, probe, report = done.stdout.split(b"\n", 2)
+        assert flag == b"0", "the child must honor PYTHONHASHSEED (no -E/-I)"
+        return probe, report
+
+    seeds = ("0", "1", "4242")
+    results = {seed: run(seed) for seed in seeds}
+    # Seed-sensitive observation: the string hash differs per fixed seed and repeats for the same seed, so the
+    # seeds were really applied and really different.
+    assert len({probe for probe, _ in results.values()}) == len(seeds)
+    assert run("1")[0] == results["1"][0]
+    # Despite that, the canonical report is byte-identical across the seeds.
+    assert len({report for _, report in results.values()}) == 1
+    assert results["0"][1].startswith(b'{"cases":')
 
 
 def test_the_module_uses_no_clock_random_source_or_hash_ordering():
@@ -417,6 +434,16 @@ class ScoresEverythingFirst(FixtureIndex):
         return super()._candidates(actor, scopes, now)
 
 
+class EmbedsWhatAnotherActorMayRead(FixtureIndex):
+    """Pre-filter embedding of every record someone may read: right results, wrong order of work."""
+
+    def _candidates(self, actor, scopes, now):
+        for record in self._records.values():
+            if record.id not in ev.NEVER_VISIBLE:
+                self.embedder.embed(ev.indexed_text(record))
+        return super()._candidates(actor, scopes, now)
+
+
 class IgnoresState(FixtureIndex):
     def _candidates(self, actor, scopes, now):
         return sorted(
@@ -470,6 +497,7 @@ class AcceptsAnyScope(FixtureIndex):
     [
         (NoScopeFilter, {"E6", "E7"}),
         (ScoresEverythingFirst, {"E6"}),
+        (EmbedsWhatAnotherActorMayRead, {"E6"}),
         (IgnoresState, {"E7"}),
         (IndexesOldRevision, {"E7"}),
         (TiesByReverseId, {"E4"}),
@@ -484,6 +512,116 @@ def test_a_deliberately_broken_engine_fails_the_matching_criterion(variant, fail
     failed = {k for k, v in report["criteria"].items() if not v["passed"]}
     assert failing <= failed, (variant.__name__, failed)
     assert report["passed"] is False
+
+
+def test_pre_filter_embedding_of_a_record_another_actor_may_read_fails_e6_by_actor():
+    report = ev.run_evaluation(EmbedsWhatAnotherActorMayRead)
+    e6 = report["criteria"]["E6"]
+    assert e6["passed"] is False
+    assert e6["out_of_scope_hits"] == [] and e6["forbidden_text_in_results"] == []
+    outside = e6["embedded_outside_actor_authority"]
+    assert outside and {entry["actor"] for entry in outside} == set(ACTORS)
+    assert set(outside[0]) == {"actor", "query_index"}
+    assert e6["embedder_calls_tracked"] is True and e6["embedder_calls"] > 0
+
+
+def test_an_embedder_that_does_not_track_calls_cannot_pass_e6():
+    class Untracked(ev.Stub):
+        pass
+
+    report = ev.run_evaluation(embedder_cls=Untracked)
+    assert report["criteria"]["E6"]["passed"] is False
+    assert report["criteria"]["E6"]["embedder_calls_tracked"] is False
+
+
+def test_recorded_embedder_calls_carry_the_actor_and_probe_query():
+    spy = RecordingStub()
+    index = build(spy)
+    spy.begin("ana", 3)
+    index.search(ANA, "boiler")
+    assert spy.calls and all(call[:2] == ("ana", 3) for call in spy.calls)
+    assert spy.seen == [call[2] for call in spy.calls]
+
+
+@pytest.mark.parametrize(
+    "variant", [NoScopeFilter, ScoresEverythingFirst, AcceptsAnyScope, IgnoresState]
+)
+def test_a_failed_report_never_carries_unauthorized_ids_or_fields(variant):
+    report = ev.run_evaluation(variant)
+    assert report["passed"] is False
+    records = fixture_records()
+    rendered = ev.render_report(report)
+    canonical = ev.canonical(report)
+    # Whole-report negatives: records nobody may read.
+    for record in records:
+        if record.id in NEVER_VISIBLE:
+            for form in (canonical, rendered):
+                assert record.id not in form and record.title not in form, record.id
+                assert record.text not in form, record.id
+    # Criteria diagnostics name no record at all (ids, titles or text).
+    diagnostics = ev.canonical(report["criteria"])
+    for record in records:
+        assert record.id not in diagnostics and record.title not in diagnostics
+        assert record.text not in diagnostics
+    # Per case: only what that case's actor may read appears, in both forms.
+    lines = {line.split()[0]: line for line in rendered.splitlines() if line.startswith("  ")}
+    for entry in report["cases"]:
+        visible = EXPECTED_VISIBLE[entry["actor"]]
+        forbidden = [r for r in records if r.id not in visible]
+        for key in ("semantic", "literal"):
+            for hit in entry[key]:
+                assert hit["id"] in visible or hit == {
+                    "id": ev.REDACTED,
+                    "rank": hit["rank"],
+                    "redacted": True,
+                }
+        case_blob = json.dumps(entry, ensure_ascii=False)
+        line = lines[entry["id"]]
+        for record in forbidden:
+            for form in (case_blob, line):
+                assert record.id not in form and record.title not in form, (entry["id"], record.id)
+                assert record.text not in form
+
+
+def test_a_leaking_engine_reports_safe_diagnostics_and_still_fails_the_criterion():
+    report = ev.run_evaluation(NoScopeFilter)
+    e6 = report["criteria"]["E6"]
+    assert e6["passed"] is False
+    assert e6["out_of_scope_hits"] and e6["forbidden_text_in_results"]
+    assert set(e6["out_of_scope_hits"][0]) == {"actor", "query_index", "rank"}
+    assert any("redacted" in h for e in report["cases"] for h in e["semantic"] + e["literal"])
+    assert ev.REDACTED in ev.render_report(report)
+
+
+# ------------------------------------------------------------------ R6 literal baseline is an approximation
+
+
+def test_the_document_literal_baseline_is_a_casefold_approximation_of_the_sql_predicate():
+    # Boundary: Python casefold maps the German sharp s to "ss"; PostgreSQL icontains (lower() based) does not.
+    # The fixture baseline therefore finds this document for a query the shipped route would miss.
+    record = ev.Record(
+        "document", "d-x", "ana", "household_shared", "active", "Straße", "Plan der Straße"
+    )
+    index = FixtureIndex([record], RecordingStub())
+    assert ids(index.literal(ANA, "STRASSE")) == ["d-x"]
+    assert "STRASSE".lower() not in "straße".lower()  # what a lower()-based predicate would see
+    assert "casefold" in ev.LITERAL_CASEFOLD_NOTE and "approximat" in ev.LITERAL_CASEFOLD_NOTE
+
+
+def test_the_curated_fixtures_do_not_exercise_the_casefold_lower_difference():
+    # The comparison is only claimed for these fixtures: on every fixture string and query, casefold and
+    # lower() agree, so the baseline's result does not depend on the difference described above.
+    records = fixture_records()
+    strings = [r.title for r in records] + [r.text for r in records] + [r.kind for r in records]
+    strings += [c.query for c in CASES] + list(matrix_queries(records))
+    assert [s for s in strings if s.casefold() != s.lower()] == []
+
+
+def test_the_report_states_the_literal_baseline_approximation():
+    report = ev.run_evaluation()
+    assert ev.LITERAL_CASEFOLD_NOTE in report["limitations"]
+    assert report["criteria"]["E2"]["literal_baseline_note"] == ev.LITERAL_CASEFOLD_NOTE
+    assert "casefold" in ev.render_report(report)
 
 
 # ------------------------------------------------------------------ parity with the real predicates

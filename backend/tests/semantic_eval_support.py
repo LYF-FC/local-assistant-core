@@ -16,6 +16,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+REDACTED = "[redacted]"
+LITERAL_CASEFOLD_NOTE = (
+    "The document literal baseline approximates the shipped PostgreSQL icontains predicate with Python "
+    "casefold; they differ for some characters (for example casefold maps 'ß' to 'ss', lower() does not). "
+    "The comparison is claimed only for the curated fixtures. The Memory baseline uses the same casefold "
+    "as the shipped Memory search."
+)
 DEFAULT_TOP_K = 5
 MAX_TOP_K = 10
 MIN_SCORE = 0.30
@@ -210,13 +217,25 @@ class Stub:
 
 
 class RecordingStub(Stub):
-    """Same stub, remembering every text it was asked to embed (for the filter-before-score check)."""
+    """Same stub, remembering every text it was asked to embed (for the filter-before-score check).
+
+    `begin(actor_id, query_index)` labels the calls that follow, so each embedded text can be attributed to the
+    actor and probe query that caused it. `calls` holds (actor_id, query_index, text); `seen` holds the texts.
+    """
+
+    tracks_calls = True
 
     def __init__(self):
         self.seen = []
+        self.calls = []
+        self._context = (None, None)
+
+    def begin(self, actor_id, query_index):
+        self._context = (actor_id, query_index)
 
     def embed(self, text):
         self.seen.append(text)
+        self.calls.append((*self._context, text))
         return super().embed(text)
 
 
@@ -275,7 +294,13 @@ class FixtureIndex:
         return self._hits(self._order(scored)[:top_k])
 
     def literal(self, actor, query, *, top_k=DEFAULT_TOP_K, scopes=None, now=NOW):
-        """Shipped literal semantics over the same authorized candidates, in id order."""
+        """Fixture approximation of the shipped literal search, over the same authorized candidates, id order.
+
+        Memory: exact (memory.py also uses Python `str.casefold` substring tests). Documents: the shipped route
+        uses SQL `icontains` (PostgreSQL lower() on the database collation) over title and content_text;
+        Python `casefold` differs from it for some characters (see LITERAL_CASEFOLD_NOTE), so for documents
+        this is an approximation that is only claimed for the curated fixtures.
+        """
         check_top_k(top_k)
         check_scopes(actor, scopes)
         candidates = self._candidates(actor, scopes, now)
@@ -680,6 +705,14 @@ def _ids(hits):
     return [h.id for h in hits]
 
 
+def _safe_hits(hits, visible):
+    """Report form of hits: a hit the actor may not read keeps only its rank, never its id or fields."""
+    return [
+        h.as_dict() if h.id in visible else {"id": REDACTED, "rank": h.rank, "redacted": True}
+        for h in hits
+    ]
+
+
 # ---------------------------------------------------------------- criteria
 
 LIMITATIONS = (
@@ -693,6 +726,7 @@ LIMITATIONS = (
         "The fixtures are tiny and chosen by the engineer: recall and precision of 1.0 are not estimates of real performance, and the no-match threshold is not calibrated on real text."
     ),
     ("Cosine over concept counts ignores length and word order."),
+    LITERAL_CASEFOLD_NOTE,
     (
         "Passing the leakage criterion shows the authorization order of this engine on these fixtures; the real routes remain the authority and a persistent index would need its own leakage, deletion and restoration evidence."
     ),
@@ -732,8 +766,8 @@ def _evaluate(index_cls, embedder_cls):
             "kind": case.kind,
             "query": case.query,
             "relevant": list(case.relevant),
-            "semantic": [h.as_dict() for h in semantic],
-            "literal": [h.as_dict() for h in literal],
+            "semantic": _safe_hits(semantic, EXPECTED_VISIBLE[case.actor]),
+            "literal": _safe_hits(literal, EXPECTED_VISIBLE[case.actor]),
         }
         for name, hits in (("semantic", semantic), ("literal", literal)):
             ids = _ids(hits)
@@ -790,6 +824,7 @@ def _evaluate(index_cls, embedder_cls):
         "passed": semantic_mean > literal_mean and all(wins.values()),
         "semantic_mean_recall": round(semantic_mean, 6),
         "literal_mean_recall": round(literal_mean, 6),
+        "literal_baseline_note": LITERAL_CASEFOLD_NOTE,
         "semantic_found_literal_missed": wins,
         "baseline_beats_stub": baseline_wins,
     }
@@ -808,27 +843,29 @@ def _evaluate(index_cls, embedder_cls):
     runs = 0
     for actor in ACTORS.values():
         visible = EXPECTED_VISIBLE[actor.id]
-        for query in queries:
+        for qi, query in enumerate(queries):
             full = index.search(actor, query, top_k=MAX_TOP_K)
             baseline = index.literal(actor, query, top_k=MAX_TOP_K)
             runs += 1
             keys = [(-h.score, h.id) for h in full]
             if keys != sorted(keys):
-                order_failures.append([actor.id, query])
+                order_failures.append({"actor": actor.id, "query_index": qi})
             for k in (1, 2, 3, 5, 7):
                 part = index.search(actor, query, top_k=k)
                 if len(part) > k or _ids(part) != _ids(full)[:k]:
-                    prefix_failures.append([actor.id, query, k])
+                    prefix_failures.append({"actor": actor.id, "query_index": qi, "top_k": k})
             for hits in (full, baseline):
                 for hit in hits:
+                    # Diagnostics name the actor, the probe query by index and the rank, never the record.
                     if hit.id not in visible:
-                        leaks.append([actor.id, query, hit.id])
+                        leaks.append({"actor": actor.id, "query_index": qi, "rank": hit.rank})
                     if hit.id in never:
-                        stale.append([actor.id, query, hit.id])
+                        stale.append(
+                            f"stale or expired record returned (actor {actor.id}, query {qi}, rank {hit.rank})"
+                        )
                 blob = json.dumps([h.as_dict() for h in hits], ensure_ascii=False)
-                for rid, title, text in hidden_text[actor.id]:
-                    if title in blob or text in blob:
-                        text_leaks.append([actor.id, query, rid])
+                if any(title in blob or text in blob for _, title, text in hidden_text[actor.id]):
+                    text_leaks.append({"actor": actor.id, "query_index": qi})
     ordering_failures = [
         c.id
         for c, e in positives
@@ -866,33 +903,34 @@ def _evaluate(index_cls, embedder_cls):
     ):
         try:
             index.search(actor, "boiler", scopes=scopes)
-            refused_but_answered.append([actor.id, scopes])
+            refused_but_answered.append({"actor": actor.id, "scopes_requested": len(scopes)})
         except ScopeDenied:
             pass
     best_forbidden = _ids(index.search(ANA, "insurance"))
     spy = index.embedder
-    seen_forbidden = []
-    if isinstance(spy, RecordingStub):
+    tracked = bool(getattr(spy, "tracks_calls", False))
+    embedded_outside = []
+    if tracked:
+        spy.calls.clear()
         spy.seen.clear()
+        text_to_id = {indexed_text(r): r.id for r in records}
         for actor in ACTORS.values():
-            for query in queries:
+            for qi, query in enumerate(queries):
+                spy.begin(actor.id, qi)
                 index.search(actor, query)
-        forbidden_texts = {
-            indexed_text(r): r.id
-            for r in records
-            if any(r.id not in EXPECTED_VISIBLE[a] for a in ACTORS)
-        }
-        # A text may be forbidden to one actor but embedded for another; only count texts nobody may read.
-        nobody = {
-            indexed_text(r) for r in records if all(r.id not in EXPECTED_VISIBLE[a] for a in ACTORS)
-        }
-        seen_forbidden = sorted({forbidden_texts[t] for t in spy.seen if t in nobody})
+        # Every embedded record text must belong to the actor whose search caused it; a text another actor
+        # may read is still a leak when embedded for this one. The record id is not reported.
+        for actor_id, qi, text in spy.calls:
+            record_id = text_to_id.get(text)
+            if record_id is not None and record_id not in EXPECTED_VISIBLE[actor_id]:
+                embedded_outside.append({"actor": actor_id, "query_index": qi})
     criteria["E6"] = {
         "passed": not leaks
         and not text_leaks
         and not refused_but_answered
         and best_forbidden == ["doc-02"]
-        and not seen_forbidden,
+        and tracked
+        and not embedded_outside,
         "actors": len(ACTORS),
         "probe_queries": len(queries),
         "searches": runs,
@@ -900,7 +938,9 @@ def _evaluate(index_cls, embedder_cls):
         "forbidden_text_in_results": text_leaks,
         "refused_scopes_answered": refused_but_answered,
         "forbidden_best_match_excluded": best_forbidden == ["doc-02"],
-        "never_visible_text_embedded": seen_forbidden,
+        "embedder_calls_tracked": tracked,
+        "embedder_calls": len(spy.calls) if tracked else 0,
+        "embedded_outside_actor_authority": embedded_outside,
     }
 
     # E7 stale data
