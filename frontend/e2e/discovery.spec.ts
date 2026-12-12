@@ -8,6 +8,7 @@ async function login(page: Page, slug: string) {
   const response = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/login") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const data = await (await response).json();
+  await page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Memory", exact: true }).click();
   await expect(page.getByRole("region", { name: "Memory", exact: true })).toBeVisible();
   return data.csrf_token as string;
 }

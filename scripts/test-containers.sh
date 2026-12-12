@@ -83,7 +83,8 @@ if [[ "${BUTLER_BROWSER_TESTS:-0}" == 1 ]]; then
   # same container then proves the real run changed no approval, filing, notification, reminder or document row.
   compose run --rm -T migrate python - seed < scripts/inbox-browser-fixtures.py
   compose run --rm -T migrate python - fresh-login-budget < scripts/inbox-browser-fixtures.py
-  BUTLER_INBOX_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh inbox.spec.ts
+  # Home dashboard (spec 106) shares this phase: same synthetic records, same fresh login budget, same read-only check below.
+  BUTLER_INBOX_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh inbox.spec.ts home-dashboard.spec.ts
   compose run --rm -T migrate python - check < scripts/inbox-browser-fixtures.py
   # Separate opt-in archive phase, with a fresh bounded synthetic identity budget.
   compose down --volumes --remove-orphans

@@ -3,7 +3,7 @@ import NeedsCandidates from "./NeedsCandidates";
 import NextActions from "./NextActions";
 import type { Session } from "./api";
 import { assigneeText, taskScopes, type TaskScope } from "./tasks-api";
-import { displayTimezone, documentAttention, eventMarks, limitNotes, loadOverview, localDay, OverviewDenied, routineNote, sourceNote, type Destination, type Overview, type Selection } from "./daily-overview";
+import { displayTimezone, documentAttention, eventFreshness, eventMarks, limitNotes, loadOverview, localDay, OverviewDenied, routineNote, sourceNote, type Destination, type Overview, type Selection } from "./daily-overview";
 
 export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: { session: Session; onUnauthorized: () => void; onOpen: (destination: Destination) => void }) {
   const scopes = session.user.scopes.filter((scope): scope is TaskScope => Object.hasOwn(taskScopes, scope));
@@ -77,7 +77,7 @@ export default function DailyOverviewPanel({ session, onUnauthorized, onOpen }: 
           <ul>{briefing.calendars.map(row => <li key={row.id}>{row.label}{row.mode === "provider" ? " (synchronized)" : ""}: {sourceNote(row)}</li>)}</ul>
           <h4>Calendar occurrences shown: {briefing.events.length}</h4>
           {!briefing.events.length && <p>No occurrences in this bounded response. Check source coverage and freshness.</p>}
-          <ul>{briefing.events.map(row => <li key={row.id}><strong>{row.title}</strong> · {row.kind === "timed" ? `${row.start}–${row.end}` : `${row.start_date}–${row.end_date} (end exclusive)`}. Source: {row.source_label}, revision {row.source_revision}. {row.status === "tentative" ? "Tentative. " : ""}{(() => { const state = row.source_state, last = row.stale || (row.availability !== "ready" && row.availability !== "setup_required"), note = state && state !== "available" ? `Source ${state.replace("_", " ")}. ` : ""; return (last ? `Last-known event: ${row.availability}, ${row.stale ? "stale" : "unverified"}. ` : "") + note + (last || note ? "" : "Snapshot only; not a live provider check. "); })()}{row.possible_conflict ? "Possible calendar overlap. " : ""}{eventMarks(row)}</li>)}</ul>
+          <ul>{briefing.events.map(row => <li key={row.id}><strong>{row.title}</strong> · {row.kind === "timed" ? `${row.start}–${row.end}` : `${row.start_date}–${row.end_date} (end exclusive)`}. Source: {row.source_label}, revision {row.source_revision}. {row.status === "tentative" ? "Tentative. " : ""}{eventFreshness(row)}{row.possible_conflict ? "Possible calendar overlap. " : ""}{eventMarks(row)}</li>)}</ul>
           {briefing.routines && <>
             <h4>Routine occurrences shown: {briefing.routines.length}</h4>
             <p>From your own routines, not calendar events. Only occurrences already recorded by the routine worker are listed; later planned dates are not.</p>
