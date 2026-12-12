@@ -58,7 +58,7 @@ administrator check (4 failures). `test_connector_policy.py`, `test_mvp_leakage_
 
 ## `make check`
 
-See the engineering handoff for the result at the delivered head. At earlier heads the `backend`
+At the implementation commit `1f7b3e8`, the focused test set passed 160 tests. The full Mac `make check` stopped in the backend with 51 failures and 652 errors. Those counts match earlier runs; there was no clean full backend run on that host. At earlier heads the `backend`
 target failed on this Mac in the recovery-set, recovery-staging and calendar-fetch tests
 (`os.O_PATH` is Linux-only); this revision does not touch those modules.
 
@@ -82,4 +82,4 @@ target failed on this Mac in the recovery-set, recovery-staging and calendar-fet
 - The inactive-person denial, the approval policy-version and payload-hash checks and `cancelled`
   blocking a new request have no test (found by an earlier review's mutations).
 - The revised exact head must be re-reviewed before merge (owner decision).
-- Status records (master, register, dashboard) are updated in the A6 step.
+- The master Gate 1 entry, CORE-04 register row and generated dashboard now record branch engineering.

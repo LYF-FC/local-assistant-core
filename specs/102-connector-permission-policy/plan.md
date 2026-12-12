@@ -36,5 +36,5 @@
     effect is sent once; exact effect, replay and audit rollback tests kept. The PostgreSQL gate
     test grants through an administrator (written, not run here).
   - Spec, plan, tasks and convergence are rewritten; `DECISIONS.md` records the owner decision.
-    Master, register, dashboard and other status records are updated in the A6 step.
-- Status records are updated in the A6 step.
+    A6 reconciles the master, register and generated dashboard without changing acceptance.
+- The Gate 1 entry and CORE-04 row carry the scoped branch status.
