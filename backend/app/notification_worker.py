@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity, worker_heartbeats
+from app import identity, policy, worker_heartbeats
 from app import notifications as notes
 from app import queue_eligibility as eligible
 from app import task_reminders as reminders
@@ -124,7 +124,7 @@ def eligibility(db, row, user, granted):
     return None
 
 
-def claim(db, candidate):
+def claim(db, candidate, connector=None):
     """Phase 1: decide the action under locks. Returns (outcome, key) and commits claim state."""
     user, granted = lock_owner(db, candidate.owner_id, candidate.scope_key)
     row = lock_row(db, candidate.id)
@@ -154,18 +154,23 @@ def claim(db, candidate):
         )
         return "unknown", None
     if row.state == "unknown":
+        # A lookup contacts the connector too (spec 102).
+        if connector is not None and not policy.evaluate(
+            db, user.id, connector, "read", row.scope_key
+        ):
+            return "denied", None
         return "reconcile", row
-    policy = reminders.policy_document(db.get(ReminderPreferences, user.id))
-    if not policy["enabled"]:
+    prefs = reminders.policy_document(db.get(ReminderPreferences, user.id))
+    if not prefs["enabled"]:
         if row.reason == "paused":
             return "skipped", None
         # Park once, recording why; the row stays pending (not cancelled) and is selected again
         # only after the owner resumes.
         notes.change(db, row, "deferred", now, reason="paused", next_attempt_at=now)
         return "deferred", None
-    reason = "quiet_hours" if is_quiet(now, policy) else None
+    reason = "quiet_hours" if is_quiet(now, prefs) else None
     if not reason:
-        zone = ZoneInfo(policy["timezone"])
+        zone = ZoneInfo(prefs["timezone"])
         day = now.astimezone(zone).date()
         counted = db.scalars(
             select(NotificationDeliveryEvent.recorded_at).where(
@@ -176,7 +181,7 @@ def claim(db, candidate):
         ).all()
         if (
             sum(identity.aware(at).astimezone(zone).date() == day for at in counted)
-            >= policy["daily_limit"]
+            >= prefs["daily_limit"]
         ):
             reason = "daily_limit"
     if reason:
@@ -186,9 +191,13 @@ def claim(db, candidate):
             "deferred",
             now,
             reason=reason,
-            next_attempt_at=next_allowed(now, policy, next_day=reason == "daily_limit"),
+            next_attempt_at=next_allowed(now, prefs, next_day=reason == "daily_limit"),
         )
         return "deferred", None
+    if connector is not None and not policy.authorize_send(
+        db, user, row.scope_key, connector, [str(row.id), row.recipient_ref]
+    ):
+        return "denied", None
     notes.change(
         db,
         row,
@@ -283,7 +292,7 @@ def reconcile(db, candidate, found, fence):
 
 def process(maker, candidate, channel):
     with maker.begin() as db:
-        action, row = claim(db, candidate)
+        action, row = claim(db, candidate, policy.governed(channel))
         key = str(row.id) if row else None
         recipient = row.recipient_ref if row else None
         # The attempt or reconciliation episode owns the revision its own claim produced.
@@ -318,6 +327,7 @@ def run_once(channel, maker=SessionLocal, limit=100):
         "failed": 0,
         "cancelled": 0,
         "skipped": 0,
+        "denied": 0,
         "errors": 0,
     }
     try:

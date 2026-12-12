@@ -121,6 +121,26 @@ group(
     ],
 )
 group(
+    "/api/v1/policy",
+    [
+        (
+            "POST",
+            f"/{action}",
+            credited(
+                "own-person rows only: another member never sees or revokes them (only an administrator "
+                "may grant or revoke external_send for a designated person), and a missing session "
+                "or bad CSRF token is refused without changing a policy row; no household content is "
+                "stored",
+                "test_connector_policy.py::test_permissions_are_private_to_their_person",
+                "test_connector_policy.py::test_every_route_refuses_a_missing_session_or_bad_csrf_token",
+                "test_connector_policy.py::test_an_ordinary_user_cannot_grant_external_send_to_themselves_or_anyone",
+                "test_connector_policy.py::test_an_ordinary_user_cannot_revoke_someone_elses_send_permission",
+            ),
+        )
+        for action in ("query", "grant", "revoke")
+    ],
+)
+group(
     "/api/v1/context",
     [
         ("GET", "/candidates", swept("context", "listing")),
