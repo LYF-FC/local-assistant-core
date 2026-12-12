@@ -82,3 +82,17 @@ any A4 finding not in that text is **not** known to be addressed.
   auth are unchanged. The audit and capacity fixtures were checked against their parsers by reading; they satisfy them.
 - Level: frontend unit suite 49 files, 1258 tests passed after the change; repository policy check passed. The
   browser cases were not run here and need the Linux host again.
+
+## Correction: hidden-tab browser case waited for a response that cannot exist
+
+- The exact-head run at 1bf9280a had 4 passed, 1 failed, 3 skipped. The failing case ("discards a response that
+  arrives after the tab is hidden") timed out in `page.waitForResponse`; serial mode then skipped the 403-in-flight,
+  non-admin and sign-out cases.
+- Cause, by reading the code: hiding the tab calls `clear`, which aborts the in-flight read. An aborted browser
+  request never yields a response event, so the wait could never resolve. This is a test defect; the product path
+  (abort, then discard by generation and `document.hidden`) is correct and unchanged.
+- Fix: the test now holds the work-status route, hides the tab, releases it, and waits for the route handler to
+  finish (continuing an aborted request is allowed to throw), then runs the same assertions: no stream present and
+  the hidden message still shown. No assertion, parser or product code was weakened or changed.
+- Level: not run. The browser cases need the Linux host; the fix is unverified until the A5 exact-head rerun, which
+  must show all eight cases passed and none skipped.

@@ -332,9 +332,11 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
  });
  test('operations audit report discards a response that arrives after the tab is hidden',async({page})=>{
   await enter(page);await synthetic(page);const region=reportRegion(page),{audit}=reportStreams(page);
-  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/v1/operations/work-status',async route=>{await gate;await route.fallback();});
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});let handled:()=>void=()=>{};const settled=new Promise<void>(r=>{handled=r;});
+  // Hiding aborts the in-flight read, so the browser never reports a response for it: wait for the held route handler to finish, not for a response event.
+  await page.route('**/api/v1/operations/work-status',async route=>{await gate;try{await route.fallback();}catch{/* the aborted request can no longer be continued */}finally{handled();}});
   await reportButton(page,'Generate operations audit report').click();await expect(region.getByRole('status')).toContainText('Generating the operations audit report');await hideTab(page,true);
-  await expect(region.getByRole('status')).toContainText('Operations report hidden');const late=page.waitForResponse(r=>r.url().endsWith('/api/v1/operations/work-status'));release();await late;await page.evaluate(()=>new Promise<void>(r=>setTimeout(r,0)));
+  await expect(region.getByRole('status')).toContainText('Operations report hidden');release();await settled;await page.evaluate(()=>new Promise<void>(r=>setTimeout(r,0)));
   await expect(audit).toHaveCount(0);await expect(region.getByRole('status')).toContainText('Operations report hidden');await hideTab(page,false);
  });
  test('operations audit report clears everything when one read returns 403 while another is in flight',async({page})=>{
