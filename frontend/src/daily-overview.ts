@@ -131,6 +131,12 @@ export function nextActionText(row: NextAction): string {
   const action = { review_task: "Review an overdue task", decide_approval: "Decide a pending approval" }[row.action];
   return `${action}: ${row.source.type.replace("_", " ")} ${row.source.id}.`;
 }
+// Freshness wording for one agenda occurrence; shared by the Daily overview and Home so both say the same thing.
+export function eventFreshness(row: AgendaEvent): string {
+  const state = row.source_state, last = row.stale || (row.availability !== "ready" && row.availability !== "setup_required");
+  const note = state && state !== "available" ? `Source ${state.replace("_", " ")}. ` : "";
+  return (last ? `Last-known event: ${row.availability}, ${row.stale ? "stale" : "unverified"}. ` : "") + note + (last || note ? "" : "Snapshot only; not a live provider check. ");
+}
 export function eventMarks(row: AgendaEvent): string {
   const marks: string[] = [];
   if (row.recurring) marks.push("recurring");

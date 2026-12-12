@@ -15,7 +15,7 @@ const libraries = {
   approval: { key: "approvals", label: "Approval", noun: "approval" },
 } as const;
 
-export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: { session: Session; onUnauthorized: () => void; onOpen: (target: SourceTarget) => void }) {
+export default function RecordSearchPanel({ session, onUnauthorized, onOpen, initialQuery, initialScope }: { session: Session; onUnauthorized: () => void; onOpen: (target: SourceTarget) => void; initialQuery?: string; initialScope?: TaskScope }) {
   const scopes = session.user.scopes.filter((scope): scope is TaskScope => Object.hasOwn(taskScopes, scope));
   const [scope, setScope] = useState<TaskScope>(scopes[0] ?? "household_shared"), [query, setQuery] = useState(""), [data, setData] = useState<SearchResult | null>(null), [source, setSource] = useState<CurrentSource | LibrarySource | null>(null), [workspaces, setWorkspaces] = useState<WorkPage | null>(null), [workspace, setWorkspace] = useState(""), [busy, setBusy] = useState(false), [message, setMessage] = useState("Choose one granted scope and enter keywords."), [until, setUntil] = useState<number | null>(null);
   const pending = useRef<AbortController | null>(null), generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -69,7 +69,9 @@ export default function RecordSearchPanel({ session, onUnauthorized, onOpen }: {
   }
   const membership = session.user.scopes.join("\0");
   useEffect(() => {
-    clear("Choose one granted scope and enter keywords.", true); forgetWorkspaces(); setScope(scopes[0] ?? "household_shared");
+    clear("Choose one granted scope and enter keywords.", true); forgetWorkspaces(); setScope(initialScope && scopes.includes(initialScope) ? initialScope : scopes[0] ?? "household_shared");
+    // Hand-off from Home: prefill only. The person runs the search, so it keeps its own deadline and explicit submit.
+    if (initialQuery && validQuery(initialQuery)) { setQuery(initialQuery); setMessage("Keywords were carried over from Home and have not been searched. Press Search records to run them."); arm(Date.now() + 60000); }
     const hidden = () => { if (document.hidden) { clear("Search hidden. Search again when you return.", true); forgetWorkspaces(); } };
     document.addEventListener("visibilitychange", hidden);
     return () => { ++generation.current; pending.current?.abort(); clearTimeout(timer.current); document.removeEventListener("visibilitychange", hidden); };
