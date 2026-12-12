@@ -13,7 +13,7 @@ Outcome: the Gate 8 sequence — disconnect, stop inference, exhaust capacity, r
 1. Tests only; every unexpected behaviour is recorded as a finding. None is fixed and none is asserted as an unimplemented contract.
 2. Fault injection reuses the Spec 085 harness by import (`OutageDestination`, `calendar_offline`, `stop_answer_service`, `private_source`, `briefing`, `observed`, `fresh`). The only new mechanism is a socket recorder (item 4).
 3. The scenario runs in the fresh-database `ws` fixture, not the shared migrated database. It creates audit rows and sealed filing and reminder history that nobody can delete, and a fresh database also makes every household-wide count this test's alone. The 085 helpers take a scenario tuple, so the module builds one from `ws`.
-4. "No cloud fallback" is probed, not assumed. While the outage is on, `socket.socket.connect` and `connect_ex` are wrapped to record addresses. The assertions: the answer adapter reached for the closed loopback port (a control that the recorder sees it), and no non-loopback address was attempted. This shows only that Python sockets in the test process were not connected to non-loopback addresses. It does not cover other processes, DNS or a real network. The slice brief said this mirrors the Spec 087 suite; 087 is a cross-user leakage sweep and has no egress probe, so the probe is new here.
+4. "No cloud fallback" is probed, not assumed. While the outage is on, `socket.socket.connect` and `connect_ex` are wrapped to record addresses in the test process, and the answer transport child process (`app.local_answer_transport`, which makes the adapter's connection) is started through a shim that logs its connect addresses to a file read back by the test. The assertions: the answer adapter reached for the closed loopback port (a control that the recorder sees it), and no non-loopback address was attempted. This shows only that Python sockets in the test process and in the answer transport child were not connected to non-loopback addresses. It does not cover other processes, DNS or a real network. The slice brief said this mirrors the Spec 087 suite; 087 is a cross-user leakage sweep and has no egress probe, so the probe is new here.
 5. The harness cannot tell "internet down" from "inference down" for the answer path: the answer service is local and the only simulation is a closed loopback port. P1 and P2 therefore use the same stopped answer service. "Internet down, local model still up" is not simulated here (Spec 085 S4 stubs the model on return, the closest existing evidence).
 6. Each phase asserts only behaviour Spec 085 already recorded as today's, so a failure points at a regression or an interaction, not at a new contract.
 
@@ -52,7 +52,7 @@ Carried forward from Spec 085 and re-asserted in this sequence:
 | F7 | `storage_capacity` is always `unknown`. |
 | 085 F8 | A calendar source that exhausted its retries is not retried by the scheduled path. Not re-exercised here; Spec 085 S4 covers it. |
 
-No finding is new in this slice, but the module has not been run against PostgreSQL by its author (see Evidence), so these remain assertions written from Spec 085's recorded behaviour.
+No finding is new in this slice, but the module has not passed against PostgreSQL: one earlier run reported it failed because the recorder did not see the answer transport child, and the fix has not been re-run (see Evidence and convergence.md), so these remain assertions written from Spec 085's recorded behaviour.
 
 ## Not covered
 
