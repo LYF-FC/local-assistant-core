@@ -16,6 +16,10 @@ The owner approved [Butler Code](docs/BUTLER_CODE.md) as a post-MVP workflow for
 
 This is approved planning only: implementation, model selection, benchmarking, human verification and owner acceptance remain pending. It creates no MVP gate, changes no existing delivery/acceptance status and does not reorder other post-MVP commitments. MVP-01 journey delivery remains the active focus; Claude receives no Butler Code implementation assignment. The 155 requirement references and original feature-count cohort are unchanged because this is a named workflow over retained requirements, not another counted requirement or tracker.
 
+### Post-MVP planning — Creative Studio
+
+[Creative Studio](docs/CREATIVE_STUDIO.md) proposes a local, editable media grading workflow. Its first planned capability is adaptive color grading, starting with a separately authorized synthetic round trip after Everyday MVP acceptance. The [scope decision](DECISIONS.md#creative-studio-post-mvp-planning--12-december-2026) covers planning publication only. Release placement remains open. Current MVP gate status, delivery order and the requirements register remain unchanged.
+
 ## 2. What the Everyday MVP requires
 
 The Everyday MVP is the set of **eleven end-to-end gates** in [docs/MVP_ACCEPTANCE.md](docs/MVP_ACCEPTANCE.md), plus the [reusable-installation adoption gate](docs/MVP_ACCEPTANCE.md#reusable-installation-adoption-gate) before any reusable release or private-data adoption. Register IDs MVP-01…05 name five of those outcomes (MVP-01 is the whole-journey composite); the table in section 5 maps every gate to its register IDs. Gates are accepted on their own actual evidence: batch completion is not MVP acceptance, and distant later-stage expansion is not an implicit blocker. Candidate additions and reordering remain owner decisions.
