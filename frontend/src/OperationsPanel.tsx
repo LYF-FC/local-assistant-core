@@ -7,10 +7,10 @@ import WorkerStatusSection from "./WorkerStatusSection";
 import CapacityStatusSection from "./CapacityStatusSection";
 import { jobStates, OperationsError, readOperations, type Snapshot } from "./operations-api";
 
-const labels = {
+export const labels = {
   api: "API request", database: "Database transaction", archive: "Document archive", pdf_parser: "PDF parser", local_answers: "Local answers", workers: "Worker heartbeat / overdue work", storage_capacity: "Disk and NAS headroom", backup_restore: "Backup integrity and independent restore", certificates: "Certificate validity and renewal", independent_observer: "Independent failure observer", remote_hardware: "Remote hardware / NOMAD",
 };
-const stateLabels = { observed: "Observed for this request", configured_unverified: "Configured; availability unverified", disabled: "Disabled by environment", unknown: "Unknown — no observation" };
+export const stateLabels = { observed: "Observed for this request", configured_unverified: "Configured; availability unverified", disabled: "Disabled by environment", unknown: "Unknown — no observation" };
 export default function OperationsPanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState("Reload to inspect current observations.");
   const generation = useRef(0), pending = useRef<AbortController | null>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

@@ -22,6 +22,7 @@ async function login(page: Page) {
     await response;
     cookies = await page.context().cookies();
   }
+  await page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Memory", exact: true }).click();
   await expect(page.getByRole("region", { name: "Memory", exact: true })).toBeVisible();
 }
 function record(page: Page) {
