@@ -5,6 +5,10 @@ set -euo pipefail
 [[ -f "${BUTLER_CI_CA_FILE:-}" ]] || exit 2
 [[ "${NODE_TLS_REJECT_UNAUTHORIZED:-1}" != 0 ]] || exit 2
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Video + trace of every test go to the private recording run folder (shared with test-containers.sh when it called us).
+export BUTLER_RECORDING_LANE="${BUTLER_RECORDING_LANE:-real-stack}"
+# shellcheck source=scripts/recording-env.sh
+. "$ROOT/scripts/recording-env.sh"
 # Chromium M146+ uses the new location; older/existing installations use legacy.
 for BUTLER_NSS_PATH in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
   mkdir -p "$BUTLER_NSS_PATH"
@@ -12,6 +16,7 @@ for BUTLER_NSS_PATH in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
   certutil -A -d "sql:$BUTLER_NSS_PATH" -n ButlerSyntheticCI -t 'C,,' -i "$BUTLER_CI_CA_FILE"
 done
 cleanup() {
+  butler_recording_index
   for BUTLER_NSS_PATH in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
     certutil -D -d "sql:$BUTLER_NSS_PATH" -n ButlerSyntheticCI || true
   done
