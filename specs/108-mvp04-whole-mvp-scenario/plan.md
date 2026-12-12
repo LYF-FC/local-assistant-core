@@ -11,4 +11,4 @@ Tests only; one module, no product change.
 7. **CI**: no workflow change; the existing `pytest -m integration` job collects the module. Collection is checked locally with `--collect-only`.
 8. Findings go to `convergence.md`. Status records are updated in the A6 step.
 
-Risk: the author could not run the module against PostgreSQL; one bridge run on a disposable PostgreSQL failed on the socket recorder (the answer transport runs in a child process), the fix is unrun, and a passing run is still needed. `convergence.md` lists what depends on that.
+Risk: the author could not run the module against PostgreSQL; an earlier bridge run failed on the socket recorder (the answer transport runs in a child process), and a later bridge full-suite run on 7e098f4 was reported passing but is not citable. Mutation checks and an independent repeat are pending. `convergence.md` lists what depends on that.
