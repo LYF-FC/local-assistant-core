@@ -1,0 +1,39 @@
+# Spec 108 convergence
+
+Branch engineering on `codex/muse-spec108-durable`, based on `main` at `aff0535` (which contains `8890007`). Tests and records only.
+
+## Implemented
+
+- `backend/tests/integration/test_mvp04_whole_mvp_scenario.py`: one PostgreSQL integration test, `test_gate_8_whole_mvp_outage_and_recovery_in_order`, covering phases P0 to P4 of `spec.md`, with the Spec 085 fault harness imported, a socket recorder for the no-cloud-fallback probe, and a durable ledger read on fresh unpooled connections.
+- `spec.md`, `plan.md`, `tasks.md`, this file.
+- No production code, migration, grant, frontend, endpoint, audit event or permission change.
+
+## What was tested, at which level
+
+| Check | Level | Result |
+|---|---|---|
+| `ruff format --check` and `ruff check` on the whole backend (inside `make backend`) | static | passed |
+| `pytest --collect-only -m integration` on the new module | collection | 1 test collected |
+| `pytest -m integration` on the new module without the PostgreSQL opt-in | local, no database | 1 skipped. This is a skip, not a pass. |
+| `make policy` (repository policy, CI scope, MVP-01 owner, preflight, cobrain, readiness scripts) | repository | passed |
+| `pytest -m 'not integration'` (the unit part of `make check`) | unit | 3032 passed, 51 failed, 652 errors, all in `test_recovery_set_*`, `test_recovery_staging` and one test in `test_calendar_fetch`. These modules do not import the new files and are unrelated to this change. They were not investigated; this machine runs Python 3.14 while CI uses 3.12, which is one possible cause and has not been confirmed. `make check` as a whole therefore did **not** pass here. |
+| The scenario against disposable PostgreSQL, twice on one head | integration | **not run** (no PostgreSQL, no Docker here) |
+| Foundation CI collection of the module | hosted CI | **not shown**. The workflow runs `pytest -m integration`, which selects the module by its marker; this is read from `ci.yml` and the local collection above, not observed on a CI run. |
+| Frontend part of `make check` (`npm ci`, tests, build) | frontend | not run; nothing in the frontend changed |
+| Browser tests, `scripts/test-containers.sh` | browser | not run; no browser test was added, so nothing needed switching on |
+
+## Remaining
+
+- The first real execution of the scenario is on PostgreSQL. It was written from the behaviour Spec 085 recorded and from reading the helpers, without being run, so these points may need a fix on the first run:
+  - the `ws`-based `world` fixture standing in for the 085 scenario tuple (`ws.db.owner` as the admin session maker);
+  - the P0 `reviewed_unique_source` / healthy-model stub and the `answers.*` audit counts (set of names asserted, one `unavailable` per ask);
+  - the socket recorder seeing the adapter's connection to the closed port (control assertion) with `pytest-socket` active;
+  - the exact numbers `put_calls` (offset by one write attempt in P1, by `MAX_ATTEMPTS` in P3, unchanged in the replay round) and the ledger values.
+- "Run twice on the same head" is not shown. The run must be repeated on the exact head that is merged.
+- Findings F1–F7 and Spec 085 F8 are open owner decisions (stale boolean, work-status not observing calendar sync, no paused state, capacity always unknown, failed filing not resuming, failed filing outside every queue, failed calendar source). None was changed.
+- Not covered: real outages, browser/offline UI, approved jobs and routines, "internet down, local model up", restart proof.
+- Open questions in `spec.md` are unanswered by the owner.
+
+## Not claimed
+
+Integration into `main`, verification, or acceptance of Gate 8. Records outside this folder (project master, feature register, acceptance matrix) are updated in the A6 step.
