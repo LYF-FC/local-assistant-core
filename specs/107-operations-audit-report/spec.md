@@ -40,9 +40,17 @@ much of it is covered, and what it cannot show. Nothing is read until they ask.
   loaded read's `valid_until`). It is cleared on expiry, a hidden tab, sign-out, change of user, CSRF token or scope
   membership, and unmount. In-flight requests are aborted, and a response that still arrives after any of these
   (or after a newer generate) is discarded unread. Nothing is persisted, downloaded or sent.
-- R7. A 401 from any read clears the report and signs out through the existing handler. Any other failure of one
-  read leaves that stream unavailable; failure of all four shows one fixed message and no report. Server error text
-  is never displayed.
+- R7. A 401 from any read clears the report and signs out through the existing handler. A 403, 404 or 410 from any
+  read means access was lost: the whole report is cleared and the fixed access message is shown, including when the
+  other reads succeeded (no half-authorised report is kept), without signing out. Any other failure of one read
+  (including a response the strict parser rejects) leaves that stream unavailable; failure of all four shows one
+  fixed message and no report. Server error text is never displayed. Where a 401 and a 403 arrive together, 401 wins.
+- R8. While the four reads are in flight, the existing status line (`role="status"`) says so in words, the report
+  region carries `aria-busy`, and the action is disabled so it cannot start a second generate. The pending text is
+  replaced by the outcome and never left behind after a discard.
+- R9. Expiry is binding, not only a timer: a report is never put on screen when the earliest of 60 seconds from the
+  start and every loaded read's `valid_until` has already passed when the reads finish; the screen then shows the
+  expired message and no data.
 
 ## Clarifications
 
@@ -59,6 +67,17 @@ much of it is covered, and what it cannot show. Nothing is read until they ask.
    deployment today, because no writer exists (Spec 096).
 5. **Parallel reads.** The four requests are issued together and share one abort signal. Existing sections keep their
    own state; the report does not read from them.
+
+6. **Review correction (A4 report).** The independent A4 report for head `68a0d53` was not available to this
+   correction; the task text named the points, and they are taken as listed: binding 60-second expiry, missing and
+   stale streams, all reads failing, zero requests for a session without `technical_admin`, a 403 scope loss and a
+   sign-out while a read is in flight, accessible pending status, deterministic synthetic browser fixtures including
+   capacity, proof that the container lane selects the cases, and corrected test claims. R7 (403 handling), R8 and R9
+   were added or tightened for these; no read, route, field or authority changed.
+7. **403 versus partial.** The first version treated a 403 like any other failure and kept the other three streams
+   on screen. That showed data the session had just lost the right to read, so a 403, 404 or 410 now clears all.
+8. **Non-administrators.** A session without `technical_admin` has no Operations navigation, so the report never
+   renders and no operations request is made; the component also refuses before any request if it were rendered.
 
 ## Out of scope
 

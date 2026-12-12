@@ -1,56 +1,74 @@
 # Convergence
 
-Cross-check of spec.md, plan.md and tasks.md against the code, on main `8890007`. Branch engineering; synthetic data
-only. Nothing here is merged, independently reviewed or accepted.
+Cross-check of spec.md, plan.md and tasks.md against the code, on head `68a0d53` plus the review-correction commit.
+Branch engineering; synthetic data only. Nothing here is merged, independently re-reviewed or accepted.
+
+## What this correction answers
+
+The independent A4 report was not available to this correction. The points below come from the task text only, so
+any A4 finding not in that text is **not** known to be addressed.
+
+| Point | Where | State |
+| --- | --- | --- |
+| Binding 60-second expiry | `runReport` returns `expired` when `now >= expires_at` (R9); timer kept | Unit tested (at the limit, after it, earliest read limit); browser case with `page.clock` written, not run |
+| Missing and stale streams | unavailable stream stays empty; stale capacity is partial | Unit tested; browser fixtures written, not run |
+| All reads failing | `unavailable` outcome, fixed text, no report | Unit tested; browser case written, not run |
+| Non-technical admin, zero requests | component refuses before any request; no navigation for the peer account | Browser case with a request listener written, not run. No unit or component render test: the repo has no component test tooling |
+| 403 scope loss | 403/404/410 from any read clears the whole report (R7); previously the other streams stayed visible | Unit tested; browser case (403 while another read is held) written, not run |
+| Sign-out while a read is in flight | abort on session change; late response discarded; a 401 signs out | Unit tested through abort and `current()`; browser case with real logout written, not run |
+| Accessible pending status | status text, `aria-busy`, disabled action (R8) | Browser assertions written, not run. Not checked with a screen reader |
+| Deterministic fixtures incl. capacity | three streams built from the real response with fixed counts, queue states, capacity bytes; no fixed sleep | Written, not run |
+| Container lane selects the case | static test `operations-report-lane.test.ts` | Run and passing; it reads files, it does not run a browser |
+| Test claims | see "Corrections to earlier claims" | Done |
 
 ## Implemented
 
-- R1, R2: `OperationsReportSection` in the Operations panel, rendered only with `technical_admin`; **Generate
-  operations audit report** (**Refresh** once shown) reads `audit-summary` 24h, `audit-summary` 7d, `work-status`
-  and `capacity-status` through the existing `readAuditSummary`, `readWorkStatus` and `readCapacityStatus`. No
+- R1, R2: unchanged. Same four reads through `readAuditSummary`, `readWorkStatus`, `readCapacityStatus`; no
   backend, route, migration, grant or audit mapping changed.
-- R3, R4: per-stream observation time, coverage (complete for what the read covers, partial, unavailable) and
-  limit text (combined access-change category, no particular-error breakdown, overlapping windows not combined,
-  queue states without counts, a latest capacity sample is not a trend).
-- R5: `composeReport` keeps only totals, access changes and denied access per window; no actor id, event detail or
-  derived count.
-- R6, R7: same generation counter, abort, 60-second timer, hidden-tab and user/CSRF/scope-membership clearing as
-  the sibling sections; a late response is dropped unread; 401 signs out; one failed read leaves its stream
-  unavailable; four failures show one fixed message.
-- Deviation from the sibling pattern: none intended. Differences are that the section issues four reads and takes
-  the earliest `valid_until`.
+- R3–R5: unchanged composition (`composeReport`).
+- R6, R9: `runReport` in `operations-report.ts` decides discard, expiry and failure; the component only maps outcomes.
+- R7: 401 signs out; 403/404/410 clears all and shows the access message without signing out; other failures leave
+  one stream unavailable; all four failing shows one fixed message.
+- R8: pending text in the existing status line, `aria-busy`, disabled action.
 
 ## Tested, by level
 
-- Unit (vitest, run): the whole frontend suite passed (48 files, 1249 tests). New `operations-report.test.ts`
-  (5 tests): coverage rules for audit, work and capacity, windows kept separate and uncombined, failed window or
-  read shown unavailable and empty, no identifier keys, capacity shape without a trend field, expiry as the earliest
-  limit. These tests were not mutation-checked.
-- Frontend build (`tsc -b && vite build`): passed. It does not cover `e2e/`.
-- Backend (`pytest -m 'not integration'`, run): 3032 passed, 51 failed, 652 errors, the same counts as earlier
-  slices on this host (recovery-set fixtures fail to generate their set). This slice changes no backend file, so
-  these are not from it, but the backend step of `make check` therefore does **not** pass here and stops the target.
-  ruff check and format passed. `make frontend` and `make policy` were run on their own and passed.
-- Browser (Playwright, real stack): case "operations audit report is explicit, shows coverage and limits per
-  stream, and discards stale responses" written in `frontend/e2e/calendars.spec.ts` (nothing before the click,
-  four POSTs with windows, coverage and limit copy, failed 7d window, failed capacity read, response discarded
-  after hiding, keyboard Enter, no horizontal overflow at 320 px). It sits in the `operations overview` group that
-  `scripts/test-containers.sh` runs through `BUTLER_CALENDAR_BROWSER_TESTS=1`, so no script change was needed.
-  **Not run here**, and not type-checked (the attempt needed approval that was not available). Its selectors and
-  expected copy are unverified against a running page.
-- Not exercised: a session without `technical_admin` (the finance-peer case never shows the panel, and the browser
-  case does not assert zero requests for it); scope loss or sign-out while a read is in flight (only the hidden-tab
-  path is covered in the browser; the shared clearing code is the same); the narrow-viewport layout was checked
-  only by an overflow assertion, not by sight.
-- PostgreSQL operations authorization tests: **not run** (no disposable PostgreSQL here). They are unchanged and
-  cover each read.
+- Unit (vitest, run): `make frontend` passed, 49 files, 1258 tests (earlier head: 1249 in 48 files). In
+  `operations-report.test.ts` 7 tests were added for `runReport`; `operations-report-lane.test.ts` has 2. None were
+  mutation-checked (no deliberately broken variant was run against them).
+- Frontend build (`tsc -b && vite build`): passed, under Node 22.23.5 (the package asks for Node 26; npm warned).
+  It does not type-check `e2e/`.
+- Browser (Playwright, real stack): eight cases in `frontend/e2e/calendars.spec.ts`, inside the `operations overview`
+  serial group that `scripts/test-containers.sh` enables through `BUTLER_CALENDAR_BROWSER_TESTS=1`. **Not run, and
+  not type-checked**: running Playwright needed an approval that was not available, so its list mode did not run
+  either. Selectors, expected copy, route precedence (`route.fallback` to the fixture) and `page.clock` behaviour are
+  unverified against a running page. One new risk: the sign-out case revokes the cached administrator session, so it
+  clears the cached cookies and the next case signs in again (one extra login).
+- Lane selection: proved statically only (see above). The container script is unchanged.
+- Backend (`make check`, run): ruff check and format passed. `pytest -m 'not integration'`: 3032 passed, 51 failed,
+  652 errors, the same counts as on the previous head (recovery-set fixtures fail to generate their set, and
+  `test_calendar_fetch` has a failure); this correction changes no backend file. The backend step therefore does
+  **not** pass on this host and `make check` stops there. `make frontend` and `make policy` were run on their own and
+  passed.
+- PostgreSQL operations authorization tests: **not run** (no disposable PostgreSQL here). Unchanged.
+
+## Corrections to earlier claims
+
+- The earlier convergence said the browser case checked "a session without `technical_admin`" only in passing and
+  "scope loss or sign-out in flight" not at all; those now have written cases, still unrun.
+- The earlier case asserted real-stack values (capacity "Unavailable", "Observed 20"). Those depended on what the
+  stack had recorded and are replaced by fixtures.
+- The earlier case's fixed 500 ms wait after hiding could pass before the late response arrived; it now waits for
+  the held response.
+- The earlier statement that the whole frontend suite was 48 files, 1249 tests is superseded by 49 files, 1258.
 
 ## Remaining
 
-- Run the browser case, the PostgreSQL operations tests and `make check` on a host where they work, and record the
-  exact head.
-- Open questions in spec.md are unanswered by the owner: whether an on-demand report counts toward OPS-10, whether
+- Run the eight browser cases, the PostgreSQL operations tests and the full backend suite on a host where they work,
+  and record the exact head.
+- Obtain the A4 report text and check it against the table above.
+- Open questions in spec.md are unanswered by the owner (whether an on-demand report counts toward OPS-10, whether
   four audit events per generate are acceptable, the "Unavailable" wording for an unsampled capacity stream, and
-  periodic reports, history (migration 0050), scheduling, delivery and retention (any migration or grant awaits owner approval).
-- No periodic or scheduled reporting, no history, no trend, and no Gate 10 acceptance. Status records are updated in
-  the A6 step.
+  periodic reports, history, scheduling, delivery and retention; any migration or grant awaits owner approval).
+- No periodic or scheduled reporting, no history, no trend, no Gate 10 acceptance. Status records are updated in the
+  A6 step.

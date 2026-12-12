@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "./api";
-import { OperationsError, readAuditSummary, readCapacityStatus, readWorkStatus, type CapacityRow, type WorkState } from "./operations-api";
-import { composeReport, type AuditWindowPart, type Coverage, type Counts, type Read, type Report } from "./operations-report";
+import { readAuditSummary, readCapacityStatus, readWorkStatus, type CapacityRow, type WorkState } from "./operations-api";
+import { runReport, type AuditWindowPart, type Coverage, type Counts, type Report } from "./operations-report";
+const ACCESS = "Operations access is no longer available. Refresh your session.";
+const PENDING = "Generating the operations audit report. Four reads are in progress; nothing is shown until they finish.";
 
 const IDLE = "Generate the report to compose the audit, overdue work and capacity observations. Nothing is read until you ask.";
 const EXPIRED = "Operations report expired. Generate it again explicitly.";
@@ -21,7 +23,6 @@ function AuditWindowItem({ part }: { part: AuditWindowPart }) {
   if (part.state === "unavailable") return <li><strong>{windowLabels[part.window]}</strong>: unavailable. No count is inferred.</li>;
   return <li><strong>{windowLabels[part.window]}</strong> (observed {part.checked_at}, window {part.window_start} to {part.window_end}): all counted events {counts(part.totals)}; access changes {counts(part.access_change)}; denied or rate-limited access {counts(part.denied_access)}.</li>;
 }
-function read<T>(s: PromiseSettledResult<T>): Read<T> { return s.status === "fulfilled" ? { ok: true, value: s.value } : { ok: false }; }
 export default function OperationsReportSection({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
   const [report, setReport] = useState<Report | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState(IDLE);
   const generation = useRef(0), pending = useRef<AbortController | null>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -31,19 +32,19 @@ export default function OperationsReportSection({ session, onUnauthorized }: { s
     clear("");
     if (document.hidden || !session.user.scopes.includes("technical_admin")) { clear("Operations report unavailable while hidden or ungranted."); return; }
     const controller = new AbortController(), id = ++generation.current, started = Date.now(), signal = controller.signal;
-    pending.current = controller; setBusy(true);
+    pending.current = controller; setBusy(true); setMessage(PENDING);
     timer.current = setTimeout(() => clear(EXPIRED), 60000);
     try {
-      const settled = await Promise.allSettled([readAuditSummary(session, "24h", signal), readAuditSummary(session, "7d", signal), readWorkStatus(session, signal), readCapacityStatus(session, signal)]);
       // A response that arrives after scope loss, sign-out, hiding or a newer request is discarded unread.
-      if (signal.aborted || id !== generation.current || document.hidden) return;
-      if (settled.some(s => s.status === "rejected" && s.reason instanceof OperationsError && s.reason.status === 401)) { clear("Operations access is no longer available. Refresh your session."); onUnauthorized(); return; }
-      if (settled.every(s => s.status === "rejected")) { clear(UNAVAILABLE); return; }
-      const value = composeReport({ audit24h: read(settled[0]), audit7d: read(settled[1]), work: read(settled[2]), capacity: read(settled[3]) }, started);
-      if (Date.now() >= value.expires_at) { clear(EXPIRED); return; }
+      const outcome = await runReport({ audit: w => readAuditSummary(session, w, signal), work: () => readWorkStatus(session, signal), capacity: () => readCapacityStatus(session, signal) }, started, signal, () => id === generation.current && !document.hidden);
+      if (outcome.kind === "discarded") return;
+      if (outcome.kind === "unauthorized") { clear(ACCESS); onUnauthorized(); return; }
+      if (outcome.kind === "access_lost") { clear(ACCESS); return; }
+      if (outcome.kind === "unavailable") { clear(UNAVAILABLE); return; }
+      if (outcome.kind === "expired") { clear(EXPIRED); return; }
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => clear(EXPIRED), value.expires_at - Date.now());
-      setReport(value); setMessage("Operations report generated. Each stream shows its own coverage; partial or unavailable is not healthy.");
+      timer.current = setTimeout(() => clear(EXPIRED), Math.max(0, outcome.report.expires_at - Date.now()));
+      setReport(outcome.report); setMessage("Operations report generated. Each stream shows its own coverage; partial or unavailable is not healthy.");
     } catch {
       if (signal.aborted || id !== generation.current) return;
       clear(UNAVAILABLE);
@@ -57,7 +58,7 @@ export default function OperationsReportSection({ session, onUnauthorized }: { s
     return () => { cancel(); document.removeEventListener("visibilitychange", hidden); };
   }, [session.user.id, session.csrfToken, membership]);
   if (!session.user.scopes.includes("technical_admin")) return null;
-  return <section aria-label="Operations audit report" className="memory-detail">
+  return <section aria-label="Operations audit report" aria-busy={busy} className="memory-detail">
     <h3>Operations audit report (on demand)</h3>
     <p>Composes the existing audit summary (24 hours and 7 days), overdue and stalled queue states and the latest capacity samples into one view. It is generated only when you ask, kept only on this screen, and cleared within 60 seconds, on a hidden tab, sign-out or loss of access. It is not a scheduled or periodic report and is not sent anywhere. Each generate makes four reads, and each read is recorded in the audit log.</p>
     <button disabled={busy} onClick={() => void generate()}>{report ? "Refresh operations audit report" : "Generate operations audit report"}</button>
