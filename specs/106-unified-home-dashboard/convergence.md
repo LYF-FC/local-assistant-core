@@ -17,7 +17,7 @@ Cross-check of spec.md, plan.md and tasks.md against the code. Based on main `3b
   it does not run the search.
 - Refactors: `eventFreshness` moved from `DailyOverviewPanel` into `daily-overview.ts` (same text); `labels` and
   `stateLabels` exported from `OperationsPanel.tsx`; small widget styles in `styles.css`.
-- Six existing browser specs that waited for the Memory region after sign-in now click Memory first.
+- Seven existing browser specs that waited for the Memory region after sign-in now click Memory first.
 - Not done: R13's native-keyboard and narrow-width behaviour rely on native buttons/inputs and the shared grid; no
   assistive-technology or keyboard walkthrough was performed.
 
