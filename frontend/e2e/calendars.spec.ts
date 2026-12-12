@@ -268,6 +268,34 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
   await expect(region.getByRole('status')).toContainText('Capacity status hidden');await expect(list).toHaveCount(0);
  });
+ test('operations audit report is explicit, shows coverage and limits per stream, and discards stale responses',async({page})=>{
+  await enter(page);const region=panel(page).getByRole('region',{name:'Operations audit report',exact:true}),generate=region.getByRole('button',{name:'Generate operations audit report',exact:true});
+  const seen:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/api/v1/operations/'))seen.push(r.url().split('/api/v1/operations/')[1]+(r.url().endsWith('audit-summary')?':'+JSON.parse(r.postData()||'{}').window:''));});
+  await expect(region.getByRole('region',{name:'Report audit stream',exact:true})).toHaveCount(0);expect(seen).toEqual([]);
+  await generate.click();await expect(region.getByRole('status')).toContainText('Operations report generated');
+  expect([...seen].sort()).toEqual(['audit-summary:24h','audit-summary:7d','capacity-status','work-status']);
+  const audit=region.getByRole('region',{name:'Report audit stream',exact:true}),work=region.getByRole('region',{name:'Report work stream',exact:true}),capacity=region.getByRole('region',{name:'Report capacity stream',exact:true});
+  await expect(audit).toContainText('Coverage: Complete for what this read covers');await expect(audit.getByRole('list',{name:'Report audit windows',exact:true})).toContainText('Last 24 hours');await expect(audit).toContainText('Last 7 days');await expect(audit).toContainText('particular errors are not distinguished');await expect(audit).toContainText('not separated');
+  await expect(work).toContainText('Coverage: Partial');await expect(work).toContainText('Calendar sync: not observed by this read');await expect(work).toContainText('Observed 20');
+  await expect(capacity).toContainText('Coverage: Unavailable');await expect(capacity).toContainText('Database storage: not observed; no sample recorded');await expect(capacity).toContainText('not a trend');
+  await expect(region).not.toContainText('actor_id');await expect(region.getByRole('button',{name:'Refresh operations audit report',exact:true})).toBeVisible();
+  // A failed 7-day read leaves that window unavailable and the stream partial, never zero.
+  await page.route('**/api/v1/operations/audit-summary',async route=>{if(JSON.parse(route.request().postData()||'{}').window==='7d')await route.fulfill({status:503,body:'Synthetic private trace'});else await route.continue();});
+  await region.getByRole('button',{name:'Refresh operations audit report',exact:true}).click();await expect(audit).toContainText('Coverage: Partial');await expect(audit).toContainText('Last 7 days: unavailable. No count is inferred.');await expect(region).not.toContainText('Synthetic private trace');
+  // Capacity read failure: that stream is unavailable and no sample is shown.
+  await page.unroute('**/api/v1/operations/audit-summary');await page.route('**/api/v1/operations/capacity-status',route=>route.fulfill({status:503,body:'Synthetic private trace'}));
+  await region.getByRole('button',{name:'Refresh operations audit report',exact:true}).click();await expect(capacity).toContainText('Unavailable. No capacity is inferred.');await expect(capacity.getByRole('list')).toHaveCount(0);await page.unroute('**/api/v1/operations/capacity-status');
+  // A response that arrives after the tab is hidden is discarded unread.
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});
+  await page.route('**/api/v1/operations/work-status',async route=>{await gate;await route.continue();});
+  await region.getByRole('button',{name:'Refresh operations audit report',exact:true}).click();
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+  await expect(region.getByRole('status')).toContainText('Operations report hidden');release();await page.waitForTimeout(500);await expect(audit).toHaveCount(0);await expect(region.getByRole('status')).toContainText('Operations report hidden');
+  await page.unroute('**/api/v1/operations/work-status');await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:false}));
+  // Keyboard and narrow viewport: operable by keyboard with no horizontal scrolling.
+  await page.setViewportSize({width:320,height:640});await generate.focus();await page.keyboard.press('Enter');await expect(audit).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+ });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);
   await page.route('**/api/v1/operations/read',async route=>{const response=await route.fetch(),body=await response.json();body.actor_id='99999999-9999-4999-8999-999999999999';await route.fulfill({json:body});});await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(overviewStatus(page)).toContainText('unavailable or invalid');await expect(panel(page).getByRole('region',{name:'Service observations',exact:true})).toHaveCount(0);await page.unroute('**/api/v1/operations/read');
