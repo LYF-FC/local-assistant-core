@@ -72,3 +72,13 @@ any A4 finding not in that text is **not** known to be addressed.
   periodic reports, history, scheduling, delivery and retention; any migration or grant awaits owner approval).
 - No periodic or scheduled reporting, no history, no trend, no Gate 10 acceptance. Status records are updated in the
   A6 step.
+
+## Correction: browser fixture rejected by the strict parser
+
+- The first run on a disposable Linux host reached Playwright; the first report case failed and seven were skipped.
+  The work-status fixture set reminders to `stalled`, which `parseWorkStatus` rejects by design (reminders have no
+  stalled state), so the work stream was unavailable. The fixture now sets approved jobs `stalled` and reminders
+  `overdue`, and the paired expectation reads "Approved jobs: stalled" and "Reminders: overdue". Parser and product
+  auth are unchanged. The audit and capacity fixtures were checked against their parsers by reading; they satisfy them.
+- Level: frontend unit suite 49 files, 1258 tests passed after the change; repository policy check passed. The
+  browser cases were not run here and need the Linux host again.
