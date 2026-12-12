@@ -7,6 +7,7 @@ async function open(page: Page) {
   let csrf: string;
   if (cookies) { await page.context().addCookies(cookies); const response = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/session") && r.request().method() === "POST"); await page.goto("/"); csrf = (await (await response).json()).csrf_token; }
   else { await page.goto("/"); await page.getByLabel("Username", { exact: true }).fill("browser-discovery-review"); await page.getByLabel("Password", { exact: true }).fill("synthetic-browser-password-only-0123456789"); const response = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/login")); await page.getByRole("button", { name: "Sign in", exact: true }).click(); csrf = (await (await response).json()).csrf_token; cookies = await page.context().cookies(); }
+  await page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Memory", exact: true }).click();
   await expect(page.getByRole("region", { name: "Memory", exact: true })).toBeVisible();
   if (!seeded) {
     ideaId = await page.evaluate(async csrf => {
