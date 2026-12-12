@@ -220,8 +220,8 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 
 ### Gate 8 — Offline and model failure (MVP-04)
 - **Delivered (subset):** deterministic local tasks, reminders, documents and records that do not depend on inference (specs 046–048).
-- **Testing evidence:** subsets only; no whole-scenario test exists.
-- **Branch engineering (spec 108, not merged):** Adds one scripted synthetic test of the Gate 8 sequence (disconnect, stop inference, exhaust capacity, restore) that counts durable effects and probes for non-loopback connects. It simulates every outage, it has not yet passed against PostgreSQL, and it leaves browser, approved-job and real-outage cases uncovered. Synthetic evidence only; PostgreSQL, browser and hosted CI results are not part of this record (see the pull request checks once opened); no status, gate, verification or acceptance change ([specification](specs/108-mvp04-whole-mvp-scenario/spec.md)).
+- **Testing evidence on main:** scoped deterministic subsets. Spec 108 adds a separate synthetic scenario on its delivery branch.
+- **Branch engineering (spec 108, not merged):** A scripted PostgreSQL scenario simulates disconnection, inference failure, capacity exhaustion and recovery. It counts durable effects and observes Python sockets in the test and answer transport processes. Disposable PostgreSQL passed on the earlier branch candidate. Validation of the revised candidate, live outage rehearsal, browser evidence and owner acceptance remain open ([specification](specs/108-mvp04-whole-mvp-scenario/spec.md)).
 - **Outstanding:** internet-disconnect and inference-stopped scenarios end to end, queued external work, capacity-exhaustion behavior of filing.
 - **Blockers:** depends on Gates 5 and 7 for queued external work. **Next:** whole-MVP acceptance tests (not scheduled; section 7).
 
