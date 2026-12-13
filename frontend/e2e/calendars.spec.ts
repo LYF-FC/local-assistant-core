@@ -268,6 +268,104 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
   await expect(region.getByRole('status')).toContainText('Capacity status hidden');await expect(list).toHaveCount(0);
  });
+ // Spec 107 report cases. Every stream is a synthetic fixture built from the real response (so identity and
+ // timestamps stay valid) with fixed counts, states and bytes; nothing below depends on what the stack has recorded.
+ const reportRegion=(page:Page)=>panel(page).getByRole('region',{name:'Operations audit report',exact:true});
+ const reportButton=(page:Page,name:string)=>reportRegion(page).getByRole('button',{name,exact:true});
+ const reportStreams=(page:Page)=>({audit:reportRegion(page).getByRole('region',{name:'Report audit stream',exact:true}),work:reportRegion(page).getByRole('region',{name:'Report work stream',exact:true}),capacity:reportRegion(page).getByRole('region',{name:'Report capacity stream',exact:true})});
+ type Fixed=Record<string,unknown>&{window?:string,queues?:{state:string}[],categories:{key?:string,success?:number,denied?:number,other?:number,state?:string}[],totals?:object};
+ const synthetic=async(page:Page,only:{audit?:boolean,work?:boolean,capacity?:'sampled'|'unsampled'}={audit:true,work:true,capacity:'sampled'})=>{
+  if(only.audit)await page.route('**/api/v1/operations/audit-summary',async route=>{const real=await route.fetch(),v=await real.json() as Fixed,n=v.window==='24h'?2:9;for(const c of v.categories){c.success=0;c.denied=0;c.other=0;}v.categories[1].denied=n+1;v.categories[2].success=n;v.totals={success:n,denied:n+1,other:0};await route.fulfill({json:v});});
+  if(only.work)await page.route('**/api/v1/operations/work-status',async route=>{const real=await route.fetch(),v=await real.json() as Fixed;v.queues![0].state='stalled';v.queues![1].state='overdue';v.queues![2].state='none_observed';v.queues![3].state='none_observed';await route.fulfill({json:v});});
+  if(only.capacity)await page.route('**/api/v1/operations/capacity-status',async route=>{const real=await route.fetch(),v=await real.json(),at=(s:number)=>new Date(Date.parse(v.checked_at)-s*1000).toISOString();v.categories=only.capacity==='sampled'?[{key:'database_storage',state:'observed',recorded_at:at(20),value_bytes:4096,age_seconds:20},{key:'disk_headroom',state:'stale',recorded_at:at(172800),value_bytes:1024,age_seconds:172800}]:[{key:'database_storage',state:'not_observed',recorded_at:null,value_bytes:null,age_seconds:null},{key:'disk_headroom',state:'not_observed',recorded_at:null,value_bytes:null,age_seconds:null}];await route.fulfill({json:v});});
+ };
+ const unroute=async(page:Page)=>{for(const name of ['audit-summary','work-status','capacity-status'])await page.unroute(`**/api/v1/operations/${name}`);};
+ const hideTab=(page:Page,hidden:boolean)=>page.evaluate(h=>{Object.defineProperty(document,'hidden',{configurable:true,value:h});if(h)document.dispatchEvent(new Event('visibilitychange'));},hidden);
+ test('operations audit report is explicit, makes exactly four reads and shows fixed counts, states and limits',async({page})=>{
+  await enter(page);await synthetic(page);const region=reportRegion(page),{audit,work,capacity}=reportStreams(page);
+  const seen:string[]=[];page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/api/v1/operations/'))seen.push(r.url().split('/api/v1/operations/')[1]+(r.url().endsWith('audit-summary')?':'+JSON.parse(r.postData()||'{}').window:''));});
+  await expect(audit).toHaveCount(0);await expect(region.getByRole('status')).toContainText('Nothing is read until you ask');expect(seen).toEqual([]);
+  // Pending is announced to assistive technology and the control cannot be activated twice.
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/v1/operations/capacity-status',async route=>{await gate;await route.fallback();});
+  await reportButton(page,'Generate operations audit report').click();
+  await expect(region.getByRole('status')).toContainText('Generating the operations audit report. Four reads are in progress');await expect(region).toHaveAttribute('aria-busy','true');await expect(reportButton(page,'Generate operations audit report')).toBeDisabled();await expect(audit).toHaveCount(0);
+  release();await expect(region.getByRole('status')).toContainText('Operations report generated');await expect(region).toHaveAttribute('aria-busy','false');
+  expect([...seen].sort()).toEqual(['audit-summary:24h','audit-summary:7d','capacity-status','work-status']);
+  const windows=audit.getByRole('list',{name:'Report audit windows',exact:true});
+  await expect(audit).toContainText('Coverage: Complete for what this read covers');
+  await expect(windows).toContainText('all counted events 2 succeeded, 3 denied, 0 other outcome; access changes 2 succeeded, 0 denied, 0 other outcome; denied or rate-limited access 0 succeeded, 3 denied, 0 other outcome');
+  await expect(windows).toContainText('all counted events 9 succeeded, 10 denied, 0 other outcome; access changes 9 succeeded, 0 denied, 0 other outcome; denied or rate-limited access 0 succeeded, 10 denied, 0 other outcome');
+  await expect(audit).toContainText('particular errors are not distinguished');await expect(audit).toContainText('not separated');await expect(audit).toContainText('are not added or compared');
+  const states=work.getByRole('list',{name:'Report queue states',exact:true});
+  await expect(work).toContainText('Coverage: Partial');await expect(states).toContainText('Approved jobs: stalled');await expect(states).toContainText('Reminders: overdue');await expect(states).toContainText('Notifications: none observed');await expect(work).toContainText('Calendar sync: not observed by this read');await expect(work).toContainText('no counts or ages');
+  const samples=capacity.getByRole('list',{name:'Report capacity samples',exact:true});
+  await expect(capacity).toContainText('Coverage: Partial');await expect(samples).toContainText('Database storage: latest sample observed, 4096 recorded bytes');await expect(samples).toContainText('Disk headroom: latest sample stale, 1024 recorded bytes');await expect(capacity).toContainText('not a trend');
+  await expect(region).not.toContainText('actor_id');await expect(reportButton(page,'Refresh operations audit report')).toBeVisible();
+  // Nothing recorded at all is Unavailable, not zero and not healthy.
+  await page.unroute('**/api/v1/operations/capacity-status');await synthetic(page,{capacity:'unsampled'});
+  await reportButton(page,'Refresh operations audit report').click();await expect(capacity).toContainText('Coverage: Unavailable');await expect(capacity).toContainText('Database storage: not observed; no sample recorded');await expect(capacity).toContainText('Disk headroom: not observed; no sample recorded');
+  // Keyboard and narrow viewport: operable by keyboard with no horizontal scrolling.
+  await page.setViewportSize({width:320,height:640});await reportButton(page,'Refresh operations audit report').focus();await page.keyboard.press('Enter');await expect(region.getByRole('status')).toContainText('Operations report generated');await expect(audit).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+ });
+ test('operations audit report shows a missing stream as unavailable and never as zero',async({page})=>{
+  await enter(page);await synthetic(page);const region=reportRegion(page),{audit,work,capacity}=reportStreams(page);
+  await reportButton(page,'Generate operations audit report').click();await expect(audit).toBeVisible();
+  // A failed 7-day read leaves that window unavailable and the stream partial.
+  await page.unroute('**/api/v1/operations/audit-summary');await synthetic(page,{audit:true});await page.route('**/api/v1/operations/audit-summary',async route=>{if(JSON.parse(route.request().postData()||'{}').window==='7d')await route.fulfill({status:503,body:'Synthetic private trace'});else await route.fallback();});
+  await reportButton(page,'Refresh operations audit report').click();await expect(audit).toContainText('Coverage: Partial');await expect(audit).toContainText('Last 7 days: unavailable. No count is inferred.');await expect(audit).toContainText('Last 24 hours');await expect(region).not.toContainText('Synthetic private trace');
+  // A failed work read and a failed capacity read are each unavailable and show no rows.
+  await unroute(page);await synthetic(page,{audit:true});await page.route('**/api/v1/operations/work-status',route=>route.fulfill({status:503,body:'Synthetic private trace'}));await page.route('**/api/v1/operations/capacity-status',route=>route.fulfill({status:503,body:'Synthetic private trace'}));
+  await reportButton(page,'Refresh operations audit report').click();await expect(work).toContainText('Unavailable. No queue state is inferred.');await expect(capacity).toContainText('Unavailable. No capacity is inferred.');await expect(work.getByRole('list')).toHaveCount(0);await expect(capacity.getByRole('list')).toHaveCount(0);await expect(audit).toContainText('Coverage: Complete for what this read covers');await expect(region).not.toContainText('Synthetic private trace');
+ });
+ test('operations audit report shows one fixed message and no report when all four reads fail',async({page})=>{
+  await enter(page);const region=reportRegion(page);
+  for(const name of ['audit-summary','work-status','capacity-status'])await page.route(`**/api/v1/operations/${name}`,route=>route.fulfill({status:503,body:'Synthetic private trace'}));
+  await reportButton(page,'Generate operations audit report').click();await expect(region.getByRole('status')).toContainText('Operations report unavailable. Generate it again explicitly; nothing is inferred.');
+  await expect(reportStreams(page).audit).toHaveCount(0);await expect(reportStreams(page).work).toHaveCount(0);await expect(reportStreams(page).capacity).toHaveCount(0);await expect(region).not.toContainText('Synthetic private trace');await expect(reportButton(page,'Generate operations audit report')).toBeEnabled();
+ });
+ test('operations audit report expires after sixty seconds and is cleared',async({page})=>{
+  await page.clock.install();await enter(page);await synthetic(page);const region=reportRegion(page),{audit}=reportStreams(page);
+  await reportButton(page,'Generate operations audit report').click();await expect(audit).toBeVisible();
+  await page.clock.fastForward(30000);await expect(audit).toBeVisible();
+  await page.clock.fastForward(31000);await expect(region.getByRole('status')).toContainText('Operations report expired. Generate it again explicitly.');await expect(audit).toHaveCount(0);await expect(reportButton(page,'Generate operations audit report')).toBeVisible();
+ });
+ test('operations audit report discards a response that arrives after the tab is hidden',async({page})=>{
+  await enter(page);await synthetic(page);const region=reportRegion(page),{audit}=reportStreams(page);
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});let handled:()=>void=()=>{};const settled=new Promise<void>(r=>{handled=r;});
+  // Hiding aborts the in-flight read, so the browser never reports a response for it: wait for the held route handler to finish, not for a response event.
+  await page.route('**/api/v1/operations/work-status',async route=>{await gate;try{await route.fallback();}catch{/* the aborted request can no longer be continued */}finally{handled();}});
+  await reportButton(page,'Generate operations audit report').click();await expect(region.getByRole('status')).toContainText('Generating the operations audit report');await hideTab(page,true);
+  await expect(region.getByRole('status')).toContainText('Operations report hidden');release();await settled;await page.evaluate(()=>new Promise<void>(r=>setTimeout(r,0)));
+  await expect(audit).toHaveCount(0);await expect(region.getByRole('status')).toContainText('Operations report hidden');await hideTab(page,false);
+ });
+ test('operations audit report clears everything when one read returns 403 while another is in flight',async({page})=>{
+  await enter(page);await synthetic(page);const region=reportRegion(page);
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/v1/operations/work-status',async route=>{await gate;await route.fulfill({status:403,body:'Synthetic private denial'});});
+  await reportButton(page,'Generate operations audit report').click();await expect(region.getByRole('status')).toContainText('Generating the operations audit report');release();
+  await expect(region.getByRole('status')).toContainText('Operations access is no longer available');await expect(reportStreams(page).audit).toHaveCount(0);await expect(reportStreams(page).capacity).toHaveCount(0);await expect(panel(page)).not.toContainText('Synthetic private denial');await expect(reportButton(page,'Generate operations audit report')).toBeEnabled();
+ });
+ test('operations audit report is not shown, and nothing is requested, without technical administration',async({page})=>{
+  const requested:string[]=[];page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.startsWith('/api/v1/operations'))requested.push(path);});
+  await enter(page,'browser-finance-peer');await expect(page.getByRole('button',{name:'Operations overview',exact:true})).toHaveCount(0);await expect(page.getByRole('region',{name:'Operations audit report',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:/operations audit report/i})).toHaveCount(0);
+  // networkidle may never fire (the app keeps a connection or timer alive), so wait for a deterministic signal instead: the page's own load, then one same-origin round trip the server answers in order, then one more task turn so any effect scheduled by the rendered view has run.
+  await page.waitForLoadState('load');await page.evaluate(async()=>{await fetch('/api/v1/auth/session',{credentials:'same-origin'});await new Promise<void>(r=>setTimeout(r,0));});
+  expect(requested).toEqual([]);
+ });
+ test('operations audit report is discarded when the session is signed out while a read is in flight',async({page})=>{
+  await enter(page);await synthetic(page,{audit:true,capacity:'sampled'});
+  // The work route is isolated here (no stacked generic work handler): the real read is made while still signed in and
+  // validated, then held; only fulfilling the held synthetic copy happens after the UI has signed out.
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});let held=0;
+  await page.route('**/api/v1/operations/work-status',async route=>{held+=1;const real=await route.fetch();expect(real.status()).toBe(200);const v=await real.json() as Fixed;expect(v.queues).toHaveLength(4);v.queues![0].state='stalled';v.queues![1].state='overdue';v.queues![2].state='none_observed';v.queues![3].state='none_observed';await gate;try{await route.fulfill({json:v});}catch{/* the page already aborted this read */}});
+  await reportButton(page,'Generate operations audit report').click();await expect(reportRegion(page).getByRole('status')).toContainText('Generating the operations audit report');await expect.poll(()=>held).toBe(1);
+  // Real UI sign-out (App.tsx updates the session) while the read is genuinely held by the route above.
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();adminCookies=null;
+  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();await expect(reportRegion(page)).toHaveCount(0);await expect(page.getByText('Report audit stream')).toHaveCount(0);
+  // Release the held read only now; its late result must stay discarded.
+  release();await page.evaluate(()=>new Promise<void>(r=>setTimeout(r,0)));
+  await expect(reportRegion(page)).toHaveCount(0);await expect(page.getByText('Report audit stream')).toHaveCount(0);await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();
+ });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);
   await page.route('**/api/v1/operations/read',async route=>{const response=await route.fetch(),body=await response.json();body.actor_id='99999999-9999-4999-8999-999999999999';await route.fulfill({json:body});});await panel(page).getByRole('button',{name:'Reload operations observations',exact:true}).click();await expect(overviewStatus(page)).toContainText('unavailable or invalid');await expect(panel(page).getByRole('region',{name:'Service observations',exact:true})).toHaveCount(0);await page.unroute('**/api/v1/operations/read');

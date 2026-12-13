@@ -5,6 +5,7 @@ import WorkStatusSection from "./WorkStatusSection";
 import RecoveryStatusSection from "./RecoveryStatusSection";
 import WorkerStatusSection from "./WorkerStatusSection";
 import CapacityStatusSection from "./CapacityStatusSection";
+import OperationsReportSection from "./OperationsReportSection";
 import { jobStates, OperationsError, readOperations, type Snapshot } from "./operations-api";
 
 export const labels = {
@@ -54,6 +55,7 @@ export default function OperationsPanel({ session, onUnauthorized }: { session: 
     <RecoveryStatusSection session={session} onUnauthorized={onUnauthorized} />
     <WorkerStatusSection session={session} onUnauthorized={onUnauthorized} />
     <CapacityStatusSection session={session} onUnauthorized={onUnauthorized} />
+    <OperationsReportSection session={session} onUnauthorized={onUnauthorized} />
     {snapshot && <>
       <p>Checked {snapshot.checked_at}. Valid no later than {snapshot.valid_until}.</p>
       <section aria-label="Service observations"><h3>Service observations</h3><ul>{snapshot.components.map(row => <li key={row.key}><strong>{labels[row.key]}</strong>: {stateLabels[row.state]}</li>)}</ul>
