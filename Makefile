@@ -13,3 +13,4 @@ policy:
 	python3 -B scripts/test_mvp01_isolated_preflight.py
 	python3 -B scripts/cobrain/test_cobrain.py
 	python3 -B scripts/readiness/test_readiness.py
+	python3 -B scripts/test_recording.py

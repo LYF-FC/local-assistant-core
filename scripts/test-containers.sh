@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BUTLER_ENV=test
+export BUTLER_RECORDING_LANE="${BUTLER_RECORDING_LANE:-real-stack}"
+# shellcheck source=scripts/recording-env.sh
+. scripts/recording-env.sh
 export BUTLER_POSTGRES_PASSWORD=synthetic-ci-only-password-0123456789
 export BUTLER_POSTGRES_DB=butler_test_container
 export BUTLER_RUNTIME_PASSWORD=synthetic-runtime-only-password-0123456789
@@ -29,6 +32,7 @@ cleanup() {
   archive_compose down --volumes --remove-orphans
   synthetic_compose down --volumes --remove-orphans
   rm -rf "$BUTLER_CI_CA_DIR"
+  butler_recording_index
   return "$status"
 }
 trap cleanup EXIT
