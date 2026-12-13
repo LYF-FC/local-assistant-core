@@ -37,7 +37,7 @@ jobs:
         working-directory: backend
       - run: python3 scripts/test_mvp01_owner.py && python3 -B scripts/test_mvp01_isolated_preflight.py
       # Local co-developer harness and host readiness: stand-ins and a loopback stub only; no model, container or download.
-      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py
+      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py && python3 -B scripts/test_recording.py
       - id: scope
         env:
           BUTLER_CI_EVENT: ${{ github.event_name }}
@@ -121,6 +121,8 @@ jobs:
     timeout-minutes: 25
     env:
       BUTLER_BROWSER_TESTS: '1'
+      # Video + trace of every synthetic browser test; run folder = github-ci/<exact head SHA>/<run>-<attempt> (frontend/recording.config.ts).
+      BUTLER_RECORDING_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -132,7 +134,8 @@ jobs:
         env:
           BUTLER_ENV: test
           BUTLER_LOCAL_UI_TESTS: '1'
-        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts
+          BUTLER_RECORDING_LANE: mocked-local
+        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts recording-selftest.spec.ts
         working-directory: frontend
       - run: sudo apt-get install -y libnss3-tools
       - run: bash scripts/test-containers.sh
@@ -148,6 +151,31 @@ jobs:
             frontend/test-results/discovery-*.png
             frontend/test-results/context-*.png
             frontend/test-results/work-*.png
+          retention-days: 1
+          if-no-files-found: ignore
+      # Raw recordings are never uploaded: only an age-encrypted archive, readable solely with the private key that stays on
+      # the Mini. Needs the repository variable BUTLER_RECORDING_AGE_RECIPIENT (a public key); without it nothing is uploaded.
+      - name: Encrypt synthetic browser recordings for the Mini
+        if: ${{ always() && vars.BUTLER_RECORDING_AGE_RECIPIENT != '' }}
+        env:
+          BUTLER_RECORDING_AGE_RECIPIENT: ${{ vars.BUTLER_RECORDING_AGE_RECIPIENT }}
+          BUTLER_RECORDING_EVENT: ${{ github.event_name }}
+          BUTLER_RECORDING_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$BUTLER_RECORDING_AGE_RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]] || { echo "BUTLER_RECORDING_AGE_RECIPIENT is not an age public key" >&2; exit 1; }
+          run_dir="$RUNNER_TEMP/butler-recordings/github-ci/$BUTLER_RECORDING_SHA/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ -d "$run_dir" ]] || { echo "No recordings were produced"; exit 0; }
+          sudo apt-get install -y age
+          mkdir -p "$RUNNER_TEMP/transfer"
+          python3 scripts/recording.py pack --src "$run_dir" --out "$RUNNER_TEMP/transfer/recordings.tar" --repository "$BUTLER_RECORDING_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --sha "$BUTLER_RECORDING_SHA" --event "$BUTLER_RECORDING_EVENT" --job containers
+          age -r "$BUTLER_RECORDING_AGE_RECIPIENT" -o "$RUNNER_TEMP/transfer/recordings.tar.age" "$RUNNER_TEMP/transfer/recordings.tar"
+          rm "$RUNNER_TEMP/transfer/recordings.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ always() && vars.BUTLER_RECORDING_AGE_RECIPIENT != '' }}
+        with:
+          name: butler-recordings-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha || github.sha }}-containers
+          path: ${{ runner.temp }}/transfer/recordings.tar.age
           retention-days: 1
           if-no-files-found: ignore
   ci:
