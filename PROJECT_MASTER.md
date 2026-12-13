@@ -225,7 +225,7 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 ### Gate 8 — Offline and model failure (MVP-04)
 - **Delivered (subset):** deterministic local tasks, reminders, documents and records that do not depend on inference (specs 046–048).
 - **Testing evidence on main:** scoped deterministic subsets. Spec 108 adds a separate synthetic scenario on its delivery branch.
-- **Branch engineering (spec 108, not merged):** A scripted PostgreSQL scenario simulates disconnection, inference failure, capacity exhaustion and recovery. It counts durable effects and observes Python sockets in the test and answer transport processes. Disposable PostgreSQL passed on the earlier branch candidate. Validation of the revised candidate, live outage rehearsal, browser evidence and owner acceptance remain open ([specification](specs/108-mvp04-whole-mvp-scenario/spec.md)).
+- **Merged engineering (spec 108, merged in PR #143):** A scripted PostgreSQL scenario simulates disconnection, inference failure, capacity exhaustion and recovery. It counts durable effects and observes Python sockets in the test and answer transport processes. Disposable PostgreSQL passed on the earlier branch candidate. Validation of the revised candidate, live outage rehearsal, browser evidence and owner acceptance remain open ([specification](specs/108-mvp04-whole-mvp-scenario/spec.md)).
 - **Outstanding:** internet-disconnect and inference-stopped scenarios end to end, queued external work, capacity-exhaustion behavior of filing.
 - **Blockers:** depends on Gates 5 and 7 for queued external work. **Next:** whole-MVP acceptance tests (not scheduled; section 7).
 
@@ -399,3 +399,4 @@ Merge facts only; no verification or acceptance.
 - PR #138 (Spec 102): merge commit `3bd77331a9b6254e0e7c0237dd97c22b88ddd105`.
 - PR #140 (Spec 105): merge commit `889000701e0d2938714dfc2de9959d2ff4d5884b`.
 - PR #141 (spec 106): merge commit `aff05356a24bcd54553fca81f6b288bf2137cddd`.
+- PR #143 (spec 108): merge commit `4a6122127e24c099ef412c78fe8787f8d6137f75`.
