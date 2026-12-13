@@ -43,10 +43,17 @@ python3 scripts/recording.py annotate "<run folder>" --spec 107 --gate "Gate 8" 
    `butler-recordings-<run>-<attempt>-<sha>-containers` with `retention-days: 1`. Raw video and traces are never uploaded. This happens only when the
    repository variable `BUTLER_RECORDING_AGE_RECIPIENT` (a public key, not a secret) is set; pull requests from forks do not receive variables, so
    they produce no transfer artifact.
-2. **Event.** GitHub sends a `workflow_run` `completed` webhook (every conclusion; PR, push to main, manual and scheduled runs) to
-   `scripts/recording_listener.py` on the Mini. The listener binds to 127.0.0.1, verifies the HMAC signature, writes the event to a spool folder,
-   answers 202, and processes it from a blocking queue. At startup it replays whatever is left in the spool.
-3. **Pickup.** `scripts/recording_delivery.py` checks the run (id, attempt, SHA, repository) against GitHub, downloads the artifact with
+2. **Event (pull requests: outbound relay, no public endpoint).** `scripts/recording_event_relay.py --pr <number>` keeps one outbound
+   `gh event listen` stream scoped to that one pull request (`com.github.pull_request.check_suite.status.changed.v1`). The event is only a
+   trigger. At startup and on every event the relay reads the current state with the authenticated `gh api` (the pull request head SHA, the
+   `ci.yml` runs for that SHA, the exact run attempt), requires those answers to agree, and hands the run to the pickup step below. It never
+   takes run, attempt or SHA from the event payload. `gh event listen` does not replay events missed while disconnected and its subscription
+   expires after 24 hours, so the relay exits (status 75) when the stream ends; the user LaunchAgent with `KeepAlive` starts it again and the
+   startup read catches up. No tunnel, no inbound listener, no repository-wide subscription, no polling loop. Pushes to `main`, scheduled and
+   manual runs are **not** delivered by this path (they have no pull request to scope to); that lane is open, see `convergence.md`.
+   The older inbound alternative, `scripts/recording_listener.py` (a `workflow_run` webhook with HMAC check and spool), is kept but is not
+   enabled and needs a reachable URL.
+3. **Pickup.** `scripts/recording_delivery.py` (unchanged by the relay) checks the run (id, attempt, SHA, repository) against GitHub, downloads the artifact with
    `gh api` (read access to Actions only), decrypts with the private key that exists only on the Mini, verifies the manifest and every checksum,
    and moves the result by one rename to `~/Movies/Butler Playwright/github-ci/<sha>/<run>-<attempt>/`. A marker in
    `github-ci/.delivered/` makes a second call a no-op, so a replay or a listener restart is harmless. Replay by hand:
@@ -54,7 +61,12 @@ python3 scripts/recording.py annotate "<run folder>" --spec 107 --gate "Gate 8" 
 4. **Remote removal.** The artifact is deleted after pickup only if `BUTLER_RECORDING_DELETE_TOKEN` is set on the Mini (deleting needs Actions write
    access, which the read-only access does not have). Without it the artifact expires after one day; the marker says `remote_removed: false`.
 
-Listener environment on the Mini (outside the repo): `BUTLER_RECORDING_REPOSITORY=OWNER/NAME`,
-`BUTLER_RECORDING_WEBHOOK_SECRET_FILE` (owner-only file), optional `BUTLER_RECORDING_AGE_IDENTITY` (default `~/.config/butler-recordings/age.key`, mode 600),
-`BUTLER_RECORDING_LISTEN_PORT` (default 8765), optional `BUTLER_RECORDING_DELETE_TOKEN`. Start it with `python3 scripts/recording_listener.py`
-under a user LaunchAgent with `KeepAlive`. The one-time owner steps (key, webhook, tunnel, variable) are listed in the tooling slice's `convergence.md`.
+Relay environment on the Mini (outside the repo): `BUTLER_RECORDING_REPOSITORY=OWNER/NAME`, `BUTLER_RECORDING_EVENT_COMMAND` (the `gh event listen`
+command with `{pr}` where the pull request number goes; the relay refuses a command without `{pr}`; the exact flags depend on the installed
+`gh event` version and were not verified in this slice), optional `BUTLER_RECORDING_AGE_IDENTITY` (default `~/.config/butler-recordings/age.key`,
+mode 600), optional `BUTLER_RECORDING_DELETE_TOKEN`. Start it with `python3 scripts/recording_event_relay.py --pr <number>` in the same user
+LaunchAgent slot (`KeepAlive`) that the webhook listener would have used. The one-time owner steps (key, variable, relay start) are listed in the
+tooling slice's `convergence.md`.
+
+Inbound alternative (not enabled): `scripts/recording_listener.py` needs `BUTLER_RECORDING_REPOSITORY`, `BUTLER_RECORDING_WEBHOOK_SECRET_FILE` (owner-only file),
+optional `BUTLER_RECORDING_LISTEN_PORT` (default 8765), and a URL GitHub can reach; that exposure is the owner's decision (open question 1 in `spec.md`).

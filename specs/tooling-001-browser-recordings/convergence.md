@@ -5,20 +5,24 @@ Slice brief t_9c961fa3 (coordination gate t_ff8322f6), branch `codex/muse-toolin
 
 ## Implemented (in the worktree, committed on the branch; not pushed, no PR)
 
-R1–R8 of `spec.md` as listed in `tasks.md` T1–T9. Folder name decision: `tooling-001-browser-recordings` because specs 107 and 108 already exist on
+R1–R8 of `spec.md` as listed in `tasks.md` T1–T9, plus R5a (T11–T13), added by card t_f83e2723 on top of head `13a1b35`: `scripts/recording_event_relay.py` connects pull-request delivery to an outbound, PR-scoped `gh event listen` stream instead of an inbound webhook. `recording_delivery.py` and `recording_listener.py` are unchanged. Folder name decision: `tooling-001-browser-recordings` because specs 107 and 108 already exist on
 other branches (`codex/muse-spec107-durable`, `codex/muse-spec108-durable`).
 
 ## Tested, and at which level
 
 | Check | Level | Result |
 |---|---|---|
-| `python3 -B scripts/test_recording.py` (11 tests) | Unit, offline, `gh` and `age` replaced by stand-ins | Pass. Covers folder layout and mode 700, index links/outcomes/receipts, delivery idempotence and replay (second call makes no GitHub call), wrong SHA / attempt / repository / event refused, tampered content and `../` archive member refused, identity mode check, no-artifact marker, optional remote deletion, webhook signature, spool dedupe |
+| `python3 -B scripts/test_recording.py` (16 tests: the 11 above plus 5 `Relay` tests) | Unit, offline, `gh` and `age` replaced by stand-ins | Pass. Covers folder layout and mode 700, index links/outcomes/receipts, delivery idempotence and replay (second call makes no GitHub call), wrong SHA / attempt / repository / event refused, tampered content and `../` archive member refused, identity mode check, no-artifact marker, optional remote deletion, webhook signature, spool dedupe |
 | `make frontend` (npm ci, vitest, `tsc -b && vite build`) | Repository check | Pass. `tsc -b` does not include the Playwright configs or `recording.config.ts` |
 | `make policy` (includes workflow checks in `check_repository.py`: SHA-pinned actions, read-only token) | Repository check | Pass |
 | `make backend` | Repository check | **Fails: 51 failed, 652 errors, 3032 passed** (recovery-set and calendar-fetch tests, e.g. `test_recovery_set_publish.py`). I changed no backend file; I did not check the same tests on `main` here. Earlier slices (spec 106 `tasks.md`) record the same backend step failing on this host |
 | Playwright with the new configs (both lanes), real video/trace files, `show-trace` | Browser | **Not run here** (approval to run Playwright was not available, and browser tests do not run in this environment) |
 | Docker real-stack lane, `scripts/test-containers.sh`, hosted CI | Container / hosted | **Not run** |
 | PostgreSQL tests | Database | **Not run**; nothing here touches the database |
+| Relay (`Relay` tests) | Unit, offline, `gh` and `age` stand-ins | Pass. Startup read delivers; later events (typed, unparseable) are duplicates with no second download; a forged run/attempt/SHA in the event payload is never used; another workflow, an unfinished run and a pull request of another repository are not delivered; an attempt lookup that disagrees with the PR head is refused and logged; a command without `{pr}` or with a non-numeric PR is refused |
+| `make policy` after the relay (repository policy, CI scope tests, `test_recording.py`) | Repository check | Pass |
+| `make check` after the relay | Repository check | Stops at the backend step with the same recovery-set and calendar-fetch failures as before (e.g. `tests/recovery_set_support.py` `build_world` returns `internal_error`); I changed no backend file and did not check `main` here. Make halts there, so `make frontend` was not re-run after this change (it was run before; this change touches no frontend file) |
+| Real `gh event listen` stream, flags and output shape, reconnect after the 24 hour expiry, relay under a LaunchAgent | Integration | **Not run**: `gh` could not be run in this session. The command is configurable and the payload is not trusted (spec C9) |
 | Real GitHub download, real `age` encryption/decryption, webhook delivery, listener restart | Integration | **Not run** (needs the owner steps below) |
 | `scripts/record-manual.sh` / `manual-capture.mjs` (headed browser) | Manual | **Not run** |
 | Shell scripts (`recording-env.sh`, `test-local-browser.sh`, edits to `test-ci-browser.sh` / `test-containers.sh`) | — | Not executed; only read back. `bash -n` was not run |
@@ -31,7 +35,7 @@ Neither is in `scripts/test-containers.sh`, because they use the mocked config, 
 
 1. **Read-only GitHub access vs. removing the remote artifact.** Deleting an artifact needs Actions write access. The delivery script deletes only when
    `BUTLER_RECORDING_DELETE_TOKEN` is set on the Mini; otherwise `retention-days: 1` removes it and the marker says `remote_removed: false`.
-2. **Event-driven with no polling vs. a Mac behind NAT.** GitHub can only push to a reachable URL. The listener is event-driven but needs an exposed URL (owner's choice).
+2. **Event-driven with no polling vs. a Mac behind NAT.** GitHub can only push to a reachable URL. For pull requests the outbound relay (R5a) removes that need; for other event types the inbound listener still needs an exposed URL (owner's choice, open).
 3. **"Every workflow that runs synthetic browser tests".** Only `ci.yml` job `containers` runs any; `release-candidate.yml` has none.
 4. **Pull requests from forks** receive no repository variables, so they upload no encrypted artifact (skipped by condition, visible in the run).
 5. **The Mini's `validate_spec107_browser.sh`** rewrites a literal `video: "off"` in the candidate config and exits when it finds none; the new config has no such literal,
@@ -43,15 +47,29 @@ Neither is in `scripts/test-containers.sh`, because they use the mocked config, 
    Note the printed public key (`age1…`). The private key never leaves the Mini.
 2. GitHub repository variable (not secret) `BUTLER_RECORDING_AGE_RECIPIENT` = that public key. Until it exists the workflow uploads nothing.
 3. A read-only GitHub login on the Mini that can read Actions artifacts (`gh auth status`). Optional `BUTLER_RECORDING_DELETE_TOKEN` (Actions write) for remote removal.
-4. A repository webhook, event "Workflow runs" only, JSON content type, with a random secret stored in an owner-only file on the Mini
-   (`BUTLER_RECORDING_WEBHOOK_SECRET_FILE`), pointing at a URL that reaches the Mini's listener (tunnel or relay: owner's decision).
-5. Run `scripts/recording_listener.py` under a user LaunchAgent (`KeepAlive`) with the environment listed in `docs/BROWSER_RECORDINGS.md`.
+4. Pull requests: set `BUTLER_RECORDING_EVENT_COMMAND` (the installed `gh event listen` command for one pull request, with `{pr}`) and run
+   `python3 scripts/recording_event_relay.py --pr <number>` under a user LaunchAgent (`KeepAlive`), environment in `docs/BROWSER_RECORDINGS.md`. No webhook, secret or tunnel.
+5. Only if the owner chooses the inbound alternative (see below): a repository webhook ("Workflow runs", JSON, secret in an owner-only file) and a reachable URL.
+
+## Transport alternatives (recorded, nothing decided or enabled)
+
+| Alternative | Covers | State |
+|---|---|---|
+| Outbound PR-scoped `gh event listen` relay (R5a, this change) | Pull requests only, one relay per followed PR | Implemented, offline-tested only; real stream unproven here |
+| Inbound `workflow_run` webhook + public tunnel/relay (`recording_listener.py`) | All event types | Code at head, not enabled. **OPEN, owner decision**: whether to expose a URL, which tunnel |
+| Repository-wide `gh event` subscription | All event types | Not available to this account (per the slice brief); not used. OPEN if that changes |
+| Scheduled / manual delivery run | Push to `main`, scheduled, manual | Not built. **OPEN, owner decision** (a scheduled job would be polling-like and conflicts with "no polling" unless the owner accepts it) |
+
+Automatic push/main, scheduled and manual CI delivery lanes remain **OPEN** and are not claimed done.
 
 ## What remains
 
+- Delivery of push-to-`main`, scheduled and manual runs (the OPEN lanes above).
+- First real run of the relay: confirm the `gh event listen` flags and output shape, the `ci.yml` run `path` value the relay filters on, and a restart after the stream ends.
+
 - A5 proof of video and trace for one passing and one failing test, both lanes (commands below).
 - First hosted CI run with the variable set, then the end-to-end delivery check (the owner steps above).
-- Open questions in `spec.md` (exposure of the listener, deletion token, whether a packing failure should fail CI, viewport wording).
+- Open questions in `spec.md` (delivery for non-PR events, deletion token, whether a packing failure should fail CI, viewport wording).
 - Unmeasured: extra time and disk from recording in the 25-minute `containers` job.
 
 ## Findings recorded, not fixed

@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording  # noqa: E402
 import recording_delivery as delivery  # noqa: E402
+import recording_event_relay as relay  # noqa: E402
 import recording_listener as listener  # noqa: E402
 
 SHA = "a" * 40
@@ -93,7 +94,9 @@ def fake_tools(tmp: Path, zip_bytes: bytes, run="77", attempt="2", sha=SHA, arti
     """gh and age stand-ins: gh answers from files; age 'decrypts' by copying."""
     data = tmp / "gh-data"
     data.mkdir()
-    (data / "run.json").write_text(json.dumps({"id": int(run), "run_attempt": int(attempt), "head_sha": sha}))
+    (data / "run.json").write_text(json.dumps({"id": int(run), "run_attempt": int(attempt), "head_sha": sha, "status": "completed", "conclusion": "failure", "event": "pull_request"}))
+    (data / "pull.json").write_text(json.dumps({"head": {"sha": sha}, "base": {"repo": {"full_name": REPO}}}))
+    (data / "runs.json").write_text(json.dumps({"workflow_runs": [{"id": int(run), "run_attempt": int(attempt), "head_sha": sha, "event": "pull_request", "path": ".github/workflows/ci.yml"}]}))
     name = f"butler-recordings-{run}-{attempt}-{sha}-containers"
     (data / "artifacts.json").write_text(json.dumps({"artifacts": [{"id": 900 + n, "name": name, "size_in_bytes": len(zip_bytes), "expired": False} for n in range(artifacts)]}))
     (data / "artifact.zip").write_bytes(zip_bytes)
@@ -102,6 +105,8 @@ def fake_tools(tmp: Path, zip_bytes: bytes, run="77", attempt="2", sha=SHA, arti
 echo "$@" >> {data}/calls
 case "$*" in
   *"-X DELETE"*) exit 0;;
+  *"/pulls/"*) cat {data}/pull.json;;
+  *"actions/runs?"*) cat {data}/runs.json;;
   *"/attempts/"*) cat {data}/run.json;;
   *"/zip") cat {data}/artifact.zip;;
   *"/artifacts"*) cat {data}/artifacts.json;;
@@ -229,6 +234,65 @@ class Listener(unittest.TestCase):
             second = listener.spool_event(Path(tmp) / "spool", event())
             self.assertEqual(first, second)  # a GitHub redelivery overwrites, never duplicates
             self.assertEqual(stat.S_IMODE(first.parent.stat().st_mode), 0o700)
+
+
+class Relay(unittest.TestCase):
+    """The outbound `gh event listen` relay: the event is only a trigger, identity comes from authenticated reads."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name)
+        source = make_run(self.path / "runner", outcome="unexpected")
+        (self.path / "mini").mkdir()
+        (self.path / "tools").mkdir()
+        self.data, self.identity = fake_tools(self.path / "tools", transfer_zip(self.path, source))
+        self.log = []
+        self.args = {"repository": REPO, "pr": "5", "root": self.path / "mini", "identity": self.identity, "log": self.log.append}
+
+    def calls(self):
+        return (self.data / "calls").read_text()
+
+    def test_startup_reconcile_delivers_then_events_are_harmless_duplicates(self):
+        self.assertEqual(relay.reconcile(**self.args), ["delivered"])
+        self.assertTrue((self.path / "mini/github-ci" / SHA / "77-2" / "index.md").is_file())
+        downloads = self.calls().count("/zip")
+        lines = [json.dumps({"type": relay.EVENT_TYPE, "data": {"head_sha": "f" * 40}}), "not json at all", json.dumps({"type": "com.github.other.v1"}), ""]
+        self.assertEqual(relay.relay(lines, **self.args), relay.STREAM_ENDED)
+        self.assertEqual(self.calls().count("/zip"), downloads)  # duplicates make no second download
+        self.assertEqual(self.log.count("PR 5: run 77-2: already-delivered"), 3)  # startup + typed event + unparseable event; the other type and blank are ignored
+
+    def test_identity_comes_from_github_not_from_the_event_payload(self):
+        forged = json.dumps({"type": relay.EVENT_TYPE, "data": {"id": 1, "run_attempt": 9, "head_sha": "d" * 40}})
+        relay.relay([forged], **self.args)
+        self.assertEqual(json.loads((self.path / "mini/github-ci/.delivered/77-2.json").read_text())["sha"], SHA)
+        self.assertFalse(any("d" * 40 in call for call in self.calls().splitlines()))
+        self.assertFalse((self.path / "mini/github-ci" / ("d" * 40)).exists())
+
+    def test_running_other_workflow_and_foreign_pull_request_are_not_delivered(self):
+        runs = json.loads((self.data / "runs.json").read_text())
+        runs["workflow_runs"][0]["path"] = ".github/workflows/other.yml"
+        (self.data / "runs.json").write_text(json.dumps(runs))
+        self.assertEqual(relay.reconcile(**self.args), [])
+        runs["workflow_runs"][0]["path"] = ".github/workflows/ci.yml"
+        (self.data / "runs.json").write_text(json.dumps(runs))
+        attempt = json.loads((self.data / "run.json").read_text())
+        (self.data / "run.json").write_text(json.dumps({**attempt, "status": "in_progress"}))
+        self.assertEqual(relay.reconcile(**self.args), [])
+        self.assertFalse(any((self.path / "mini/github-ci/.delivered").glob("*.json")))
+        (self.data / "pull.json").write_text(json.dumps({"head": {"sha": SHA}, "base": {"repo": {"full_name": "other/repo"}}}))
+        self.assertEqual(relay.reconcile(**self.args), ["refused"])
+
+    def test_wrong_metadata_is_refused_and_logged_without_stopping(self):
+        (self.data / "run.json").write_text(json.dumps({"id": 77, "run_attempt": 2, "head_sha": "b" * 40, "status": "completed", "event": "pull_request"}))
+        self.assertEqual(relay.reconcile(**self.args), ["refused"])
+        self.assertFalse(any((self.path / "mini/github-ci/.delivered").glob("*.json")))
+
+    def test_command_must_be_scoped_to_one_pull_request(self):
+        self.assertEqual(relay.command_for("gh event listen --pr {pr}", "5"), ["gh", "event", "listen", "--pr", "5"])
+        for template, pr in (("gh event listen", "5"), ("", "5"), ("gh event listen --pr {pr}", "5; rm")):
+            with self.assertRaises(ValueError):
+                relay.command_for(template, pr)
 
 
 if __name__ == "__main__":
