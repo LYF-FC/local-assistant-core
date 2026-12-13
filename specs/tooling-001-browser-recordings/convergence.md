@@ -43,7 +43,7 @@ Neither is in `scripts/test-containers.sh`, because they use the mocked config, 
 
 ## Owner steps (nothing was created or stored by this slice)
 
-1. On the Mini: `brew install age`; `install -d -m 700 ~/.config/butler-recordings`; `age-keygen -o ~/.config/butler-recordings/age.key`; `chmod 600` the file.
+1. On the Mini: `brew install age`; `install -d -m 700 ~/.config/butler-recordings`; `age-keygen -pq=false -o ~/.config/butler-recordings/age.key` with age v1.3 or later; `chmod 600` the file.
    Note the printed public key (`age1…`). The private key never leaves the Mini.
 2. GitHub repository variable (not secret) `BUTLER_RECORDING_AGE_RECIPIENT` = that public key. Until it exists the workflow uploads nothing.
 3. A read-only GitHub login on the Mini that can read Actions artifacts (`gh auth status`). Optional `BUTLER_RECORDING_DELETE_TOKEN` (Actions write) for remote removal.

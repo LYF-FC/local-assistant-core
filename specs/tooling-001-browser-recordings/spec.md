@@ -16,7 +16,7 @@ scenario each recording belongs to.
 ## Requirements
 
 - R1. One shared configuration (`frontend/recording.config.ts`) is used by both `frontend/playwright.config.ts` (real stack) and
-  `frontend/playwright.local.config.ts` (mocked/component). Video `on` and trace `on` for all tests, including passing ones.
+  `frontend/playwright.local.config.ts` (mocked/component). Video `on` and trace `on` for all tests, including passing ones. Tests that never open a page produce a trace alone.
   Screenshot setting, `ignoreHTTPSErrors: false`, workers, retries, timeouts, test selection and exit status are unchanged.
 - R2. Output goes to `BUTLER_RECORDINGS_DIR` (default `~/Movies/Butler Playwright`), created mode 700, never inside the repository.
   One run folder per run and exact commit (`local/<sha>/<UTC>-<lane>-<pid>/`, `github-ci/<sha>/<run>-<attempt>/`) and one sub-folder

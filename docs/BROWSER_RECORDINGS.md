@@ -1,6 +1,6 @@
 # Browser recordings (video + interactive trace)
 
-Every synthetic Playwright run records a video and a trace for every test, passing or failing. Output never goes into Git.
+Synthetic Playwright runs retain traces for passing and failing tests, and videos for tests that open browser pages. API-only tests that open no page produce a trace alone. Output never goes into Git.
 The private root is `BUTLER_RECORDINGS_DIR` (default `~/Movies/Butler Playwright`, created with mode 700).
 
 | Lane | Command | Run folder |
