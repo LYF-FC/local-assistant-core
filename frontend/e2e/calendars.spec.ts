@@ -76,7 +76,7 @@ test.describe.serial("scoped daily overview",()=>{
   await item(dropped.id).getByRole("button",{name:"Dismiss",exact:true}).click();await expect(item(kept.id)).toBeVisible();await expect(item(dropped.id)).toHaveCount(0);
   const tomorrow=new Date(Date.now()+86400000),local=new Date(tomorrow.getTime()-tomorrow.getTimezoneOffset()*60000).toISOString().slice(0,16);
   await item(later.id).getByLabel("Snooze until (this device's time)",{exact:true}).fill(local);await item(later.id).getByRole("button",{name:"Snooze",exact:true}).click();await expect(item(kept.id)).toBeVisible();await expect(item(later.id)).toHaveCount(0);
-  await page.reload();csrf=await enter(page);await refresh(page);await expect(item(kept.id)).toContainText("Confirmed candidate");await expect(item(dropped.id)).toHaveCount(0);await expect(item(later.id)).toHaveCount(0);
+  await page.reload({waitUntil:"networkidle"});csrf=await enter(page);await refresh(page);await expect(item(kept.id)).toContainText("Confirmed candidate");await expect(item(dropped.id)).toHaveCount(0);await expect(item(later.id)).toHaveCount(0);
  });
  test("a busy calendar is marked untrusted and next actions are listed read-only",async({page})=>{
   const csrf=await enter(page),scope="member_a_private";
