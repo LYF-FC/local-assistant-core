@@ -2,7 +2,7 @@
 
 OPS-10 / Gate 10, first synthetic composition slice. Source: the slice brief (proposed by the A8 planner and
 reviewed by A1 for MVP scope; released under the owner's standing delegation, which this text does not treat as
-acceptance of the slice). Starting point: main `8890007`; the brief named `3bd77331` and no dependency on Spec 105 or
+acceptance of the slice). Starting point: main `62b7cdd`; the brief named `3bd77331` and no dependency on Spec 105 or
 106. Synthetic data only. Branch engineering. Not a review verdict, merge or acceptance.
 
 ## User story
