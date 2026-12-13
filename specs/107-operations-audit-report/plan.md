@@ -39,3 +39,7 @@ authority, scope, strictness and audit-before-release (R2).
 5. Backend authorization tests are unchanged; they already cover each read (Specs 072, 073, 096).
 
 Migrations and grants: none, and none proposed. The status records are updated in the A6 step.
+
+## Correction: sign-out browser case
+
+The browser case signs out through the visible Sign out button (App.tsx `logout()`), not a direct logout request, with the read held by a route gate until after sign-out. Revocation and 401 stay in their own cases. Tests only; no product change.

@@ -15,7 +15,7 @@ any A4 finding not in that text is **not** known to be addressed.
 | All reads failing | `unavailable` outcome, fixed text, no report | Unit tested; browser case written, not run |
 | Non-technical admin, zero requests | component refuses before any request; no navigation for the peer account | Browser case with a request listener written, not run. No unit or component render test: the repo has no component test tooling |
 | 403 scope loss | 403/404/410 from any read clears the whole report (R7); previously the other streams stayed visible | Unit tested; browser case (403 while another read is held) written, not run |
-| Sign-out while a read is in flight | abort on session change; late response discarded; a 401 signs out | Unit tested through abort and `current()`; browser case with real logout written, not run |
+| Sign-out while a read is in flight | abort on session change; late response discarded; a 401 signs out | Unit tested through abort and `current()`; browser case clicks the visible Sign out button while the read is held (see the second correction), written, not run |
 | Accessible pending status | status text, `aria-busy`, disabled action (R8) | Browser assertions written, not run. Not checked with a screen reader |
 | Deterministic fixtures incl. capacity | three streams built from the real response with fixed counts, queue states, capacity bytes; no fixed sleep | Written, not run |
 | Container lane selects the case | static test `operations-report-lane.test.ts` | Run and passing; it reads files, it does not run a browser |
@@ -113,3 +113,21 @@ any A4 finding not in that text is **not** known to be addressed.
   bounded readiness signal, not proof of absence beyond that point.
 - Level: frontend typecheck, lint and unit suite are recorded in the handoff. The browser case was not run here; it is
   unverified until the A5 exact-head rerun, which must show all eight cases passed and none skipped.
+
+## Correction: sign-out case bypassed the UI session update
+
+- The raw Playwright run of the non-admin-corrected candidate gave 7 passed, 1 failed, 0 skipped. The sign-out case now
+  executed and failed: it called `/api/v1/auth/logout` directly through the request helper, which revokes the server
+  session but never runs `logout()` in `App.tsx`, so the page had no reason to show Sign in. This is read from the
+  task brief's run result; I did not reproduce it here.
+- Cause: a test defect, not a product defect. `App.tsx` `logout()` awaits `signOut`, then `setSession(null)`, which
+  unmounts the report and aborts its reads (unit tested). No product code changed.
+- Fix (`frontend/e2e/calendars.spec.ts`): the case holds the `work-status` read with a route gate and waits until the
+  route has actually seen it (`held === 1`); clicks the visible `Sign out` button; waits for Sign in and for the report
+  region and stream text to be gone; only then releases the gate (the handler tolerates a page-aborted request) and
+  asserts again that nothing reappears. The direct-logout shortcut is gone from this case.
+- Kept unchanged: revocation and 401 coverage live in the separate cases ("clears everything when one read returns
+  403", "honors actual session revocation"); no denied fixture response is parsed as a success shape; no
+  authorization or stale-result assertion was weakened.
+- The case is in `calendars.spec.ts`, which `scripts/test-containers.sh` already runs; no switch-on change was needed.
+- Level: not run here (browser). Must show all eight cases passed, none skipped, at the A5 exact-head rerun.

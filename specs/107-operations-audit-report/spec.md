@@ -97,3 +97,7 @@ would need a migration and database grants; those are the owner's decision and a
 - Is "Unavailable" the right word for a capacity stream with no sample ever recorded?
 - Should periodic reports, snapshot history (migration 0050), a scheduled job or delivery be built, and with what retention?
 - Which environment and scope would the owner use to accept Gate 10? This slice accepts nothing.
+
+## Clarification: sign-out test path
+
+Sign-out coverage in the browser must go through the visible Sign out button so the UI session state changes; a direct logout request tests server revocation only and is covered separately. No new open questions.

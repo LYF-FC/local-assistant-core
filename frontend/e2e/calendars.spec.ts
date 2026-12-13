@@ -353,11 +353,16 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   expect(requested).toEqual([]);
  });
  test('operations audit report is discarded when the session is signed out while a read is in flight',async({page})=>{
-  const csrf=await enter(page);await synthetic(page);
-  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});await page.route('**/api/v1/operations/work-status',async route=>{await gate;await route.fallback();});
-  await reportButton(page,'Generate operations audit report').click();await expect(reportRegion(page).getByRole('status')).toContainText('Generating the operations audit report');
-  expect((await post(page,csrf,'/api/v1/auth/logout',{})).status).toBe(200);adminCookies=null;release();
+  await enter(page);await synthetic(page);
+  let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});let held=0;
+  await page.route('**/api/v1/operations/work-status',async route=>{held+=1;await gate;try{await route.fallback();}catch{/* the page already aborted this read */}});
+  await reportButton(page,'Generate operations audit report').click();await expect(reportRegion(page).getByRole('status')).toContainText('Generating the operations audit report');await expect.poll(()=>held).toBe(1);
+  // Real UI sign-out (App.tsx updates the session) while the read is genuinely held by the route above.
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();adminCookies=null;
   await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();await expect(reportRegion(page)).toHaveCount(0);await expect(page.getByText('Report audit stream')).toHaveCount(0);
+  // Release the held read only now; its late result must stay discarded.
+  release();await page.evaluate(()=>new Promise<void>(r=>setTimeout(r,0)));
+  await expect(reportRegion(page)).toHaveCount(0);await expect(page.getByText('Report audit stream')).toHaveCount(0);await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeVisible();
  });
  test('operations rejects malformed receipts, clears denial and honors actual session revocation',async({page})=>{
   const csrf=await enter(page);await reload(page);

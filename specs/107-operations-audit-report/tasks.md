@@ -19,3 +19,5 @@ Review correction (A4 report points, this head):
 - [x] T14 `operations-report-lane.test.ts` static proof that the container lane selects the cases
 - [x] T15 spec.md, plan.md, tasks.md and convergence.md updated and cross-checked
 - [ ] T16 Run the browser cases and PostgreSQL operations tests on a host that has them (not possible here)
+
+- [x] Sign-out-in-flight browser case: click the visible Sign out button while the read is held; release afterwards and confirm the report stays gone (written, browser not run).
