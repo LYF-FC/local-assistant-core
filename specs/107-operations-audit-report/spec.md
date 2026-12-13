@@ -1,9 +1,12 @@
 # Spec 107 — On-demand operations audit report
 
-OPS-10 / Gate 10, first synthetic composition slice. Source: the slice brief (proposed by the A8 planner and
-reviewed by A1 for MVP scope; released under the owner's standing delegation, which this text does not treat as
-acceptance of the slice). Starting point: main `62b7cdd`; the brief named `3bd77331` and no dependency on Spec 105 or
-106. Synthetic data only. Branch engineering. Not a review verdict, merge or acceptance.
+OPS-10 / Gate 10, first synthetic composition slice. Source: the slice brief, proposed by the A8 planner. A1
+reviewed it and bounded it to a synthetic, on-demand composition of existing reads; that bounded scope is what this
+slice cites. This text asserts no owner delegation or approval beyond what A1's record documents, and treats the brief
+as neither owner acceptance nor an owner answer to any open question below. Starting brief base: main `62b7cdd` (the
+brief named `3bd77331`, and no dependency on Spec 105 or 106). That base is distinct from reconciled main `4a612212`
+(PR #143), which the branch has since merged in. Synthetic data only. Branch engineering. Not a review verdict, merge
+or acceptance.
 
 ## User story
 
@@ -97,6 +100,7 @@ would need a migration and database grants; those are the owner's decision and a
 - Is "Unavailable" the right word for a capacity stream with no sample ever recorded?
 - Should periodic reports, snapshot history (migration 0050), a scheduled job or delivery be built, and with what retention?
 - Which environment and scope would the owner use to accept Gate 10? This slice accepts nothing.
+- Does the owner confirm the bounded synthetic on-demand scope cited from A1? Not answered; nothing here records it.
 
 ## Clarification: sign-out test path
 

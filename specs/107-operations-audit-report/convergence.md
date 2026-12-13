@@ -138,3 +138,21 @@ any A4 finding not in that text is **not** known to be addressed.
 - Cause: a test fixture defect, not a product defect. No product code, authority or grant changed.
 - Fix: the case registers only the audit and capacity synthetic handlers. Its own work-status route fetches the real response while signed in, asserts 200 and four queues, applies the same synthetic queue states, holds on the gate, and fulfils that copy only after sign-out (a page-aborted request is tolerated, as before). Fixture errors are not blanket-ignored; the revocation/401 and no-operations-requests cases are untouched.
 - Level: frontend typecheck/lint results are in the handoff. The browser case was not run here; it must show all eight cases passed, none skipped, at the isolated rerun. `calendars.spec.ts` is already switched on in `scripts/test-containers.sh`.
+
+## Historical record at 84028e06 (recorded, not re-run here)
+
+- Exact head `84028e06`: the browser run recorded 8 passed, 0 skipped, 0 unexpected, 0 flaky, and the full local
+  PostgreSQL run passed. These results are read from the task brief and the integrator report; I did not reproduce them
+  in this correction. The raw receipts are local files on the build host and are not committed.
+- This is a dated record for that one head. It does not carry to any later head: validation of any new head, including
+  this documentation-only correction, is still open and must be re-run on that head.
+- Earlier "not run" lines above are dated history for their own heads and are unchanged.
+- Starting brief base `62b7cdd` versus reconciled main `4a612212`: the branch merged the latter; the former remains
+  the brief's stated starting point.
+
+## Still open after this correction
+
+- Mutation evidence: no deliberately broken variant was run against the new tests; none is claimed.
+- Independent verification and acceptance of this slice, and Gate 10 acceptance, are open. Owner questions in spec.md
+  remain unanswered. Status records are updated in the A6 step.
+- Hosted CI on the final head and a fresh browser and PostgreSQL run on any new head have not been done.
