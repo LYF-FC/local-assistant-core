@@ -43,3 +43,7 @@ Migrations and grants: none, and none proposed. The status records are updated i
 ## Correction: sign-out browser case
 
 The browser case signs out through the visible Sign out button (App.tsx `logout()`), not a direct logout request, with the read held by a route gate until after sign-out. Revocation and 401 stay in their own cases. Tests only; no product change.
+
+## Correction: held work route in the sign-out case
+
+The sign-out case registers only the audit and capacity synthetic handlers. Its own work-status route does `route.fetch()` while signed in, asserts status 200 and four queues, applies the same synthetic queue states, waits on the gate, then `route.fulfill`s (tolerating a page-aborted request). Test only; no product change.

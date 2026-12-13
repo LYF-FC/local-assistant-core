@@ -21,3 +21,4 @@ Review correction (A4 report points, this head):
 - [ ] T16 Run the browser cases and PostgreSQL operations tests on a host that has them (not possible here)
 
 - [x] Sign-out-in-flight browser case: click the visible Sign out button while the read is held; release afterwards and confirm the report stays gone (written, browser not run).
+- [x] Isolate the held work-status route in the sign-out case (fetch and validate while signed in, fulfil after sign-out; no stacked generic work handler) (written, browser not run).

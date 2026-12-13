@@ -131,3 +131,10 @@ any A4 finding not in that text is **not** known to be addressed.
   authorization or stale-result assertion was weakened.
 - The case is in `calendars.spec.ts`, which `scripts/test-containers.sh` already runs; no switch-on change was needed.
 - Level: not run here (browser). Must show all eight cases passed, none skipped, at the A5 exact-head rerun.
+
+## Correction: held work route called the real backend after sign-out
+
+- The Docker browser run on 6f395f66 gave 7 passed, 1 failed, 0 skipped (read from the task brief; not reproduced here). The sign-out case now executed through the real UI; its only failure was in the fixture (`calendars.spec.ts`, generic work handler): the held route's `fallback()` after sign-out reached the stacked generic work handler, whose `route.fetch()` ran without a session and returned a denial body, and `queues![0]` was dereferenced on it.
+- Cause: a test fixture defect, not a product defect. No product code, authority or grant changed.
+- Fix: the case registers only the audit and capacity synthetic handlers. Its own work-status route fetches the real response while signed in, asserts 200 and four queues, applies the same synthetic queue states, holds on the gate, and fulfils that copy only after sign-out (a page-aborted request is tolerated, as before). Fixture errors are not blanket-ignored; the revocation/401 and no-operations-requests cases are untouched.
+- Level: frontend typecheck/lint results are in the handoff. The browser case was not run here; it must show all eight cases passed, none skipped, at the isolated rerun. `calendars.spec.ts` is already switched on in `scripts/test-containers.sh`.

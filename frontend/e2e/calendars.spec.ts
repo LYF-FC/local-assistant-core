@@ -353,9 +353,11 @@ const recoveryStatus=(page:Page)=>recoveryRegion(page).getByRole('status');
   expect(requested).toEqual([]);
  });
  test('operations audit report is discarded when the session is signed out while a read is in flight',async({page})=>{
-  await enter(page);await synthetic(page);
+  await enter(page);await synthetic(page,{audit:true,capacity:'sampled'});
+  // The work route is isolated here (no stacked generic work handler): the real read is made while still signed in and
+  // validated, then held; only fulfilling the held synthetic copy happens after the UI has signed out.
   let release:()=>void=()=>{};const gate=new Promise<void>(r=>{release=r;});let held=0;
-  await page.route('**/api/v1/operations/work-status',async route=>{held+=1;await gate;try{await route.fallback();}catch{/* the page already aborted this read */}});
+  await page.route('**/api/v1/operations/work-status',async route=>{held+=1;const real=await route.fetch();expect(real.status()).toBe(200);const v=await real.json() as Fixed;expect(v.queues).toHaveLength(4);v.queues![0].state='stalled';v.queues![1].state='overdue';v.queues![2].state='none_observed';v.queues![3].state='none_observed';await gate;try{await route.fulfill({json:v});}catch{/* the page already aborted this read */}});
   await reportButton(page,'Generate operations audit report').click();await expect(reportRegion(page).getByRole('status')).toContainText('Generating the operations audit report');await expect.poll(()=>held).toBe(1);
   // Real UI sign-out (App.tsx updates the session) while the read is genuinely held by the route above.
   await page.getByRole('button',{name:'Sign out',exact:true}).click();adminCookies=null;

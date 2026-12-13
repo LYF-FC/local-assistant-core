@@ -101,3 +101,7 @@ would need a migration and database grants; those are the owner's decision and a
 ## Clarification: sign-out test path
 
 Sign-out coverage in the browser must go through the visible Sign out button so the UI session state changes; a direct logout request tests server revocation only and is covered separately. No new open questions.
+
+## Clarification: held work read in the sign-out case
+
+In the sign-out browser case the held work-status read must be obtained (and checked as a 200 with four queues) while still signed in, and only its synthetic copy is fulfilled after sign-out. The case must not stack the generic synthetic work handler on the held route, because a fallback after sign-out would make a real request without a session. No new open questions.
