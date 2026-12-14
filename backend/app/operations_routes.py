@@ -82,3 +82,14 @@ def model_status(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: operations.model_status(db, token, csrf, body))
+
+
+@router.post("/asset-version-status")
+def asset_version_status(
+    body: operations.AssetVersionStatusRead,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: operations.asset_version_status(db, token, csrf, body)
+    )

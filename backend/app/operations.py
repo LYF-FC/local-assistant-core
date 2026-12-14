@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select, text
 
 from app import (
+    asset_version_observations,
     capacity_observations,
     certificate_observations,
     identity,
@@ -21,6 +22,8 @@ from app import queue_eligibility as eligible
 from app.config import settings
 from app.manual_tasks import authority, stamp
 from app.models import (
+    AssetVersionObservation,
+    AssetVersionTarget,
     CapacityObservation,
     CertificateObservation,
     DurableJob,
@@ -154,6 +157,11 @@ class CertificateStatusRead(BaseModel):
 
 
 class ModelStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+class AssetVersionStatusRead(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     scope: Literal["technical_admin"]
 
@@ -814,4 +822,56 @@ def model_status(db, token, csrf, body):
     """
     return recorded_view(
         db, token, csrf, body, "operations.model_status", observe_models, "models", {}
+    )
+
+
+def observe_assets(db, checked):
+    """One entry per catalogue asset: its latest statement and approved target as of ``checked``."""
+    obs = AssetVersionObservation
+    latest = {
+        row.asset: row
+        for row in db.execute(select(obs.asset, obs.recorded_at, obs.status, obs.observed_version))
+    }
+    targets = {
+        row.asset: row.target_version
+        for row in db.execute(select(AssetVersionTarget.asset, AssetVersionTarget.target_version))
+    }
+    rows = []
+    for key in asset_version_observations.KEYS:
+        row, target = latest.get(key), targets.get(key)
+        entry = {
+            "key": key,
+            "state": "not_observed",
+            "status": None,
+            "observed_version": None,
+            "recorded_at": None,
+            "age_seconds": None,
+            "target_version": target,
+            "relation": "not_comparable",
+        }
+        if row is not None:
+            state, at, age = freshness(checked, row.recorded_at)
+            entry.update(
+                state=state,
+                status=row.status,
+                observed_version=row.observed_version,
+                recorded_at=stamp(at),
+                age_seconds=age,
+            )
+            # Information only: it approves nothing and starts no upgrade.
+            if row.status == "reported" and target is not None:
+                entry["relation"] = (
+                    "matches_target" if row.observed_version == target else "differs_from_target"
+                )
+        rows.append(entry)
+    return rows
+
+
+def asset_version_status(db, token, csrf, body):
+    """Recorded asset versions beside their approved targets, for a technical administrator.
+
+    It reports what a writer recorded and what custody approved; it changes neither.
+    """
+    return recorded_view(
+        db, token, csrf, body, "operations.asset_version_status", observe_assets, "assets", {}
     )

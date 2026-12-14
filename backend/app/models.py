@@ -1529,6 +1529,68 @@ class ModelAvailabilityObservation(Base):
     availability: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+ASSET_KEYS_SQL = (
+    "('application_backend','application_frontend','database_engine','local_answer_model')"
+)
+
+
+class AssetVersionTarget(Base):
+    """Spec 110: owner-approved target version per asset. Read-only to the runtime role."""
+
+    __tablename__ = "asset_version_targets"
+    __table_args__ = (
+        CheckConstraint(f"asset IN {ASSET_KEYS_SQL}", name="ck_asset_version_target_key"),
+        # PostgreSQL also enforces the character set (migration 0051); SQLite has no regex.
+        CheckConstraint(
+            "length(target_version) BETWEEN 1 AND 32", name="ck_asset_version_target_version"
+        ),
+    )
+
+    asset: Mapped[str] = mapped_column(Text, primary_key=True)
+    approved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    target_version: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AssetVersionObservation(Base):
+    """Spec 110: latest stated version per asset; one row per catalogue key."""
+
+    __tablename__ = "asset_version_observations"
+    __table_args__ = (
+        CheckConstraint(f"asset IN {ASSET_KEYS_SQL}", name="ck_asset_version_observation_key"),
+        CheckConstraint(
+            "status IN ('reported','absent','unreadable')",
+            name="ck_asset_version_observation_status",
+        ),
+        CheckConstraint(
+            "observed_version IS NULL OR length(observed_version) BETWEEN 1 AND 32",
+            name="ck_asset_version_observation_version",
+        ),
+        CheckConstraint(
+            "(status = 'reported' AND observed_version IS NOT NULL) "
+            "OR (status IN ('absent','unreadable') AND observed_version IS NULL)",
+            name="ck_asset_version_observation_shape",
+        ),
+    )
+
+    asset: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey(
+            "asset_version_targets.asset",
+            name="fk_asset_version_observation_target",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+        ),
+        primary_key=True,
+    )
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class NeedsCandidateState(Base):
     """One viewer's confirm, dismiss or snooze choice for one needs candidate (spec 099)."""
 

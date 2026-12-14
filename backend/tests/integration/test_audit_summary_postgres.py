@@ -54,6 +54,8 @@ CASES = [
     # Spec 109 (migration 0050).
     ("operations.certificate_status", "success", "operations_read", "success"),
     ("operations.model_status", "success", "operations_read", "success"),
+    # Spec 110 (migration 0051).
+    ("operations.asset_version_status", "success", "operations_read", "success"),
     ("auth.scope_read", "success", "other_security", "success"),
     ("auth.brand_new_event", "success", "other_security", "success"),
     ("operations.brand_new_event", "success", "other_security", "success"),

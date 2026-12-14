@@ -2031,6 +2031,7 @@ ADMIN_ROUTES = (
     ("/api/v1/operations/capacity-status", {"scope": "technical_admin"}),
     ("/api/v1/operations/certificate-status", {"scope": "technical_admin"}),
     ("/api/v1/operations/model-status", {"scope": "technical_admin"}),
+    ("/api/v1/operations/asset-version-status", {"scope": "technical_admin"}),
 )
 
 

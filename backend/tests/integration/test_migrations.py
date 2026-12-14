@@ -47,6 +47,8 @@ def test_schema_round_trip_and_synthetic_record_survival():
             "capacity_observations",
             "certificate_observations",
             "model_availability_observations",
+            "asset_version_targets",
+            "asset_version_observations",
             "routine_holidays",
             "needs_candidate_states",
         } <= set(inspect(engine).get_table_names())
@@ -335,6 +337,48 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "connector_policies" in inspect(engine).get_table_names()
+        # Spec 110: 0051 downgrades and upgrades on its own. A target with an observation pointing
+        # at it is present, so the drop order matters; the 0050 audit mapping is restored exactly.
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO asset_version_targets (asset,target_version) "
+                    "VALUES ('database_engine','16.4')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO asset_version_observations (asset,status,observed_version) "
+                    "VALUES ('database_engine','reported','16.3')"
+                )
+            )
+        migrate("downgrade", "0050_cert_model_observations")
+        names = set(inspect(engine).get_table_names())
+        assert "asset_version_targets" not in names
+        assert "asset_version_observations" not in names
+        assert {"certificate_observations", "model_availability_observations"} <= names
+        with engine.connect() as connection:
+            body = connection.execute(audit_def).scalar_one()
+            functions = (
+                connection.execute(
+                    text(
+                        "SELECT proname FROM pg_proc WHERE proname LIKE 'butler\\_asset\\_version%'"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        for kept in ("worker_status", "capacity_status", "certificate_status", "model_status"):
+            assert f"operations.{kept}" in body
+        assert "operations.asset_version_status" not in body
+        assert functions == []
+        migrate("upgrade", "head")
+        migrate("check")
+        with engine.connect() as connection:
+            body = connection.execute(audit_def).scalar_one()
+            count = connection.execute(text("SELECT count(*) FROM asset_version_targets")).scalar()
+        assert "operations.asset_version_status" in body and "operations.model_status" in body
+        assert count == 0
         # Spec 109: 0050 downgrades and upgrades on its own, removes only its own tables and trigger
         # functions, and restores the 0045 audit mapping (earlier classifications stay).
         migrate("downgrade", "0049_connector_policy")
