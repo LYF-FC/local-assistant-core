@@ -1,5 +1,7 @@
 # Spec 109 Validation Plan
 
+> **SUPERSEDED.** This draft is kept unchanged below as history. It was written before the implementation and uses guessed table, column, constraint and event names, and commands and a base commit (`d8ad8bee`) that do not match what was built. The current contracts are [spec.md](spec.md), [plan.md](plan.md) and [tasks.md](tasks.md); the tests and their evidence for the exact head `91c06955` are in [convergence.md](convergence.md). Do not run the commands below.
+
 ## Overview
 This plan describes the exact set of tests and checks that must be executed by the **E2E Validation Architect (A5)** before the Spec 109 migration and grant changes can be merged.  It covers all required positive and negative cases, the exact command invocations, the synthetic data used, and the evidence that must be captured.  No code changes, pushes or merges are performed by this task.
 

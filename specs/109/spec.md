@@ -30,9 +30,16 @@ The slice brief comes from the slice planner and was released by standing delega
 - One metadata-free audit event per read is committed before release; failure withholds the response.
 - `record` refuses an unknown key or an invalid value. A database write failure prints one fixed line without detail.
 
-## Migration and grants await owner approval
+## Migration and grants: owner decision on record, wording and acceptance separate
 
-Migration `0050`, the two tables and the `butler_runtime` grant are described here. The owner's chat approval is recorded, but this slice proposes the concrete table design. The specific migration revision, table and column design and grants await the owner's approval of this exact design before merge. Downgrade drops both tables and their trigger functions, so it deletes every recorded observation, and restores the 0045 audit mapping. A restored database carries the source's rows.
+Migration `0050`, the two tables and the `butler_runtime` grant are described here. The owner decision in [DECISIONS.md](../../DECISIONS.md#synthetic-certificate-and-model-availability-observations--spec-109-approved-14-december-2026) (recorded in commit `188a927`, unchanged by this slice) covers: migration `0050` for two tables holding the latest synthetic certificate-validity and model-availability observations; a `butler_runtime` grant limited to SELECT, INSERT and UPDATE on those two tables (no DELETE, TRUNCATE, PUBLIC grant or new role); closed key catalogues; database timestamps; counting of the administrator reads in the audit summary; synthetic fixtures only. Real probes, model startup, provider calls and delivery stay outside it.
+
+Two things are kept apart:
+
+- **Open wording.** The decision does not name the revision id, table and column names, the concrete keys, the bounds, the endpoints or the audit event names. Those are this slice's proposals and are the open questions below. No owner answer to them is recorded.
+- **Technical acceptance.** The decision requires disposable PostgreSQL migration, downgrade, grant and denial evidence and independent review before merge. Evidence for the exact head is in [convergence.md](convergence.md); it is evidence, not an owner acceptance, and no review or merge has happened.
+
+Downgrade drops both tables and their trigger functions, so it deletes every recorded observation, and restores the 0045 audit mapping. A restored database carries the source's rows.
 
 ## Limits
 

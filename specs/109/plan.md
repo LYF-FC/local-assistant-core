@@ -12,6 +12,7 @@ Spec 095/096 observer shape, additive, no new dependency.
 - `docs/OPERATIONS_OVERVIEW.md` section.
 - Files that pin the migration head move from 0049 to 0050: `test_calendar_schema.py`, `test_recovery_staging_postgres.py`, `scripts/test-db-restore.sh`.
 - The status records are updated in the A6 step.
+- Documentation correction after integration review: this plan, spec.md, convergence.md, validation_plan.md, the Gate 10 entry in the master and the operations overview now separate the owner decision (DECISIONS.md, commit `188a927`) from the open wording of this slice's concrete design and from technical acceptance. No product, schema or test change.
 
 ## Checklist
 
@@ -20,4 +21,4 @@ Spec 095/096 observer shape, additive, no new dependency.
 - [x] Same authority path and commit-before-release audit as the other operations views.
 - [x] Negative paths: denial, strict request, audit failure, write failure, invalid key or value, skew, least privilege, backdating.
 - [x] Tests that create undeletable rows run in the fresh-database `ws` fixture, never in the shared migrated database.
-- [x] Migration and grants are described in spec.md as awaiting owner approval.
+- [x] Migration and grants are described in spec.md against the owner decision on record; the concrete names, keys, bounds and endpoints stay listed there as open wording, and technical acceptance (integration evidence, independent review) is stated separately.

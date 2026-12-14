@@ -13,7 +13,7 @@
 
 - Every contract line in spec.md maps to T1 to T4, and each is covered by a test in T5.
 - Constraint names in the spec match those the tests assert.
-- The migration and grant appear in spec.md as awaiting owner approval, and in plan.md as work items. No other document claims approval of the concrete design.
-- Differences from the earlier validation plan draft (`validation_plan.md` in this folder): that draft used guessed table and column names (`label`, `issuer`, `checked_at`, `model_availability`, `ck_model_availability_category`), event names and a `READ_EVENTS` list in `operations.py` that does not exist. This slice follows the capacity pattern instead, so those names are not used and the draft's commands do not match the built schema.
+- The migration and grant appear in spec.md against the owner decision on record (open wording and technical acceptance kept separate), and in plan.md as work items. No document claims an owner answer to the concrete names, keys, bounds or endpoints.
+- Differences from the earlier validation plan draft (`validation_plan.md` in this folder, now marked superseded): that draft used guessed table and column names (`label`, `issuer`, `checked_at`, `model_availability`, `ck_model_availability_category`), event names and a `READ_EVENTS` list in `operations.py` that does not exist. This slice follows the capacity pattern instead, so those names are not used and the draft's commands do not match the built schema.
 - The runtime INSERT/UPDATE grant has no application caller in this slice, so it is a standing privilege until a writer is authorized. A test keeps it that way.
 - The revision id is `0050_cert_model_observations`, not a longer name, because the version column holds 32 characters.
