@@ -517,3 +517,9 @@ The owner approved migration `0049_connector_policy` and the limited grant to `b
 ## Creative Studio post-MVP planning — 12 December 2026
 
 The owner authorized publishing the sanitized [Creative Studio plan](docs/CREATIVE_STUDIO.md) in Local Assistant Core. Adaptive color grading is the first planned capability. The internal milestone sequence starts with an editable synthetic round trip. Implementation scope and placement in a release require a separate decision after Everyday MVP acceptance. This publication authorizes planning only and grants no access to real media, deployment, model training or external delivery. No gate is accepted by this decision.
+
+## Synthetic certificate and model availability observations — spec 109, approved 14 December 2026
+
+The owner approved spec 109 in chat on 14 December 2026. The bounded scope authorizes migration `0050` for two tables that retain the latest synthetic certificate-validity and model-availability observations. The `butler_runtime` grant is limited to SELECT, INSERT and UPDATE on those two tables. DELETE, TRUNCATE, PUBLIC access grants and new roles are excluded. Both observation families use closed key catalogues and database timestamps. The technical administrator reads are counted by the existing audit summary.
+
+The approval covers synthetic fixtures and authorized local engineering. Real certificate probes, model startup or provider calls, and external delivery remain outside the scope. Disposable PostgreSQL migration, downgrade, grant and denial evidence and independent review are required before merge. Gate 10 and host acceptance remain open.

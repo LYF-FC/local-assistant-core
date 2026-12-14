@@ -1485,6 +1485,50 @@ class CapacityObservation(Base):
     value_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class CertificateObservation(Base):
+    """Spec 109: latest stated certificate expiry; one row per catalogue key."""
+
+    __tablename__ = "certificate_observations"
+    __table_args__ = (
+        CheckConstraint(
+            "certificate IN ('local_https','remote_access')",
+            name="ck_certificate_observation_key",
+        ),
+        CheckConstraint(
+            "expires_at BETWEEN '2000-01-01T00:00:00Z' AND '2100-01-01T00:00:00Z'",
+            name="ck_certificate_observation_expiry",
+        ),
+    )
+
+    certificate: Mapped[str] = mapped_column(Text, primary_key=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ModelAvailabilityObservation(Base):
+    """Spec 109: latest stated model availability; one row per catalogue key."""
+
+    __tablename__ = "model_availability_observations"
+    __table_args__ = (
+        CheckConstraint(
+            "model IN ('local_answer_model','embedding_model')",
+            name="ck_model_observation_key",
+        ),
+        CheckConstraint(
+            "availability IN ('available','unavailable')",
+            name="ck_model_observation_availability",
+        ),
+    )
+
+    model: Mapped[str] = mapped_column(Text, primary_key=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    availability: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class NeedsCandidateState(Base):
     """One viewer's confirm, dismiss or snooze choice for one needs candidate (spec 099)."""
 

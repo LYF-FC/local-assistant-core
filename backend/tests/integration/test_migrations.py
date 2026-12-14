@@ -45,6 +45,8 @@ def test_schema_round_trip_and_synthetic_record_survival():
             "recovery_observations",
             "worker_heartbeats",
             "capacity_observations",
+            "certificate_observations",
+            "model_availability_observations",
             "routine_holidays",
             "needs_candidate_states",
         } <= set(inspect(engine).get_table_names())
@@ -333,6 +335,37 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "connector_policies" in inspect(engine).get_table_names()
+        # Spec 109: 0050 downgrades and upgrades on its own, removes only its own tables and trigger
+        # functions, and restores the 0045 audit mapping (earlier classifications stay).
+        migrate("downgrade", "0049_connector_policy")
+        names = set(inspect(engine).get_table_names())
+        assert "certificate_observations" not in names
+        assert "model_availability_observations" not in names
+        assert "connector_policies" in names and "capacity_observations" in names
+        with engine.connect() as connection:
+            body = connection.execute(audit_def).scalar_one()
+            functions = (
+                connection.execute(
+                    text(
+                        "SELECT proname FROM pg_proc WHERE proname LIKE 'butler\\_%\\_observations\\_clock'"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        for kept in ("worker_status", "recovery_status", "capacity_status"):
+            assert f"operations.{kept}" in body
+        assert "operations.certificate_status" not in body
+        assert "operations.model_status" not in body
+        assert functions == ["butler_capacity_observations_clock"]
+        migrate("upgrade", "head")
+        migrate("check")
+        names = set(inspect(engine).get_table_names())
+        assert {"certificate_observations", "model_availability_observations"} <= names
+        with engine.connect() as connection:
+            body = connection.execute(audit_def).scalar_one()
+        for added in ("certificate_status", "model_status", "capacity_status"):
+            assert f"operations.{added}" in body
         # Spec 084: 0041 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0040_filing_folder_authority")
         assert "recovery_observations" not in inspect(engine).get_table_names()

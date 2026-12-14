@@ -73,6 +73,16 @@ A technical administrator can choose **Load capacity status**. Nothing loads wit
 - **Operator notes:** after upgrading, rerun `app.runtime_role`, or this view answers 503. A restored database carries the source's rows. Downgrading deletes every recorded sample.
 - **What it cannot show:** a verified measurement of any host, disk or NAS, a trend (only the latest sample is kept) or an alert. The overview's disk and NAS headroom row stays unknown. No gate or register status changes.
 
+## Certificate and model status (spec 109; branch engineering, synthetic-only)
+
+A technical administrator can choose **Load certificate and model status**. Nothing loads with the overview and nothing polls. See [spec 109](../specs/109/spec.md).
+
+- **Source:** the tables `certificate_observations` (keys `local_https`, `remote_access`; a stated expiry) and `model_availability_observations` (keys `local_answer_model`, `embedding_model`; `available` or `unavailable`), created by migration 0050. Each keeps one row per key with the database time, which a trigger sets on every insert and update. No probe ships and nothing in the application records a statement, so outside synthetic fixtures every key reads `not_observed`. The migration and its `butler_runtime` grant (SELECT, INSERT, UPDATE; no DELETE or TRUNCATE) are within the owner decision recorded in [DECISIONS.md](../DECISIONS.md#synthetic-certificate-and-model-availability-observations--spec-109-approved-14-december-2026). The concrete names, keys, bounds and endpoints are open wording in the spec, and independent review and acceptance are separate and not done.
+- **States:** `observed` (at most 24 hours old), `stale` or `not_observed`. A certificate also shows `valid`, `expiring` (within 30 days of the check) or `expired`, derived from the stated expiry. These are engineering bounds, not a renewal or availability policy.
+- **Request and audit:** protected POSTs `/api/v1/operations/certificate-status` and `/api/v1/operations/model-status`, each strict `{scope:"technical_admin"}` with the same path and timeouts as Capacity status. One metadata-free event each (`operations.certificate_status`, `operations.model_status`; operations reads in the audit summary) is committed before release; failure withholds the response. One load in the interface makes both reads.
+- **Operator notes:** after upgrading, rerun `app.runtime_role`, or these views answer 503. A restored database carries the source's rows. Downgrading deletes every recorded statement.
+- **What it cannot show:** an inspection of any certificate, a check of any model, a trend, an alert or a delivery. The overview's certificate row and the recovery view's certificate entry stay unknown. No gate or register status changes.
+
 ## Privacy and failure
 
 Protected POST `/api/v1/operations/read` requires strict `{scope:"technical_admin"}`, HTTPS, exact Host/Origin, current session, CSRF and current grant. Existing installation membership locking prevents grant changes during the transaction; session authority is revalidated after querying. This request introduces no schema, migration, DB grant, dependency, fixture, production setting or private-deployment change; the separate views below add their own tables, migrations and grants, each described in its section.

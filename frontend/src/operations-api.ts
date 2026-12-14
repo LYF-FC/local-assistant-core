@@ -299,3 +299,94 @@ export async function readCapacityStatus(session: Session, signal: AbortSignal):
   if (!response.ok) throw new OperationsError(response.status);
   return parseCapacityStatus(await response.json(), session);
 }
+// Spec 109: latest recorded certificate expiry and model availability statements. A record is a
+// writer's statement, never an inspection of a certificate or a check of a model; the bounds are
+// engineering bounds, not a renewal or availability policy.
+export const certificateKeys = ["local_https", "remote_access"] as const;
+export const modelKeys = ["local_answer_model", "embedding_model"] as const;
+export const OBSERVATION_FRESH_SECONDS = 86400;
+export const OBSERVATION_SKEW_SECONDS = 5;
+export const CERTIFICATE_EXPIRING_SECONDS = 2592000;
+export type ObservationState = "observed" | "stale" | "not_observed";
+export type CertificateValidity = "valid" | "expiring" | "expired";
+export type CertificateRow = { key: typeof certificateKeys[number]; state: ObservationState; recorded_at: string | null; expires_at: string | null; validity: CertificateValidity | null; age_seconds: number | null };
+export type ModelRow = { key: typeof modelKeys[number]; state: ObservationState; recorded_at: string | null; availability: "available" | "unavailable" | null; age_seconds: number | null };
+export type CertificateStatus = { schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string; fresh_within_seconds: 86400; clock_skew_seconds: 5; expiring_within_seconds: 2592000; certificates: CertificateRow[] };
+export type ModelStatus = { schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string; fresh_within_seconds: 86400; clock_skew_seconds: 5; models: ModelRow[] };
+// Shared envelope and per-row timing rules; returns the check time in milliseconds.
+function recordedEnvelope(v: { [key: string]: unknown }, extra: readonly string[], session: Session) {
+  exact(v, ["schema_version", "scope", "actor_id", "checked_at", "valid_until", "fresh_within_seconds", "clock_skew_seconds", ...extra]);
+  if (v.schema_version !== 1 || v.scope !== "technical_admin" || v.actor_id !== session.user.id || !session.user.scopes.includes("technical_admin")) fail();
+  if (v.fresh_within_seconds !== OBSERVATION_FRESH_SECONDS || v.clock_skew_seconds !== OBSERVATION_SKEW_SECONDS) fail();
+  const checked_at = stamp(v.checked_at), valid_until = stamp(v.valid_until);
+  const checked = Date.parse(checked_at), until = Date.parse(valid_until);
+  if (checked > Date.now() + 5000 || until <= Date.now() || until !== checked + 60000) fail();
+  return { checked_at, valid_until, checked };
+}
+function recordedTiming(r: { [key: string]: unknown }, state: ObservationState, checked: number): { recorded_at: string | null; age_seconds: number | null } {
+  if (state === "not_observed") {
+    if (r.recorded_at !== null || r.age_seconds !== null) fail();
+    return { recorded_at: null, age_seconds: null };
+  }
+  const recorded_at = stamp(r.recorded_at), age = r.age_seconds;
+  if (age === null) {
+    // Only a record ahead of the check time by more than the tolerance has no age.
+    if (state !== "stale" || Date.parse(recorded_at) < checked + OBSERVATION_SKEW_SECONDS * 1000) fail();
+    return { recorded_at, age_seconds: null };
+  }
+  if (typeof age !== "number" || !Number.isSafeInteger(age) || age < 0) return fail();
+  if (Math.abs(Math.max(0, (checked - Date.parse(recorded_at)) / 1000) - age) > 1.5) fail();
+  if (state === "observed" ? age > OBSERVATION_FRESH_SECONDS : age < OBSERVATION_FRESH_SECONDS) fail();
+  return { recorded_at, age_seconds: age };
+}
+export function parseCertificateStatus(value: unknown, session: Session): CertificateStatus {
+  const v = obj(value), { checked_at, valid_until, checked } = recordedEnvelope(v, ["expiring_within_seconds", "certificates"], session);
+  if (v.expiring_within_seconds !== CERTIFICATE_EXPIRING_SECONDS) fail();
+  const rows = array(v.certificates, certificateKeys.length);
+  if (rows.length !== certificateKeys.length) fail();
+  const certificates = rows.map((item, i): CertificateRow => {
+    const r = obj(item); exact(r, ["key", "state", "recorded_at", "expires_at", "validity", "age_seconds"]);
+    const key = choice(r.key, certificateKeys), state = choice(r.state, ["observed", "stale", "not_observed"] as const);
+    if (key !== certificateKeys[i]) fail();
+    const timing = recordedTiming(r, state, checked);
+    if (state === "not_observed") {
+      if (r.expires_at !== null || r.validity !== null) fail();
+      return { key, state, ...timing, expires_at: null, validity: null };
+    }
+    const expires_at = stamp(r.expires_at), validity = choice(r.validity, ["valid", "expiring", "expired"] as const);
+    // The server derived the validity from the expiry at the check time; it must agree.
+    const ahead = Date.parse(expires_at) - checked;
+    if (validity !== (ahead <= 0 ? "expired" : ahead <= CERTIFICATE_EXPIRING_SECONDS * 1000 ? "expiring" : "valid")) fail();
+    return { key, state, ...timing, expires_at, validity };
+  });
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, fresh_within_seconds: OBSERVATION_FRESH_SECONDS, clock_skew_seconds: OBSERVATION_SKEW_SECONDS, expiring_within_seconds: CERTIFICATE_EXPIRING_SECONDS, certificates };
+}
+export function parseModelStatus(value: unknown, session: Session): ModelStatus {
+  const v = obj(value), { checked_at, valid_until, checked } = recordedEnvelope(v, ["models"], session);
+  const rows = array(v.models, modelKeys.length);
+  if (rows.length !== modelKeys.length) fail();
+  const models = rows.map((item, i): ModelRow => {
+    const r = obj(item); exact(r, ["key", "state", "recorded_at", "availability", "age_seconds"]);
+    const key = choice(r.key, modelKeys), state = choice(r.state, ["observed", "stale", "not_observed"] as const);
+    if (key !== modelKeys[i]) fail();
+    const timing = recordedTiming(r, state, checked);
+    if (state === "not_observed") {
+      if (r.availability !== null) fail();
+      return { key, state, ...timing, availability: null };
+    }
+    return { key, state, ...timing, availability: choice(r.availability, ["available", "unavailable"] as const) };
+  });
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, fresh_within_seconds: OBSERVATION_FRESH_SECONDS, clock_skew_seconds: OBSERVATION_SKEW_SECONDS, models };
+}
+async function readRecorded(path: string, session: Session, signal: AbortSignal): Promise<unknown> {
+  if (!session.user.scopes.includes("technical_admin")) throw new OperationsError(403);
+  const response = await fetch(path, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken }, body: JSON.stringify({ scope: "technical_admin" }) });
+  if (!response.ok) throw new OperationsError(response.status);
+  return response.json();
+}
+export async function readCertificateStatus(session: Session, signal: AbortSignal): Promise<CertificateStatus> {
+  return parseCertificateStatus(await readRecorded("/api/v1/operations/certificate-status", session, signal), session);
+}
+export async function readModelStatus(session: Session, signal: AbortSignal): Promise<ModelStatus> {
+  return parseModelStatus(await readRecorded("/api/v1/operations/model-status", session, signal), session);
+}
