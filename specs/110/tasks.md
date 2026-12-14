@@ -7,7 +7,7 @@
 - [x] T3 Observer, route and the audit event.
 - [x] T4 Client parser, section component, panel row.
 - [x] T5 Tests: SQLite, PostgreSQL, migration, restore script, leakage inventory, head pins, client parser.
-- [ ] T6 `docs/OPERATIONS_OVERVIEW.md` and convergence.
+- [x] T6 `docs/OPERATIONS_OVERVIEW.md` and convergence.
 
 ## Analysis (spec, plan and tasks compared before code)
 
