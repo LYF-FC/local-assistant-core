@@ -62,3 +62,23 @@ def capacity_status(
     return execute(
         db, request, lambda token, csrf: operations.capacity_status(db, token, csrf, body)
     )
+
+
+@router.post("/certificate-status")
+def certificate_status(
+    body: operations.CertificateStatusRead,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: operations.certificate_status(db, token, csrf, body)
+    )
+
+
+@router.post("/model-status")
+def model_status(
+    body: operations.ModelStatusRead,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(db, request, lambda token, csrf: operations.model_status(db, token, csrf, body))

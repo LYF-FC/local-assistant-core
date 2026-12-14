@@ -10,15 +10,23 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select, text
 
-from app import capacity_observations, identity, worker_heartbeats
+from app import (
+    capacity_observations,
+    certificate_observations,
+    identity,
+    model_observations,
+    worker_heartbeats,
+)
 from app import queue_eligibility as eligible
 from app.config import settings
 from app.manual_tasks import authority, stamp
 from app.models import (
     CapacityObservation,
+    CertificateObservation,
     DurableJob,
     FilingExecution,
     JobOutbox,
+    ModelAvailabilityObservation,
     NotificationDelivery,
     RecoveryObservation,
     ReminderPreferences,
@@ -129,6 +137,23 @@ CAPACITY_CLOCK_SKEW = timedelta(seconds=5)
 
 
 class CapacityStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+# Spec 109: recorded certificate and model statements. Fixed engineering bounds for these views, not
+# a renewal, availability or alerting policy.
+OBSERVATION_FRESH = timedelta(hours=24)
+OBSERVATION_CLOCK_SKEW = timedelta(seconds=5)
+CERTIFICATE_EXPIRING = timedelta(days=30)
+
+
+class CertificateStatusRead(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    scope: Literal["technical_admin"]
+
+
+class ModelStatusRead(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     scope: Literal["technical_admin"]
 
@@ -645,3 +670,148 @@ def capacity_status(db, token, csrf, body):
     }
     identity.audit(db, "operations.capacity_status", "success", user=user, scope="technical_admin")
     return identity.Result(200, payload)
+
+
+def freshness(checked, recorded_at):
+    """``(state, recorded_at, age_seconds)`` for a recorded time, as of ``checked``.
+
+    A time further ahead of ``checked`` than the skew tolerance cannot be aged: it is ``stale``
+    with no age, never ``observed``.
+    """
+    at = identity.aware(recorded_at)
+    elapsed = checked - at
+    if elapsed < -OBSERVATION_CLOCK_SKEW:
+        return "stale", at, None
+    elapsed = max(elapsed, timedelta())
+    state = "observed" if elapsed <= OBSERVATION_FRESH else "stale"
+    return state, at, int(elapsed.total_seconds())
+
+
+def certificate_validity(checked, expires_at):
+    if expires_at <= checked:
+        return "expired"
+    return "expiring" if expires_at <= checked + CERTIFICATE_EXPIRING else "valid"
+
+
+def observe_certificates(db, checked):
+    """One entry per catalogue key, from its latest recorded statement as of ``checked``."""
+    table = CertificateObservation
+    latest = {
+        row.certificate: row
+        for row in db.execute(select(table.certificate, table.recorded_at, table.expires_at))
+    }
+    rows = []
+    for key in certificate_observations.KEYS:
+        row = latest.get(key)
+        entry = {
+            "key": key,
+            "state": "not_observed",
+            "recorded_at": None,
+            "expires_at": None,
+            "validity": None,
+            "age_seconds": None,
+        }
+        if row is not None:
+            state, at, age = freshness(checked, row.recorded_at)
+            expires = identity.aware(row.expires_at)
+            entry.update(
+                state=state,
+                recorded_at=stamp(at),
+                expires_at=stamp(expires),
+                validity=certificate_validity(checked, expires),
+                age_seconds=age,
+            )
+        rows.append(entry)
+    return rows
+
+
+def observe_models(db, checked):
+    """One entry per catalogue key, from its latest recorded statement as of ``checked``."""
+    table = ModelAvailabilityObservation
+    latest = {
+        row.model: row
+        for row in db.execute(select(table.model, table.recorded_at, table.availability))
+    }
+    rows = []
+    for key in model_observations.KEYS:
+        row = latest.get(key)
+        entry = {
+            "key": key,
+            "state": "not_observed",
+            "recorded_at": None,
+            "availability": None,
+            "age_seconds": None,
+        }
+        if row is not None:
+            state, at, age = freshness(checked, row.recorded_at)
+            entry.update(
+                state=state,
+                recorded_at=stamp(at),
+                availability=row.availability,
+                age_seconds=age,
+            )
+        rows.append(entry)
+    return rows
+
+
+def recorded_view(db, token, csrf, body, event, observe, name, extra):
+    """Shared path of the spec 109 views: authority, bounded read, receipt check, audit."""
+    current = authority(
+        db, token, csrf, body.scope, event_prefix="operations", scope_lock="installation"
+    )
+    if isinstance(current, identity.Result):
+        return current
+    user, _ = current
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": WORK_LOCK_TIMEOUT})
+        db.execute(
+            text("SELECT set_config('statement_timeout', :v, true)"),
+            {"v": WORK_STATEMENT_TIMEOUT},
+        )
+    checked = identity.now_utc()
+    rows = observe(db, checked)
+    now = identity.now_utc()
+    if identity.resolve(db, token, refresh_session=True) is None or now >= checked + timedelta(
+        seconds=60
+    ):
+        return identity.denied(db, 401, "operations.session_denied", user=user)
+    payload = {
+        "schema_version": 1,
+        "scope": "technical_admin",
+        "actor_id": str(user.id),
+        "checked_at": stamp(checked),
+        "valid_until": stamp(checked + timedelta(seconds=60)),
+        "fresh_within_seconds": int(OBSERVATION_FRESH.total_seconds()),
+        "clock_skew_seconds": int(OBSERVATION_CLOCK_SKEW.total_seconds()),
+        **extra,
+        name: rows,
+    }
+    identity.audit(db, event, "success", user=user, scope="technical_admin")
+    return identity.Result(200, payload)
+
+
+def certificate_status(db, token, csrf, body):
+    """Recorded certificate expiry statements for a technical administrator (spec 109).
+
+    It reports what a writer recorded, never a verified inspection of any certificate.
+    """
+    return recorded_view(
+        db,
+        token,
+        csrf,
+        body,
+        "operations.certificate_status",
+        observe_certificates,
+        "certificates",
+        {"expiring_within_seconds": int(CERTIFICATE_EXPIRING.total_seconds())},
+    )
+
+
+def model_status(db, token, csrf, body):
+    """Recorded model availability statements for a technical administrator (spec 109).
+
+    It reports what a writer recorded; no model is started or contacted.
+    """
+    return recorded_view(
+        db, token, csrf, body, "operations.model_status", observe_models, "models", {}
+    )

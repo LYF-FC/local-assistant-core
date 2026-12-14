@@ -181,6 +181,13 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 109: a recorder overwrites the latest statement per key; nothing deletes rows.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT, UPDATE ON public.certificate_observations, "
+                "public.model_availability_observations TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         # Spec 097: members declare and remove holiday dates; rows are never updated or truncated.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, DELETE ON public.routine_holidays TO {}").format(
