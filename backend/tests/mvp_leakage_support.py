@@ -1605,7 +1605,8 @@ class Notifications(Adapter):
                 "scheduled_at": when.isoformat(),
             },
         )
-        assert scheduled.status_code == 200, scheduled.text[:300]
+        # The generic refusal body is the same for every status, so the status is part of the message.
+        assert scheduled.status_code == 200, (scheduled.status_code, scheduled.text[:300])
         reminder = scheduled.json()
         identifier = fixtures.deliver_notification(self.workers, reminder["id"], when)
         return {

@@ -174,8 +174,15 @@ def deliver_notification(maker, reminder_id, when):
     return str(delivery_id)
 
 
+DUE_MARGIN = timedelta(seconds=5)
+
+
 def due_time():
-    return identity.now_utc() + timedelta(seconds=1)
+    """A time the schedule route still accepts as future when it reads its own clock. The request
+    runs after this value is computed, so on a loaded runner a one-second margin can already be
+    past (the route then answers its generic refusal for an invalid time). The remaining time is
+    waited out in ``wait_until`` only if the scenario finished sooner."""
+    return identity.now_utc() + DUE_MARGIN
 
 
 def wait_until(when):
