@@ -78,6 +78,9 @@ VALUES ('88888888-8888-4888-8888-888888888888','synthetic-work-restore',true,now
 INSERT INTO work_access_grants (user_id,workspace_id,capability,created_at)
 VALUES ('22222222-2222-4222-8222-222222222222','88888888-8888-4888-8888-888888888888','work_private',now());
 SQL
+# The source database also needs the reviewed platform baseline (PUBLIC CREATE/TEMP revoked) before work
+# role provisioning; do not rely on an earlier integration-test step having applied it. Synthetic CI only.
+(cd backend && BUTLER_RUNTIME_PASSWORD=synthetic-runtime-password-only-0123456789 uv run --locked python -m app.runtime_role)
 # Explicit trusted provisioning creates only a NOLOGIN role for synthetic validation.
 (cd backend && uv run --locked python -m app.work_storage --environment test --workspace synthetic-work-restore)
 BUTLER_CI_WORK_SOURCE_ROLE=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -Atc "SELECT 'butler_work_' || oid::text || '_88888888888848888888888888888888' FROM pg_database WHERE datname=current_database()")

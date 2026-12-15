@@ -9,7 +9,12 @@
 - [x] T5 Tests: SQLite, PostgreSQL, migration, restore script, leakage inventory, head pins, client parser.
 - [x] T6 `docs/OPERATIONS_OVERVIEW.md` and convergence.
 
+- [x] T7 (t_324f317f) Apply the reviewed `runtime_role` baseline to `butler_test` before the first work role provisioning in `scripts/test-db-restore.sh`; invariant untouched.
+- [ ] T8 (t_324f317f) Standalone disposable restore and full harness at the new head: not run here; for the A5 step.
+
 ## Analysis (spec, plan and tasks compared before code)
+
+- T7 (spec clarification 13, plan "restore-script fix"): the failing call is the first `work_storage` call; the only earlier ordering gap is the missing baseline on the source database. `runtime_role` requires the fresh generic scopes, which the migrated `butler_test` has. After it runs, the later source-side checks (runtime SELECT on `work_workspaces`/`work_access_grants`) hold as they did in CI. Not checked by execution here.
 
 - Every contract line in spec.md maps to T1 to T4 and to a test in T5: identity (T1; PostgreSQL identity and association tests), bounds (T3; SQLite catalogue-size tests), closed vocabulary (T1/T2; constraint tests), read-only presentation (T3/T4; grant and parser tests), audit mapping (T1/T3; migration and summary tests).
 - Constraint names in spec.md are the names the tests assert.

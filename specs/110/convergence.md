@@ -2,6 +2,15 @@
 
 Branch engineering on `codex/muse-spec110-durable`, no PR, nothing merged. Implementation commit `f79008c` (on base `9355df1`). This record is written in a later documentation-only commit. The status records, master, register and feature views are updated in the A6 step.
 
+## Restore-script fix (t_324f317f), added after base `43728054`
+
+A standalone restore at `43728054` exited 1 at `work_storage.py:83` (PUBLIC database CREATE/TEMP invariant) because the script never applied the reviewed `runtime_role` baseline to the source database; hosted CI only passed through the earlier integration step. Fix: `scripts/test-db-restore.sh` now runs `python -m app.runtime_role` on `butler_test` before the first provisioning (spec.md clarification 13). The invariant is unchanged.
+
+- Run here: reading `runtime_role.py`, the failure log, the CI workflow and the runner script to establish the cause.
+- `make check` on this host: `uv sync`, `ruff check` and `ruff format --check` passed; the not-integration pytest step failed in `test_calendar_fetch` and the `recovery_set_*` files, the known Mac host baseline class (the same files as in the earlier run above); it was not compared against a base checkout, and the frontend, policy and later `make check` steps did not run after that failure. This change touches only a shell script and spec text, so no Python test depends on it.
+- **Not run:** `bash -n` on the script and any Docker/PostgreSQL execution (no approval for those commands on this host), so the fix is **unverified by execution**. The standalone restore and full harness at the new head belong to the A5 step.
+- Remaining risk: a later source-side step in the script could also rely on state from earlier tests; only a standalone run will show that.
+
 ## What is implemented
 
 - Migration `0051_asset_version_catalogue` (after `0050_cert_model_observations`): `asset_version_targets` and `asset_version_observations`, one closed four-asset catalogue, primary key on the asset in both tables, a RESTRICT foreign key from observation to target, closed status vocabulary (`reported`, `absent`, `unreadable`) with a shape check, bounded version text, database-clock triggers on both tables, an identity guard that refuses changing an observation's asset, revoke from PUBLIC, and the `operations.asset_version_status` audit classification. Downgrade restores the 0050 mapping and drops observations before targets.

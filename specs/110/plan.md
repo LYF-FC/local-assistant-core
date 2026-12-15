@@ -13,6 +13,13 @@ Spec 109 observer shape, additive, no new dependency.
 - Files that pin the migration head move from 0050 to 0051: `test_calendar_schema.py`, `test_recovery_staging_postgres.py`, `scripts/test-db-restore.sh`.
 - The status records, the master, the register and the feature views are updated in the A6 step.
 
+## Plan: restore-script fix (t_324f317f)
+
+- `scripts/test-db-restore.sh`: run `python -m app.runtime_role` (synthetic password, same as the existing later call) against `butler_test` immediately before the first `python -m app.work_storage`. Idempotent, so the existing later call on the restored database is unchanged.
+- Not changed: `work_storage.py` (the PUBLIC database CREATE/TEMP invariant stays), migrations, grants, application code.
+- Order effect: the baseline is now in the dump, so the restored database already carries it; the existing explicit re-application after `createdb` stays, as createdb has its own default PUBLIC TEMP.
+- Check: standalone run on a fresh disposable PostgreSQL 17 (migrations then the script), then the full harness. Neither can run on this host; they run in the A5 step at the new head.
+
 ## Checklist
 
 - [x] Synthetic data only; no connector, probe, outbound call or credential.
