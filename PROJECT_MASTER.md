@@ -404,3 +404,4 @@ Merge facts only; no verification or acceptance.
 - PR #141 (spec 106): merge commit `aff05356a24bcd54553fca81f6b288bf2137cddd`.
 - PR #143 (spec 108): merge commit `4a6122127e24c099ef412c78fe8787f8d6137f75`.
 - PR #149 (spec 107): merge commit `d8ad8bee5e8657b80d68e4241cf8f4b6158636ec`.
+- PR #152 (spec 109): merge commit `7e8011cdb49eb491ee35f0c7f5835c7baeeb610c`.
