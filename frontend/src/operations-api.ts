@@ -390,3 +390,39 @@ export async function readCertificateStatus(session: Session, signal: AbortSigna
 export async function readModelStatus(session: Session, signal: AbortSignal): Promise<ModelStatus> {
   return parseModelStatus(await readRecorded("/api/v1/operations/model-status", session, signal), session);
 }
+// Spec 110: latest recorded asset version statements beside owner-approved targets. A statement is
+// a writer's claim and a target is whatever custody stored; the relation is information only and
+// approves nothing. The bounds are the spec 109 engineering bounds, not a policy.
+export const assetKeys = ["application_backend", "application_frontend", "database_engine", "local_answer_model"] as const;
+export const assetStatuses = ["reported", "absent", "unreadable"] as const;
+export const assetRelations = ["matches_target", "differs_from_target", "not_comparable"] as const;
+export type AssetRow = { key: typeof assetKeys[number]; state: ObservationState; status: typeof assetStatuses[number] | null; observed_version: string | null; recorded_at: string | null; age_seconds: number | null; target_version: string | null; relation: typeof assetRelations[number] };
+export type AssetVersionStatus = { schema_version: 1; scope: "technical_admin"; actor_id: string; checked_at: string; valid_until: string; fresh_within_seconds: 86400; clock_skew_seconds: 5; assets: AssetRow[] };
+function assetVersion(value: unknown): string { if (typeof value !== "string" || !/^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$/.test(value)) return fail(); return value; }
+export function parseAssetVersionStatus(value: unknown, session: Session): AssetVersionStatus {
+  const v = obj(value), { checked_at, valid_until, checked } = recordedEnvelope(v, ["assets"], session);
+  const rows = array(v.assets, assetKeys.length);
+  if (rows.length !== assetKeys.length) fail();
+  const assets = rows.map((item, i): AssetRow => {
+    const r = obj(item); exact(r, ["key", "state", "status", "observed_version", "recorded_at", "age_seconds", "target_version", "relation"]);
+    const key = choice(r.key, assetKeys), state = choice(r.state, ["observed", "stale", "not_observed"] as const), relation = choice(r.relation, assetRelations);
+    if (key !== assetKeys[i]) fail();
+    const target_version = r.target_version === null ? null : assetVersion(r.target_version);
+    const timing = recordedTiming(r, state, checked);
+    if (state === "not_observed") {
+      if (r.status !== null || r.observed_version !== null || relation !== "not_comparable") fail();
+      return { key, state, ...timing, status: null, observed_version: null, target_version, relation };
+    }
+    const status = choice(r.status, assetStatuses);
+    // A version belongs to a reported statement only, and the relation must follow from the two versions.
+    if ((status === "reported") !== (r.observed_version !== null)) fail();
+    const observed_version = r.observed_version === null ? null : assetVersion(r.observed_version);
+    const expected = status === "reported" && target_version !== null ? (observed_version === target_version ? "matches_target" : "differs_from_target") : "not_comparable";
+    if (relation !== expected) fail();
+    return { key, state, ...timing, status, observed_version, target_version, relation };
+  });
+  return { schema_version: 1, scope: "technical_admin", actor_id: session.user.id, checked_at, valid_until, fresh_within_seconds: OBSERVATION_FRESH_SECONDS, clock_skew_seconds: OBSERVATION_SKEW_SECONDS, assets };
+}
+export async function readAssetVersionStatus(session: Session, signal: AbortSignal): Promise<AssetVersionStatus> {
+  return parseAssetVersionStatus(await readRecorded("/api/v1/operations/asset-version-status", session, signal), session);
+}

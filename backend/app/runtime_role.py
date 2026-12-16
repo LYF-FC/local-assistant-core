@@ -188,6 +188,18 @@ def configure(connection, password: str) -> None:
                 "public.model_availability_observations TO {}"
             ).format(sql.Identifier(ROLE))
         )
+        # Spec 110: a recorder overwrites the latest statement per asset; nothing deletes rows.
+        # Approved targets are administrative custody: the application role may only read them.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT, UPDATE ON public.asset_version_observations TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL("GRANT SELECT ON public.asset_version_targets TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         # Spec 097: members declare and remove holiday dates; rows are never updated or truncated.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, DELETE ON public.routine_holidays TO {}").format(

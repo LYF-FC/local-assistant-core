@@ -6,6 +6,7 @@ import RecoveryStatusSection from "./RecoveryStatusSection";
 import WorkerStatusSection from "./WorkerStatusSection";
 import CapacityStatusSection from "./CapacityStatusSection";
 import CertificateModelSection from "./CertificateModelSection";
+import AssetVersionSection from "./AssetVersionSection";
 import OperationsReportSection from "./OperationsReportSection";
 import { jobStates, OperationsError, readOperations, type Snapshot } from "./operations-api";
 
@@ -57,6 +58,7 @@ export default function OperationsPanel({ session, onUnauthorized }: { session: 
     <WorkerStatusSection session={session} onUnauthorized={onUnauthorized} />
     <CapacityStatusSection session={session} onUnauthorized={onUnauthorized} />
     <CertificateModelSection session={session} onUnauthorized={onUnauthorized} />
+    <AssetVersionSection session={session} onUnauthorized={onUnauthorized} />
     <OperationsReportSection session={session} onUnauthorized={onUnauthorized} />
     {snapshot && <>
       <p>Checked {snapshot.checked_at}. Valid no later than {snapshot.valid_until}.</p>

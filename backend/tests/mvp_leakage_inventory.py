@@ -350,6 +350,7 @@ group(
         ("POST", "/capacity-status", swept("operations", "admin")),
         ("POST", "/certificate-status", swept("operations", "admin")),
         ("POST", "/model-status", swept("operations", "admin")),
+        ("POST", "/asset-version-status", swept("operations", "admin")),
     ],
 )
 group(

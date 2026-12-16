@@ -38,6 +38,8 @@ docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -
 docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "ALTER TABLE capacity_observations DISABLE TRIGGER butler_capacity_observations_clock; INSERT INTO capacity_observations (category,recorded_at,value_bytes) VALUES ('disk_headroom','2026-01-02T03:04:05Z',4096); ALTER TABLE capacity_observations ENABLE TRIGGER butler_capacity_observations_clock;"
 # Spec 109: the fixture rows disable the clock triggers as the table owner to keep a fixed time.
 docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "ALTER TABLE certificate_observations DISABLE TRIGGER butler_certificate_observations_clock; INSERT INTO certificate_observations (certificate,recorded_at,expires_at) VALUES ('local_https','2026-01-02T03:04:05Z','2027-01-02T03:04:05Z'); ALTER TABLE certificate_observations ENABLE TRIGGER butler_certificate_observations_clock; ALTER TABLE model_availability_observations DISABLE TRIGGER butler_model_observations_clock; INSERT INTO model_availability_observations (model,recorded_at,availability) VALUES ('embedding_model','2026-01-02T03:04:05Z','unavailable'); ALTER TABLE model_availability_observations ENABLE TRIGGER butler_model_observations_clock;"
+# Spec 110: an approved target and its observation (the observation needs the target first).
+docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 -c "INSERT INTO asset_version_targets (asset,target_version) VALUES ('database_engine','16.4'); ALTER TABLE asset_version_observations DISABLE TRIGGER butler_asset_version_observations_guard; INSERT INTO asset_version_observations (asset,recorded_at,status,observed_version) VALUES ('database_engine','2026-01-02T03:04:05Z','reported','16.3'); ALTER TABLE asset_version_observations ENABLE TRIGGER butler_asset_version_observations_guard;"
 # Synthetic interrupted delivery: backup/restore must preserve the queue state.
 docker exec -i "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO users (id,slug,display_name,is_active,created_at,updated_at)
@@ -76,6 +78,9 @@ VALUES ('88888888-8888-4888-8888-888888888888','synthetic-work-restore',true,now
 INSERT INTO work_access_grants (user_id,workspace_id,capability,created_at)
 VALUES ('22222222-2222-4222-8222-222222222222','88888888-8888-4888-8888-888888888888','work_private',now());
 SQL
+# The source database also needs the reviewed platform baseline (PUBLIC CREATE/TEMP revoked) before work
+# role provisioning; do not rely on an earlier integration-test step having applied it. Synthetic CI only.
+(cd backend && BUTLER_RUNTIME_PASSWORD=synthetic-runtime-password-only-0123456789 uv run --locked python -m app.runtime_role)
 # Explicit trusted provisioning creates only a NOLOGIN role for synthetic validation.
 (cd backend && uv run --locked python -m app.work_storage --environment test --workspace synthetic-work-restore)
 BUTLER_CI_WORK_SOURCE_ROLE=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -Atc "SELECT 'butler_work_' || oid::text || '_88888888888848888888888888888888' FROM pg_database WHERE datname=current_database()")
@@ -294,7 +299,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0050_cert_model_observations ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0051_asset_version_catalogue ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.
@@ -306,6 +311,7 @@ RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -At
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT category || ':' || value_bytes FROM capacity_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == disk_headroom:4096 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT certificate || ':' || to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD') FROM certificate_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == local_https:2027-01-02 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT model || ':' || availability FROM model_availability_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == embedding_model:unavailable ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT o.asset || ':' || o.status || ':' || o.observed_version || ':' || t.target_version FROM asset_version_observations o JOIN asset_version_targets t USING (asset) WHERE o.recorded_at='2026-01-02T03:04:05Z'")" == database_engine:reported:16.3:16.4 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT scope_key || ':' || holiday_date FROM routine_holidays WHERE id='99999999-9999-4999-8999-000000000971'")" == household_shared:2026-12-25 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT rule || ':' || state FROM needs_candidate_states WHERE id='99999999-9999-4999-8999-000000000991'")" == task_overdue:dismissed ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT connector || ':' || action_class || ':' || (revoked_at IS NOT NULL) FROM connector_policies WHERE id='99999999-9999-4999-8999-000000001021'")" == synthetic_stub:external_send:true ]]
@@ -385,6 +391,12 @@ for table in certificate_observations model_availability_observations; do
   done
   [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', '$table', 'DELETE,TRUNCATE')")" == f ]]
 done
+for privilege in SELECT INSERT UPDATE; do
+  [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'asset_version_observations', '$privilege')")" == t ]]
+done
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'asset_version_observations', 'DELETE,TRUNCATE')")" == f ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'asset_version_targets', 'SELECT')")" == t ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT has_table_privilege('butler_runtime', 'asset_version_targets', 'INSERT,UPDATE,DELETE,TRUNCATE')")" == f ]]
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python -m app.work_storage --environment test --workspace synthetic-work-restore)
 BUTLER_CI_WORK_RESTORE_ROLE=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT 'butler_work_' || oid::text || '_88888888888848888888888888888888' FROM pg_database WHERE datname=current_database()")
 [[ "$BUTLER_CI_WORK_RESTORE_ROLE" =~ ^butler_work_[0-9]+_88888888888848888888888888888888$ && "$BUTLER_CI_WORK_SOURCE_ROLE" != "$BUTLER_CI_WORK_RESTORE_ROLE" ]]
