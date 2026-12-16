@@ -1,0 +1,35 @@
+# Convergence: spec 111
+
+Written after the implementation. It records what exists, what was tested at which level, and what remains. Nothing here is an acceptance.
+
+## Implemented (branch `codex/muse-spec111-durable`, on `main` at `0ec5eef`)
+
+- Migration `backend/alembic/versions/0052_needs_choice_undo.py`: `ck_needs_candidate_choice` also permits `state IS NULL AND snoozed_until IS NULL`. The downgrade refuses (a `DO` block raises) while such a row exists; otherwise it restores the earlier constraint. The model's constraint matches. No grant, role, table or column changed (`runtime_role.py` untouched). The migration and the downgrade rule await owner approval, as the spec says.
+- `app/needs.py`: `undo()` (row lock, the same hiding rule the briefing uses, UPDATE of the existing row, `needs.undone` audit in the same transaction, idempotent `changed: false` replay, 409 `needs.nothing_to_undo` otherwise) and `choices()` (own active hiding rows, at most 100, filtered by `eligible()`). Routes `POST /api/v1/needs/undo` and `/choices`.
+- Calendar permanent Dismiss: unchanged and still refused (422); no control added.
+- Frontend: strict `parseNeedChoices`, `listNeedChoices`, `undoNeed` in `calendars-api.ts`; a "Hidden by you" section with Undo in `NeedsCandidates.tsx` (both briefing views use it); `choiceText` in `daily-overview.ts`.
+- Head references moved to 0052 in `test_calendar_schema.py`, `test_recovery_staging_postgres.py` and `scripts/test-db-restore.sh` (the restore script was edited but not run).
+- The route inventory in `tests/mvp_leakage_inventory.py` credits the two new routes.
+- `docs/CALENDARS.md` and `DECISIONS.md` describe the behaviour and the owner decision with its open points.
+
+## Tested
+
+| Level | What | Result |
+|---|---|---|
+| SQLite unit (backend) | `test_needs_candidate_controls.py`, `test_calendar_derived_needs.py`: undo of snooze and dismissal; neutral and unconfirmed afterwards; replay leaves one row and one `needs.undone`; confirmation, elapsed snooze, stored calendar dismissal and missing row give 409; second viewer and revoked viewer refused; bad CSRF and no session refused; audit failure leaves the row unchanged (503, no success); list bounded and drops a forgotten record; calendar Dismiss still 422 | passed locally |
+| Frontend unit | parser refuses unknown rule, source type, choice, extra fields, duplicates and more than 100 items; undo request and reply shape (`calendars-api.test.ts`); typecheck and production build | passed locally (`make frontend`) |
+| Lint, format, repository policy | `ruff check`, `ruff format --check`, `make policy` | passed locally |
+| PostgreSQL | written, **not run**: `test_migrations.py` (old rows, refused downgrade with a neutral row and nothing changed, downgrade after removing it, re-upgrade, audit rows retained); `test_needs_candidate_states_postgres.py` (neutral pair only, other combinations refused, runtime DELETE and TRUNCATE denied, competing undo requests through separate connections in the `ws` fresh database give one neutral row and one success event) | not run here |
+| Browser | written, **not run**: new test in `frontend/e2e/calendars.spec.ts` (two synthetic viewers, undo of a dismissal and a snooze, reload, calendar Dismiss never offered, phone-width check and screenshot). `scripts/test-containers.sh` already runs `calendars.spec.ts` with `BUTLER_CALENDAR_BROWSER_TESTS=1`, so hosted CI runs it. No Playwright video or trace recording was made | not run here |
+
+## Not run, and a local failure to note
+
+- `make check` did not finish green in this macOS sandbox: the backend run reported failures and errors in `test_recovery_set_*`, `test_recovery_staging.py` and one `test_calendar_fetch.py` test. They are outside this change; the handoff states whether they were also reproduced on the base commit.
+- No PostgreSQL, container, browser, `scripts/test-db-restore.sh`, restart or host check was run.
+
+## Remains
+
+- Owner approval of the migration text, the neutral-pair constraint and the refusing downgrade, and answers to the other open questions in `spec.md`.
+- Disposable PostgreSQL and hosted browser runs, then independent review; Playwright videos and traces for desktop and phone as the A5 plan asks.
+- Owner gate acceptance and any real connector authority stay separate and are not claimed.
+- Status records, the master and the register are updated in the A6 step.

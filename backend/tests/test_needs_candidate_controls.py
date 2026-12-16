@@ -314,3 +314,211 @@ def test_approval_cap_and_truncation(auth_client, clock):
     needs = view(auth_client, h)["needs_candidates"]
     assert needs["truncated"] is False
     assert [n["sources"][0]["id"] for n in needs["items"]] == ids[1:]
+
+
+# Spec 111: undo of a snooze or a dismissal.
+
+
+def undo(client, h, code, scope="household_shared", **extra):
+    rule, source = code.split(":")
+    return client.post(
+        "/api/v1/needs/undo",
+        headers=h,
+        json={"scope": scope, "rule": rule, "source_id": source, **extra},
+    )
+
+
+def listing(client, h, scope="household_shared"):
+    return client.post("/api/v1/needs/choices", headers=h, json={"scope": scope})
+
+
+def hidden(client, h, scope="household_shared"):
+    response = listing(client, h, scope)
+    assert response.status_code == 200, response.text
+    return {item["code"]: item for item in response.json()["items"]}
+
+
+def undone(store):
+    return [e for e in events(store) if e.event_type == "needs.undone"]
+
+
+@pytest.mark.parametrize("action", ["dismiss", "snooze"])
+def test_undo_returns_a_hidden_candidate_unconfirmed(auth_client, auth_store, clock, action):
+    h = signin(auth_client)
+    row = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{row['id']}"
+    assert choose(auth_client, h, "confirm", code).status_code == 200
+    if action == "dismiss":
+        assert choose(auth_client, h, "dismiss", code).status_code == 200
+    else:
+        assert snooze(auth_client, h, code, NOW + timedelta(days=2)).status_code == 200
+    assert items(view(auth_client, h)) == {}
+    assert list(hidden(auth_client, h)) == [code]
+    response = undo(auth_client, h, code)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "schema_version": 1,
+        "scope": "household_shared",
+        "code": code,
+        "state": "neutral",
+        "snoozed_until": None,
+        "changed": True,
+    }
+    # Neutral, not the earlier confirmation, and no longer listed.
+    assert items(view(auth_client, h)) == {code: False}
+    assert hidden(auth_client, h) == {}
+    (neutral,) = stored(auth_store)
+    assert (neutral.state, neutral.snoozed_until) == (None, None)
+    (event,) = undone(auth_store)
+    assert event.result_status == "success" and event.entity_id == row["id"]
+    assert event.metadata_json == {
+        "code": code,
+        "from": "dismissed" if action == "dismiss" else "snoozed",
+    }
+    # The latest choice still wins afterwards, on the same row.
+    assert choose(auth_client, h, "confirm", code).status_code == 200
+    assert items(view(auth_client, h)) == {code: True}
+    assert len(stored(auth_store)) == 1
+
+
+def test_a_repeated_undo_leaves_one_reversal_and_one_event(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    row = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{row['id']}"
+    assert choose(auth_client, h, "dismiss", code).status_code == 200
+    first = undo(auth_client, h, code)
+    (before,) = stored(auth_store)
+    clock["now"] += timedelta(minutes=5)
+    again = [undo(auth_client, h, code) for _ in range(3)]
+    assert first.json()["changed"] is True
+    assert [r.status_code for r in again] == [200] * 3
+    assert [r.json() for r in again] == [{**first.json(), "changed": False}] * 3
+    (after,) = stored(auth_store)
+    assert (after.state, after.snoozed_until, after.updated_at) == (None, None, before.updated_at)
+    assert len(undone(auth_store)) == 1
+
+
+def test_only_an_active_choice_can_be_undone(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    rows = [task(auth_client, h, due_at=OVERDUE).json() for _ in range(3)]
+    confirmed, elapsed, never = (f"task_overdue:{r['id']}" for r in rows)
+    assert choose(auth_client, h, "confirm", confirmed).status_code == 200
+    assert snooze(auth_client, h, elapsed, NOW + timedelta(days=1)).status_code == 200
+    clock["now"] += timedelta(days=1)
+    h = signin(auth_client)
+
+    def snapshot():
+        return sorted(
+            ((r.source_id, r.state, r.snoozed_until) for r in stored(auth_store)),
+            key=lambda row: str(row[0]),
+        )
+
+    before = snapshot()
+    for code in (confirmed, elapsed, never, f"task_overdue:{uuid4()}"):
+        assert undo(auth_client, h, code).status_code == 409
+    assert snapshot() == before
+    assert items(view(auth_client, h))[confirmed] is True
+    assert hidden(auth_client, h) == {}
+    assert undone(auth_store) == []
+    denied = [e.event_type for e in events(auth_store) if e.result_status == "denied"]
+    assert denied == ["needs.nothing_to_undo"] * 4
+
+
+def test_undo_covers_the_other_supported_rules(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    waiting = approval(auth_client, h).json()
+    ending = routine(auth_client, h, ends_on="2026-11-10").json()
+    wanted = [f"approval_pending:{waiting['id']}", f"routine_window_ending:{ending['id']}"]
+    for code in wanted:
+        assert choose(auth_client, h, "dismiss", code).status_code == 200
+    assert set(hidden(auth_client, h)) == set(wanted)
+    for code in wanted:
+        assert undo(auth_client, h, code).json()["changed"] is True
+    assert hidden(auth_client, h) == {}
+    assert len(undone(auth_store)) == 2
+
+
+def test_one_viewer_cannot_see_or_undo_anothers_choice(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    row = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{row['id']}"
+    assert choose(auth_client, h, "dismiss", code).status_code == 200
+    grant(auth_store, "bob")
+    bob = signin(auth_client, "bob")
+    assert hidden(auth_client, bob) == {}
+    assert undo(auth_client, bob, code).status_code == 409
+    assert [r.state for r in stored(auth_store)] == ["dismissed"]
+    assert items(view(auth_client, bob)) == {code: False}
+    h = signin(auth_client)
+    assert items(view(auth_client, h)) == {}
+    assert list(hidden(auth_client, h)) == [code]
+    # A viewer whose grant was revoked cannot list or undo their own choice either.
+    grant(auth_store, "alice", enabled=False)
+    assert undo(auth_client, h, code).status_code == 403
+    assert listing(auth_client, h).status_code == 403
+    assert [r.state for r in stored(auth_store)] == ["dismissed"]
+    assert undone(auth_store) == []
+
+
+def test_undo_refuses_bad_sessions_and_input(auth_client, auth_store, clock):
+    h = signin(auth_client)
+    row = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{row['id']}"
+    assert choose(auth_client, h, "dismiss", code).status_code == 200
+    assert undo(auth_client, {"X-CSRF-Token": "wrong"}, code).status_code == 403
+    assert undo(auth_client, h, f"inferred_need:{row['id']}").status_code == 422
+    assert undo(auth_client, h, code, until="2026-11-20T09:00:00Z").status_code == 422
+    auth_client.cookies.clear()
+    assert undo(auth_client, h, code).status_code == 401
+    assert listing(auth_client, h).status_code == 401
+    assert [r.state for r in stored(auth_store)] == ["dismissed"]
+    assert undone(auth_store) == []
+
+
+def test_an_audit_failure_keeps_the_undo_out(auth_client, auth_store, clock, monkeypatch):
+    h = signin(auth_client)
+    row = task(auth_client, h, due_at=OVERDUE).json()
+    code = f"task_overdue:{row['id']}"
+    assert snooze(auth_client, h, code, NOW + timedelta(days=2)).status_code == 200
+    real = identity.audit
+
+    def fail(db, event, *args, **kwargs):
+        if event == "needs.undone":
+            raise SQLAlchemyError("synthetic audit failure")
+        return real(db, event, *args, **kwargs)
+
+    monkeypatch.setattr(identity, "audit", fail)
+    response = undo(auth_client, h, code)
+    assert response.status_code == 503 and "changed" not in response.text
+    (kept,) = stored(auth_store)
+    assert kept.state is None and kept.snoozed_until is not None
+    assert undone(auth_store) == []
+    assert items(view(auth_client, h)) == {}
+
+
+def test_the_hidden_list_is_bounded_and_leaves_out_records_no_longer_open(
+    auth_client, clock, monkeypatch
+):
+    h = signin(auth_client)
+    rows = [task(auth_client, h, due_at=OVERDUE).json() for _ in range(3)]
+    wanted = [f"task_overdue:{r['id']}" for r in rows]
+    for code in wanted:
+        clock["now"] += timedelta(minutes=1)
+        assert choose(auth_client, h, "dismiss", code).status_code == 200
+    listed = listing(auth_client, h).json()
+    assert [i["code"] for i in listed["items"]] == wanted[::-1] and listed["truncated"] is False
+    assert set(listed["items"][0]) == {
+        "code",
+        "rule",
+        "source_type",
+        "source_id",
+        "choice",
+        "snoozed_until",
+    }
+    monkeypatch.setattr("app.needs.CHOICE_LIMIT", 2)
+    capped = listing(auth_client, h).json()
+    assert [i["code"] for i in capped["items"]] == wanted[::-1][:2]
+    assert capped["truncated"] is True
+    monkeypatch.setattr("app.needs.CHOICE_LIMIT", 100)
+    assert task_call(auth_client, h, rows[2], "forget").status_code == 200
+    assert set(hidden(auth_client, h)) == set(wanted[:2])

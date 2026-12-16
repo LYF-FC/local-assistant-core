@@ -118,6 +118,20 @@ group(
             ),
         )
         for action in ("confirm", "dismiss", "snooze")
+    ]
+    + [
+        (
+            "POST",
+            f"/{action}",
+            credited(
+                "own-viewer state only (spec 111): the list and the undo read and change only the "
+                "caller's own rows, another viewer or a revoked grant gets nothing and changes nothing, "
+                "and a missing session or bad CSRF token is refused",
+                "test_needs_candidate_controls.py::test_one_viewer_cannot_see_or_undo_anothers_choice",
+                "test_needs_candidate_controls.py::test_undo_refuses_bad_sessions_and_input",
+            ),
+        )
+        for action in ("undo", "choices")
     ],
 )
 group(

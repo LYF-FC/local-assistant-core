@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from app.models import NeedsCandidateState
+from app.models import AuditEvent, NeedsCandidateState
 
 pytestmark = pytest.mark.integration
 
@@ -58,8 +58,12 @@ def test_runtime_role_can_select_insert_update_but_not_delete_or_truncate(
         ({"rule": "inferred_need"}, "ck_needs_candidate_rule"),
         ({"kind": "approval"}, "ck_needs_candidate_rule"),
         ({"state": "snoozed"}, "ck_needs_candidate_choice"),
-        ({"state": None}, "ck_needs_candidate_choice"),
+        ({"state": "undone"}, "ck_needs_candidate_choice"),
         ({"until": "2030-01-01T00:00:00Z"}, "ck_needs_candidate_choice"),
+        (
+            {"state": "confirmed", "until": "2030-01-01T00:00:00Z"},
+            "ck_needs_candidate_choice",
+        ),
     ],
 )
 def test_database_refuses_rows_outside_the_contract(scenario, runtime_engine, change, constraint):
@@ -118,3 +122,101 @@ def test_concurrent_choices_on_one_candidate_keep_one_row(scenario):
         "/api/v1/needs/dismiss", headers=h, json={**body, "source_id": str(uuid4())}
     )
     assert missing.status_code == 404
+
+
+# Spec 111. A neutral row cannot be deleted by the runtime role and it blocks the downgrade of a
+# migrated database, so these tests run in the fresh-database ``ws`` fixture and never in the
+# shared migrated database.
+
+
+def test_only_the_neutral_pair_is_new_and_the_runtime_role_cannot_delete_it(ws):
+    runtime, owner = ws.db.runtime_engine, ws.db.owner_engine
+    values = {
+        "owner": ws.uid,
+        "scope": "household_shared",
+        "rule": "task_overdue",
+        "kind": "manual_task",
+        "state": None,
+        "until": None,
+    }
+    with runtime.begin() as connection:
+        connection.execute(text(INSERT), values)
+        connection.execute(text(INSERT), {**values, "rule": "document_review", "kind": "document"})
+    for change in (
+        {"state": "snoozed"},
+        {"state": "undone"},
+        {"state": "confirmed", "until": "2030-01-01T00:00:00Z"},
+        {"state": "dismissed", "until": "2030-01-01T00:00:00Z"},
+    ):
+        with (
+            pytest.raises(IntegrityError, match="ck_needs_candidate_choice"),
+            runtime.begin() as connection,
+        ):
+            connection.execute(text(INSERT), {**values, "rule": "task_due", **change})
+    # A snooze with a time is still valid.
+    with runtime.begin() as connection:
+        connection.execute(
+            text(INSERT), {**values, "rule": "task_due", "until": "2030-01-01T00:00:00Z"}
+        )
+    with owner.connect() as connection:
+        neutral = connection.scalar(
+            text(
+                "SELECT count(*) FROM needs_candidate_states "
+                "WHERE state IS NULL AND snoozed_until IS NULL"
+            )
+        )
+        assert neutral == 2
+    # Undo is an UPDATE of the existing row; the runtime role still cannot delete it.
+    with runtime.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE needs_candidate_states SET state = 'dismissed' WHERE rule = 'document_review'"
+            )
+        )
+        connection.execute(
+            text("UPDATE needs_candidate_states SET state = NULL WHERE rule = 'document_review'")
+        )
+    for statement in (
+        "DELETE FROM public.needs_candidate_states WHERE state IS NULL",
+        "TRUNCATE public.needs_candidate_states",
+    ):
+        with pytest.raises(DBAPIError, match="permission denied"), runtime.begin() as connection:
+            connection.execute(text(statement))
+
+
+def test_competing_undo_requests_leave_one_neutral_row_and_one_success_event(ws):
+    body = {"scope": "household_shared", "payload": {"note": "synthetic-only"}}
+    record = ws.client.post("/api/v1/approvals", headers=ws.headers, json=body).json()
+    target = {"scope": "household_shared", "rule": "approval_pending", "source_id": record["id"]}
+    dismissed = ws.client.post("/api/v1/needs/dismiss", headers=ws.headers, json=target)
+    assert dismissed.status_code == 200
+
+    def undo(_):
+        response = ws.client.post("/api/v1/needs/undo", headers=ws.headers, json=target)
+        return response.status_code, response.json().get("changed")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(undo, range(6)))
+    assert [status for status, _ in results] == [200] * 6
+    assert sorted(changed for _, changed in results) == [False] * 5 + [True]
+    with ws.db.owner() as db:
+        (row,) = db.scalars(
+            select(NeedsCandidateState).where(NeedsCandidateState.owner_id == ws.uid)
+        ).all()
+        assert (row.state, row.snoozed_until) == (None, None)
+        assert row.source_id == UUID(record["id"])
+        written = db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type == "needs.undone", AuditEvent.entity_id == record["id"]
+            )
+        ).all()
+        assert len(written) == 1 and written[0].result_status == "success"
+    # A later choice replaces the neutral row rather than adding one.
+    assert (
+        ws.client.post("/api/v1/needs/confirm", headers=ws.headers, json=target).status_code == 200
+    )
+    with ws.db.owner() as db:
+        (row,) = db.scalars(
+            select(NeedsCandidateState).where(NeedsCandidateState.owner_id == ws.uid)
+        ).all()
+        assert row.state == "confirmed"

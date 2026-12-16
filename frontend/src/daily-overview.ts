@@ -1,5 +1,5 @@
 import type { Session } from "./api";
-import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate, type NextAction, type RoutineItem } from "./calendars-api";
+import { CalendarError, getBriefing, type AgendaCalendar, type AgendaEvent, type Briefing, type NeedCandidate, type NeedChoice, type NextAction, type RoutineItem } from "./calendars-api";
 import { DocumentError, list, type Document, type Page } from "./documents-api";
 import { listReminders, ReminderError, type ReminderPage } from "./reminders-api";
 import { taskScopes, type TaskScope } from "./tasks-api";
@@ -112,17 +112,23 @@ export function routineNote(row: RoutineItem): string {
     : { open: "Task open", done: "Task completed", cancelled: "Task cancelled" }[row.task_status];
   return `Routine · ${when} · ${state}.`;
 }
+const needRuleText = {
+  task_due: "An open task is due in this period",
+  routine_window_ending: "A finite routine ends in this period",
+  document_review: "A document is marked as not reviewed",
+  filing_failed: "A filing is recorded as failed",
+  notification_failed: "A notification is recorded as failed",
+  task_overdue: "An open task is overdue",
+  approval_pending: "An approval is waiting for a decision",
+  calendar_overload_day: "A calendar holds more than 6 events on one day in this period",
+};
+// A choice the viewer made and can undo (spec 111): identifiers only, never the record's text.
+export function choiceText(row: NeedChoice): string {
+  const until = row.snoozed_until ? ` until ${new Date(row.snoozed_until).toLocaleString()}` : "";
+  return `${row.choice === "snoozed" ? "Snoozed" : "Dismissed"}${until}: ${needRuleText[row.rule]}. Source: ${row.source_type.replace("_", " ")} ${row.source_id}.`;
+}
 export function needText(row: NeedCandidate): string {
-  const rule = {
-    task_due: "An open task is due in this period",
-    routine_window_ending: "A finite routine ends in this period",
-    document_review: "A document is marked as not reviewed",
-    filing_failed: "A filing is recorded as failed",
-    notification_failed: "A notification is recorded as failed",
-    task_overdue: "An open task is overdue",
-    approval_pending: "An approval is waiting for a decision",
-    calendar_overload_day: "A calendar holds more than 6 events on one day in this period",
-  }[row.rule];
+  const rule = needRuleText[row.rule];
   const calendar = row.rule !== "calendar_overload_day" ? ""
     : `${row.freshness === "trusted" ? "" : " Calendar freshness cannot be trusted."} Confirm or snooze applies to this whole calendar, on every day; it cannot be dismissed.`;
   return `${row.confirmed ? "Confirmed candidate" : "Candidate, not confirmed"}: ${rule}. Source: ${row.sources.map(source => `${source.type.replace("_", " ")} ${source.id}`).join(", ")}.${calendar}`;

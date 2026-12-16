@@ -10,7 +10,7 @@ from test_briefing_needs_candidates import codes, view
 from test_calendars import call, create, occurrence, window
 from test_manual_tasks import call as task_call
 from test_manual_tasks import create as task
-from test_needs_candidate_controls import choose, grant, items, snooze, stored
+from test_needs_candidate_controls import choose, grant, hidden, items, snooze, stored, undo
 
 from app import calendar_view, calendars, identity
 from app.config import settings
@@ -161,6 +161,43 @@ def test_a_stored_calendar_dismissal_hides_nothing(auth_client, auth_store, cloc
     assert items(view(auth_client, h)) == {code: False}
     assert choose(auth_client, h, "confirm", code).status_code == 200
     assert items(view(auth_client, h)) == {code: True}
+
+
+def test_undo_recovers_a_calendar_snooze_but_never_enables_dismissal(
+    auth_client, auth_store, clock
+):
+    h = signin(auth_client)
+    source = calendar(auth_client, h, events(7))
+    code = f"calendar_overload_day:{source}"
+    assert snooze(auth_client, h, code, NOW + timedelta(days=1)).status_code == 200
+    assert overload(view(auth_client, h)) == {}
+    assert undo(auth_client, h, code).json()["changed"] is True
+    assert items(view(auth_client, h)) == {code: False}
+    assert undo(auth_client, h, code).json()["changed"] is False
+    refused = choose(auth_client, h, "dismiss", code)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "Access denied"})
+    (row,) = stored(auth_store)
+    assert (row.state, row.snoozed_until) == (None, None)
+    with auth_store() as db:
+        written = db.scalars(
+            select(AuditEvent.event_type).where(AuditEvent.event_type.startswith("needs."))
+        ).all()
+    assert written.count("needs.undone") == 1 and "needs.dismissed" not in written
+
+
+def test_a_stale_stored_calendar_dismissal_is_neither_listed_nor_undone(
+    auth_client, auth_store, clock
+):
+    h = signin(auth_client)
+    source = calendar(auth_client, h, events(7))
+    code = f"calendar_overload_day:{source}"
+    assert choose(auth_client, h, "confirm", code).status_code == 200
+    with auth_store.begin() as db:
+        db.scalars(select(NeedsCandidateState)).one().state = "dismissed"
+    assert hidden(auth_client, h) == {}
+    assert undo(auth_client, h, code).status_code == 409
+    assert [r.state for r in stored(auth_store)] == ["dismissed"]
+    assert choose(auth_client, h, "dismiss", code).status_code == 422
 
 
 def test_other_rules_can_still_be_dismissed(auth_client, clock):
