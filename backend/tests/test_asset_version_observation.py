@@ -268,7 +268,10 @@ def test_migration_renders_upgrade_and_downgrade_sql():
 
     def render(direction, revisions):
         output = StringIO()
-        config = Config(str(backend / "alembic.ini"), output_buffer=output)
+        # No ini filename: env.py only calls logging.config.fileConfig when a
+        # config file is set, and that would disable the app loggers that
+        # later tests in this pytest process assert on.
+        config = Config(output_buffer=output)
         config.set_main_option("script_location", str(backend / "alembic"))
         getattr(command, direction)(config, revisions, sql=True)
         return output.getvalue()
