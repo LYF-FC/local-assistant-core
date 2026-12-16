@@ -9,8 +9,8 @@
 - [x] T5 Tests: SQLite, PostgreSQL, migration, restore script, leakage inventory, head pins, client parser.
 - [x] T6 `docs/OPERATIONS_OVERVIEW.md` and convergence.
 
-- [x] T7 (t_324f317f) Apply the reviewed `runtime_role` baseline to `butler_test` before the first work role provisioning in `scripts/test-db-restore.sh`; invariant untouched.
-- [ ] T8 (t_324f317f) Standalone disposable restore and full harness at the new head: not run here; for the A5 step.
+- [x] T7 Apply the reviewed `runtime_role` baseline to `butler_test` before the first work role provisioning in `scripts/test-db-restore.sh`; invariant untouched.
+- [x] T8 Standalone disposable restore and full harness at head `4085b994`: run outside this authoring step with the receipts and limits in the convergence addendum of 16 December 2026. Hosted CI, browser tests and independent review remain unrun.
 
 ## Analysis (spec, plan and tasks compared before code)
 

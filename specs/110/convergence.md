@@ -2,7 +2,7 @@
 
 Branch engineering on `codex/muse-spec110-durable`, no PR, nothing merged. Implementation commit `f79008c` (on base `9355df1`). This record is written in a later documentation-only commit. The status records, master, register and feature views are updated in the A6 step.
 
-## Restore-script fix (t_324f317f), added after base `43728054`
+## Restore-script fix, added after base `43728054`
 
 A standalone restore at `43728054` exited 1 at `work_storage.py:83` (PUBLIC database CREATE/TEMP invariant) because the script never applied the reviewed `runtime_role` baseline to the source database; hosted CI only passed through the earlier integration step. Fix: `scripts/test-db-restore.sh` now runs `python -m app.runtime_role` on `butler_test` before the first provisioning (spec.md clarification 13). The invariant is unchanged.
 
@@ -41,3 +41,15 @@ A standalone restore at `43728054` exited 1 at `work_storage.py:83` (PUBLIC data
 - Owner answers to the open questions in spec.md (assets, statuses, version format, bounds, endpoint and event names, target custody procedure, frontend before browser test).
 - No writer, target-entry procedure, probe or upgrade exists; Gate 10 verification and acceptance are not affected.
 - Two untracked A5 files (`test_plan.md`, `spec110_test_receipt.json`) were present at the start and are untouched. The plan names tables, roles and checks (`asset_version_entries`, `audit_log`, a `technical_admin` database role, a "Service unavailable" banner) that do not exist in this design; it does not describe the built schema.
+
+## Addendum, 16 December 2026: exact-head evidence for `4085b994`
+
+This addendum supersedes the "not run" statements above for PostgreSQL, the restore script and the full harness. Those statements stay as written because they were true when made. Prior head: `4085b9942e97f64dd862d5a527c979c5d4a9c5ab` on base `7e8011cdb49eb491ee35f0c7f5835c7baeeb610c` (the merge of PR #152, spec 109). Evidence was produced outside Git in an evidence harness; receipts are not part of the repository.
+
+- **Full local harness:** `failures=0` at the exact head, using the Mac baseline allowance of up to 52 failed tests and 652 errors in the backend unit suite (the known host-baseline files). The baseline was not compared on a base checkout.
+- **Disposable PostgreSQL integration suite:** passed inside that harness run. The PostgreSQL test file has no separate receipt of its own.
+- **Linux VM restore drill:** `drill_exit=0` for restore receipt `20261216T050104Z`. The drill ran on a Lima VM with `apparmor=unconfined` on the PostgreSQL container. It is branch evidence only, not host certification.
+
+Distinctions: these are new candidate-validation results by the evidence harness. They are not hosted CI, not independent review and not owner acceptance. A documentation-only commit follows this head, so the exact-head validation must be repeated for that commit.
+
+**Still unrun:** hosted CI, any browser test (none added), independent review. Owner acceptance has not happened; the open wording in spec.md is unanswered. Nothing is merged and no gate status changes.
