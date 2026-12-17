@@ -11,7 +11,7 @@ const cases:{name:string;original:string;status:string;text:string;pages:number}
 const MIB=1024*1024;
 const sha=(bytes:Buffer)=>createHash("sha256").update(bytes).digest("hex");
 const fixture=(name:string)=>Buffer.from(cases.find(x=>x.name===name)!.original,"base64");
-async function login(page:Page){await page.goto("/");await page.getByLabel("Username",{exact:true}).fill("browser-documents-owner");await page.getByLabel("Password",{exact:true}).fill("synthetic-browser-password-only-0123456789");const response=page.waitForResponse(r=>r.url().endsWith("/api/v1/auth/login"));await page.getByRole("button",{name:"Sign in",exact:true}).click();expect((await response).status()).toBe(200);await page.getByRole("navigation",{name:"Local records"}).getByRole("button",{name:"Documents",exact:true}).click();await expect(page.getByRole("button",{name:"Reload documents",exact:true})).toBeEnabled();}
+async function login(page:Page){await page.goto("/");await page.getByLabel("Username",{exact:true}).fill("browser-documents-binary");await page.getByLabel("Password",{exact:true}).fill("synthetic-browser-password-only-0123456789");const response=page.waitForResponse(r=>r.url().endsWith("/api/v1/auth/login"));await page.getByRole("button",{name:"Sign in",exact:true}).click();expect((await response).status()).toBe(200);await page.getByRole("navigation",{name:"Local records"}).getByRole("button",{name:"Documents",exact:true}).click();await expect(page.getByRole("button",{name:"Reload documents",exact:true})).toBeEnabled();}
 async function draft(page:Page,title:string,file:{name:string;mimeType:string;buffer:Buffer}){await page.getByRole("button",{name:"Upload document",exact:true}).click();await page.getByLabel("Document title",{exact:true}).fill(title);await page.getByLabel("Original file",{exact:true}).setInputFiles(file);}
 const listed=(page:Page)=>page.getByRole("region",{name:"Documents",exact:true}).getByRole("listitem");
 
@@ -26,7 +26,8 @@ test("a 12-page digital PDF above 128 KiB uploads as raw bytes and is reviewed, 
  // The request body is the file itself, not an encoded copy, and the stored record names the same bytes.
  const request=response.request();
  expect(request.headers()["content-type"]).toBe("application/pdf");
- const sent=request.postDataBuffer();expect(sent!.length).toBe(original.length);expect(sha(sent!)).toBe(sha(original));
+ // Chromium does not expose a File body to postDataBuffer(), so the declared length is checked here and the server's own SHA-256 below.
+ expect((await request.allHeaders())["content-length"]).toBe(String(original.length));
  const row=await response.json();
  expect(row.byte_size).toBe(original.length);expect(row.sha256).toBe(sha(original));
  expect(row.extraction.status).toBe("ready");expect(row.extraction.pages).toBe(12);expect(row.reviewed).toBe(false);

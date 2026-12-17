@@ -57,7 +57,7 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   async function run<T>(operation:(signal:AbortSignal)=>Promise<T>,accept:(v:T)=>void){
     active.current?.abort();const c=new AbortController();active.current=c;const generation=++epoch.current;setBusy(true);setError("");setNotice("");setArchive(null);
     try{const result=await operation(c.signal);if(!c.signal.aborted&&epoch.current===generation)accept(result);}
-    catch(e){if(c.signal.aborted||epoch.current!==generation)return;if(e instanceof api.DocumentError&&[401,403,404,410].includes(e.status)){clear();setSearch("");if(e.status===401)onUnauthorized();}else if(e instanceof api.DocumentError&&e.status===409){setConflict(true);setHistory(null);setExcerpt(null);setAck(false);setForget(false);}else{setPage(null);setHistory(null);setExcerpt(null);setAck(false);}setError(e instanceof api.DocumentError?e.message:"Documents are unavailable or the selected file is invalid. Reload before repeating a change.");}
+    catch(e){if(c.signal.aborted||epoch.current!==generation)return;if(e instanceof api.DocumentError&&[401,403,404,410].includes(e.status)){clear();setSearch("");if(e.status===401)onUnauthorized();}else if(e instanceof api.DocumentError&&e.status===409){setConflict(true);setHistory(null);setExcerpt(null);setAck(false);setForget(false);}else{setPage(null);setHistory(null);setExcerpt(null);setAck(false);}setError(e instanceof api.DocumentError||e instanceof api.FileChoiceError?e.message:"Documents are unavailable or the selected file is invalid. Reload before repeating a change.");}
     finally{if(!c.signal.aborted&&epoch.current===generation)setBusy(false);}
   }
   function refreshList(){

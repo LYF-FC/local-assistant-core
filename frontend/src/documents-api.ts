@@ -148,11 +148,13 @@ export async function uploadBinary(scope:Scope,meta:{title:string;source_referen
   if (v.state!=="active" || v.scope!==scope || !v.can_edit || v.revision!==1 || v.reviewed!==false || v.sha256!==digest || v.byte_size!==file.size) invalid();
   return v;
 }
+// A refusal the browser makes about the chosen file itself; its message is safe to show and nothing was sent.
+export class FileChoiceError extends Error {}
 export type Prepared = {kind:"json";values:{filename:string;original_base64:string}} | {kind:"binary";file:File};
 export async function prepareFile(file:File):Promise<Prepared> {
   if (/\.pdf$/i.test(file.name) && file.size>LEGACY_BYTES) {
-    if (file.size>MAX_PDF_BYTES) throw new Error("Choose a PDF up to 8 MiB.");
-    if (new TextDecoder().decode(new Uint8Array(await file.slice(0,5).arrayBuffer()))!=="%PDF-") throw new Error("Choose a PDF original with a valid header.");
+    if (file.size>MAX_PDF_BYTES) throw new FileChoiceError("Choose a PDF up to 8 MiB.");
+    if (new TextDecoder().decode(new Uint8Array(await file.slice(0,5).arrayBuffer()))!=="%PDF-") throw new FileChoiceError("Choose a PDF original with a valid header.");
     return {kind:"binary",file};
   }
   return {kind:"json",values:await fileValues(file)};
