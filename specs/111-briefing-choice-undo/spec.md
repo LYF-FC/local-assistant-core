@@ -4,7 +4,7 @@ ORG-02 / MVP-02 follow-up to spec 099 (confirm, dismiss, snooze) and spec 100 (b
 
 ## Source of this contract
 
-This contract follows the slice brief: `scope.md` from the slice planner, released by standing delegation on verified `main` at `0ec5eef` (spec 110, PR #153), with the A5 test plan as reconciled by A1. The brief is not an owner-approved scope document. What the owner has said is limited to the decision recorded in DECISIONS.md ("Undo of daily-briefing choices", 16 December 2026): the undo migration and the `needs.undone` audit event are approved in principle; owner gate acceptance and real connector authority stay separate. The exact SQL, the neutral-pair constraint, the downgrade rule and the migration text are implementation choices made here, not part of what the owner approved, and they await owner review. Every question the owner has not answered is listed under "Open questions".
+This contract follows the slice planner brief released by standing delegation on verified `main` at `0ec5eef` (spec 110, PR #153), with the A5 test plan reconciled by A1. The owner approved the undo migration and `needs.undone` on 16 December 2026 and the tested neutral-row constraint and refusal to downgrade while neutral rows exist on 17 December. See [DECISIONS.md](../../DECISIONS.md#undo-of-daily-briefing-choices--spec-111). Owner gate acceptance and real connector authority remain separate.
 
 ## What changes compared with specs 099 and 100
 
@@ -38,11 +38,11 @@ A later confirm, dismiss or snooze replaces a neutral row exactly as it replaces
 
 The needs panel gains a "Hidden by you" list below the candidates, loaded from `/choices`, with an Undo button on each entry; after an undo the briefing and the list reload. The parser refuses unknown rules, source types and choices, a missing snooze time, a snooze time on a dismissal, duplicate codes, more than 100 items and extra fields. The calendar permanent Dismiss control stays absent; the calendar rule can appear in the list as a snoozed item only.
 
-## Database change (awaits owner approval of the migration text and downgrade rule)
+## Database change
 
 Migration `0052_needs_choice_undo`, after `0051_asset_version_catalogue`, replaces one constraint on `needs_candidate_states`: `ck_needs_candidate_choice` additionally permits the neutral pair (`state IS NULL AND snoozed_until IS NULL`), and nothing else. No table, column, role or grant changes. The runtime role keeps SELECT, INSERT and UPDATE and still has no DELETE and no TRUNCATE; no row is deleted. Undo is an `UPDATE` of the existing row.
 
-The owner approved "the undo migration" on 16 December 2026 without this text in front of them. The migration, the neutral-pair constraint and the downgrade rule below are drafted here for the owner's review and await owner approval.
+The owner approved the neutral-pair constraint and the refuse-on-downgrade behaviour at the reviewed candidate `4c8d96c` on 17 December 2026.
 
 **Downgrade.** The older constraint cannot hold a neutral row. The downgrade **refuses**, with an explanatory error and no change, while any neutral row exists, instead of deleting or rewriting viewers' choices silently. Reaching the earlier revision then needs a deliberate administrator action outside this slice (record a choice on those rows again, or remove them with separately authorized database access). When no neutral row exists, the downgrade restores the exact earlier constraint, loses nothing, and a later upgrade works. `needs.undone` audit events are never touched (audit rows are append-only), so audit history survives a downgrade and a re-upgrade.
 
@@ -59,12 +59,11 @@ The owner approved "the undo migration" on 16 December 2026 without this text in
 
 ## Open questions (the owner has not answered these)
 
-1. Owner review and approval of the migration text, the neutral-pair constraint and the refuse-on-lossy-downgrade rule (the owner approved the migration in principle; these details were not part of it).
-2. Whether an undone confirmation should be supported (the slice brief limits undo to snoozes and dismissals).
-3. Whether `needs.not_found` denials from undo and the `/choices` read should be counted in any audit summary; this slice leaves them out.
-4. The list cap of 100, and the split between a 409 and an idempotent 200 for "nothing to undo", are engineering choices awaiting the owner.
-5. Audit authority (settled inside the slice; the owner has not been asked). The owner decision names only `needs.undone`. At the base `0ec5eef` the needs actions already record denials under existing names (`needs.not_found`, `needs.dismiss_withheld`, `needs.invalid_snooze`, `needs.session_denied` and the shared authority events). The slice therefore records the 409 refusal as `needs.not_found` (`identity.denied` takes status and event name separately), which adds no event type; the 409 status, the response body, the idempotent 200 and audit-before-response are unchanged. An earlier draft used a new `needs.nothing_to_undo` name; that name is removed. The owner may still choose a different name.
-6. Owner gate acceptance, a real browser run on the host and any real connector authority are separate and not claimed.
+1. Whether an undone confirmation should be supported (the slice brief limits undo to snoozes and dismissals).
+2. Whether `needs.not_found` denials from undo and the `/choices` read should be counted in any audit summary; this slice leaves them out.
+3. The list cap of 100, and the split between a 409 and an idempotent 200 for "nothing to undo", are engineering choices awaiting the owner.
+4. Audit authority (settled inside the slice; the owner has not been asked). The owner decision names only `needs.undone`. At the base `0ec5eef` the needs actions already record denials under existing names (`needs.not_found`, `needs.dismiss_withheld`, `needs.invalid_snooze`, `needs.session_denied` and the shared authority events). The slice therefore records the 409 refusal as `needs.not_found` (`identity.denied` takes status and event name separately), which adds no event type; the 409 status, the response body, the idempotent 200 and audit-before-response are unchanged. An earlier draft used a new `needs.nothing_to_undo` name; that name is removed. The owner may still choose a different name.
+5. Owner gate acceptance, a real browser run on the host and any real connector authority are separate and not claimed.
 
 ## Limits
 
