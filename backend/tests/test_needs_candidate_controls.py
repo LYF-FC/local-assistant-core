@@ -421,7 +421,7 @@ def test_only_an_active_choice_can_be_undone(auth_client, auth_store, clock):
     assert hidden(auth_client, h) == {}
     assert undone(auth_store) == []
     denied = [e.event_type for e in events(auth_store) if e.result_status == "denied"]
-    assert denied == ["needs.nothing_to_undo"] * 4
+    assert denied == ["needs.not_found"] * 4
 
 
 def test_undo_covers_the_other_supported_rules(auth_client, auth_store, clock):

@@ -19,10 +19,10 @@ A viewer can list and explicitly undo their own active choices. Undo returns one
 | `snoozed_until` later than now (active snooze) | becomes neutral; one `needs.undone` success event |
 | `state = dismissed`, rule other than `calendar_overload_day` | becomes neutral; one `needs.undone` success event |
 | neutral already (an earlier undo) | repeat: 200, `changed: false`, no write, no event |
-| `confirmed` | 409 `needs.nothing_to_undo` (confirmations keep their current behaviour) |
-| elapsed snooze (`snoozed_until` not after now) | 409 `needs.nothing_to_undo` (it already shows again) |
-| `dismissed` for `calendar_overload_day` | 409 `needs.nothing_to_undo` (it hides nothing) |
-| no row | 409 `needs.nothing_to_undo` |
+| `confirmed` | 409 (confirmations keep their current behaviour) |
+| elapsed snooze (`snoozed_until` not after now) | 409 (it already shows again) |
+| `dismissed` for `calendar_overload_day` | 409 (it hides nothing) |
+| no row | 409 |
 
 A later confirm, dismiss or snooze replaces a neutral row exactly as it replaces any other row (latest action wins). A neutral row hides nothing and is not confirmed, so the briefing code needs no change.
 
@@ -32,7 +32,7 @@ A later confirm, dismiss or snooze replaces a neutral row exactly as it replaces
 - `POST /api/v1/needs/undo`, body `scope`, `rule`, `source_id`. Returns `{schema_version: 1, scope, code, state: "neutral", snoozed_until: null, changed}`.
 - Both check what the other needs routes check: session, CSRF, origin and a current grant on the scope, in the same transaction. Only the caller's own rows are read or changed (`owner_id` is the authenticated viewer; no request can name another viewer). A second viewer, or a viewer whose grant was revoked, therefore cannot see or undo another viewer's choice. Undo does not need the source record to be visible still: it changes only the viewer's own row and reveals nothing.
 - The row is locked (`SELECT ... FOR UPDATE`) before the decision, so competing requests from one viewer serialize: one performs the transition and writes the event, the others find a neutral row and answer `changed: false`.
-- Audit: success writes `needs.undone` in the same transaction as the change, before release. Metadata is the candidate code and the choice it replaced (`from`: `dismissed` or `snoozed`). If the event cannot be written, nothing changes and no success is returned (503, as for the other needs actions). `needs.nothing_to_undo` is audited as a denial; it is a **newly recorded event type** that the 16 December decision does not name (see open question 5). Neither falls inside the technical audit summary, which counts only `auth.`, `admin.` and `operations.` events.
+- Audit: success writes `needs.undone` in the same transaction as the change, before release. Metadata is the candidate code and the choice it replaced (`from`: `dismissed` or `snoozed`). If the event cannot be written, nothing changes and no success is returned (503, as for the other needs actions). The refusal is audited as a denial under the existing `needs.not_found` event (no new event type; see open question 5). Neither falls inside the technical audit summary, which counts only `auth.`, `admin.` and `operations.` events.
 
 ### Both briefing views
 
@@ -55,15 +55,15 @@ The owner approved "the undo migration" on 16 December 2026 without this text in
 | 3 | Repeat undo | Idempotent 200 with `changed: false`: a single durable reversal and a single success event. |
 | 4 | Confirmations, elapsed snoozes | Not undoable (409); behaviour unchanged. |
 | 5 | New privilege, role, DELETE, expiry, retention or session change | None. |
-| 6 | Audit | One new success event type, `needs.undone` (named in the owner decision). The draft also records a denial event `needs.nothing_to_undo`, which the owner decision does not name; the owner has not answered whether it may be a new type (open question 5). |
+| 6 | Audit | One new success event type, `needs.undone` (named in the owner decision). The 409 refusal reuses the existing `needs.not_found` denial; no other event type is added (open question 5). |
 
 ## Open questions (the owner has not answered these)
 
 1. Owner review and approval of the migration text, the neutral-pair constraint and the refuse-on-lossy-downgrade rule (the owner approved the migration in principle; these details were not part of it).
 2. Whether an undone confirmation should be supported (the slice brief limits undo to snoozes and dismissals).
-3. Whether `needs.nothing_to_undo` denials and the `/choices` read should be counted in any audit summary; this slice leaves them out.
+3. Whether `needs.not_found` denials from undo and the `/choices` read should be counted in any audit summary; this slice leaves them out.
 4. The list cap of 100, and the split between a 409 and an idempotent 200 for "nothing to undo", are engineering choices awaiting the owner.
-5. Authority for `needs.nothing_to_undo`. At the base `0ec5eef` the needs actions already record denials as `denied` audit rows under existing event names: `needs.dismiss_withheld` (422), `needs.invalid_snooze` (422), `needs.not_found` (404, for a candidate the viewer cannot choose) and `needs.session_denied` (401), plus the shared authority events `needs.session_denied`, `needs.csrf_denied` and `needs.scope_denied`. `needs.nothing_to_undo` does not exist there, so this draft adds an event type beyond what the owner named, and that is an authority mismatch. This slice does not decide it. Recommendation for the owner: reuse the existing taxonomy by recording the 409 refusal as `needs.not_found` (`identity.denied` takes the status and the event name separately, so the 409 status, the response body and the idempotent 200 stay exactly as specified), which adds no event type and weakens no audit. Until the owner answers, the code keeps recording `needs.nothing_to_undo`; one test assertion (`test_needs_candidate_controls.py`) names it, so a change is one line in `app/needs.py` plus that assertion, and the denial would still be recorded as a `denied` audit row.
+5. Audit authority (settled inside the slice; the owner has not been asked). The owner decision names only `needs.undone`. At the base `0ec5eef` the needs actions already record denials under existing names (`needs.not_found`, `needs.dismiss_withheld`, `needs.invalid_snooze`, `needs.session_denied` and the shared authority events). The slice therefore records the 409 refusal as `needs.not_found` (`identity.denied` takes status and event name separately), which adds no event type; the 409 status, the response body, the idempotent 200 and audit-before-response are unchanged. An earlier draft used a new `needs.nothing_to_undo` name; that name is removed. The owner may still choose a different name.
 6. Owner gate acceptance, a real browser run on the host and any real connector authority are separate and not claimed.
 
 ## Limits

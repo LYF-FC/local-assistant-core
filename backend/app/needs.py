@@ -376,7 +376,7 @@ def undo(db, token, csrf, body):
     neutral = row is not None and row.state is None and row.snoozed_until is None
     if not neutral:
         if row is None or not _active(row, now):
-            return identity.denied(db, 409, "needs.nothing_to_undo", user=user, scope=body.scope)
+            return identity.denied(db, 409, "needs.not_found", user=user, scope=body.scope)
         previous = "dismissed" if row.state == "dismissed" else "snoozed"
         row.state = None
         row.snoozed_until = None
