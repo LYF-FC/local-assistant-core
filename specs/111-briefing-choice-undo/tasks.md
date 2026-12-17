@@ -6,5 +6,7 @@
 - [x] T4 Frontend: parser, API calls, hidden-choices list with Undo, unit tests. Run and passing locally.
 - [x] T5 Browser test in `calendars.spec.ts` (two viewers, reload, no calendar Dismiss). Written; not run here; already switched on in `scripts/test-containers.sh`.
 - [x] T6 PostgreSQL tests: migration round trip with old rows and audit history, refused downgrade with a neutral row, constraint pairs, runtime DELETE and TRUNCATE denied, competing undo. Written; not run here.
+- [x] T6b (A4 MUST) The 0052 lifecycle with a sealed audit row and neutral rows moved out of the shared database in `test_migrations.py` into `test_0052_upgrade_downgrade_and_audit_survival(ws)` in `test_needs_candidate_states_postgres.py`; same coverage kept. Written; not run here (skipped without the disposable database).
+- [x] T6c Approval wording in `DECISIONS.md` and `spec.md` reconciled with the slice brief; authority question for `needs.nothing_to_undo` recorded as open question 5. No code change for it.
 - [x] T7 Head-revision references to 0052; `docs/CALENDARS.md`; `DECISIONS.md`.
 - [x] T8 Check spec, plan and tasks against each other and the code; run the local checks; write `convergence.md`.

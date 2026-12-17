@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 
@@ -331,130 +330,10 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "needs_candidate_states" in inspect(engine).get_table_names()
-        # Spec 111: 0052 only widens a constraint. Old confirm, snooze and dismiss rows read the same;
-        # a downgrade refuses, changing nothing, while a neutral (undone) row exists; with none it
-        # restores the earlier constraint, keeps every row, and audit history survives both ways.
-        undo_owner = uuid.uuid4()
-        old_rows = (
-            ("task_overdue", "manual_task", "dismissed", None),
-            ("task_due", "manual_task", "confirmed", None),
-            ("approval_pending", "approval", None, "2999-01-01T00:00:00Z"),
-        )
-        insert_choice = text(
-            "INSERT INTO needs_candidate_states (id, owner_id, scope_key, rule, source_type, source_id, "
-            "state, snoozed_until, created_at, updated_at) VALUES (gen_random_uuid(), :owner, "
-            "'household_shared', :rule, :kind, gen_random_uuid(), :state, CAST(:until AS timestamptz), "
-            "now(), now())"
-        )
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO users (id,slug,display_name,is_active,created_at,updated_at) "
-                    "VALUES (:id,'synthetic-needs-0052','Synthetic',true,now(),now())"
-                ),
-                {"id": undo_owner},
-            )
-            for rule, kind, state, until in old_rows:
-                connection.execute(
-                    insert_choice,
-                    {
-                        "owner": undo_owner,
-                        "rule": rule,
-                        "kind": kind,
-                        "state": state,
-                        "until": until,
-                    },
-                )
-            connection.execute(
-                insert_choice,
-                {
-                    "owner": undo_owner,
-                    "rule": "document_review",
-                    "kind": "document",
-                    "state": None,
-                    "until": None,
-                },
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO audit_events (id, occurred_at, environment, initiator_type, initiator_id, "
-                    "scope_key, event_type, entity_type, entity_id, source_context, result_status, "
-                    "metadata_json) VALUES (gen_random_uuid(), now(), 'test', 'human', :owner, "
-                    "'household_shared', 'needs.undone', 'document', 'synthetic-0052', '{}', 'success', "
-                    '\'{"from": "dismissed"}\')'
-                ),
-                {"owner": str(undo_owner)},
-            )
-        choice_state = text(
-            "SELECT rule, state, snoozed_until IS NOT NULL FROM needs_candidate_states "
-            "WHERE owner_id = :owner ORDER BY rule"
-        )
-        audit_count = text("SELECT count(*) FROM audit_events WHERE event_type = 'needs.undone'")
-        with engine.connect() as connection:
-            before_rows = connection.execute(choice_state, {"owner": undo_owner}).all()
-            audit_before = connection.execute(audit_count).scalar()
-        assert len(before_rows) == 4 and audit_before >= 1
-        refused = subprocess.run(
-            ["alembic", "downgrade", "0051_asset_version_catalogue"],
-            cwd=backend,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert refused.returncode != 0
-        assert "Refusing to downgrade" in refused.stdout + refused.stderr
-        with engine.connect() as connection:
-            assert (
-                connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
-                == "0052_needs_choice_undo"
-            )
-            assert connection.execute(choice_state, {"owner": undo_owner}).all() == before_rows
-            assert connection.execute(audit_count).scalar() == audit_before
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    "DELETE FROM needs_candidate_states "
-                    "WHERE owner_id = :owner AND state IS NULL AND snoozed_until IS NULL"
-                ),
-                {"owner": undo_owner},
-            )
-        migrate("downgrade", "0051_asset_version_catalogue")
-        with engine.connect() as connection:
-            kept_rows = connection.execute(choice_state, {"owner": undo_owner}).all()
-            assert kept_rows == [row for row in before_rows if row[0] != "document_review"]
-            assert connection.execute(audit_count).scalar() == audit_before
-        refusal = pytest.raises(IntegrityError, match="ck_needs_candidate_choice")
-        with refusal, engine.begin() as connection:
-            connection.execute(
-                insert_choice,
-                {
-                    "owner": undo_owner,
-                    "rule": "document_review",
-                    "kind": "document",
-                    "state": None,
-                    "until": None,
-                },
-            )
-        migrate("upgrade", "head")
-        migrate("check")
-        with engine.begin() as connection:
-            assert connection.execute(choice_state, {"owner": undo_owner}).all() == kept_rows
-            assert connection.execute(audit_count).scalar() == audit_before
-            connection.execute(
-                insert_choice,
-                {
-                    "owner": undo_owner,
-                    "rule": "document_review",
-                    "kind": "document",
-                    "state": None,
-                    "until": None,
-                },
-            )
-            connection.execute(
-                text("DELETE FROM needs_candidate_states WHERE owner_id = :owner"),
-                {"owner": undo_owner},
-            )
-            connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": undo_owner})
+        # Spec 111: 0052 holds a sealed audit row and neutral rows that cannot be removed, so its
+        # exact upgrade, refusing downgrade, old-row and audit-survival checks run in a fresh
+        # database: test_needs_candidate_states_postgres.py::test_0052_upgrade_downgrade_and_audit_survival.
+        # This shared database only passes through 0052 on the way down and back up.
         # Spec 102: 0049 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0048_needs_calendar_rule")
         assert "connector_policies" not in inspect(engine).get_table_names()
