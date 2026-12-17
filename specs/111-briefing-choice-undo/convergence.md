@@ -33,3 +33,13 @@ Written after the implementation. It records what exists, what was tested at whi
 - Disposable PostgreSQL and hosted browser runs, then independent review; Playwright videos and traces for desktop and phone as the A5 plan asks.
 - Owner gate acceptance and any real connector authority stay separate and are not claimed.
 - Status records, the master and the register are updated in the A6 step.
+
+## Evidence addendum, 17 December 2026
+
+This addendum supersedes the "Not run" statements above where it differs; the earlier text is kept as the record of the implementation step. It concerns the old exact candidate `8e56cac` only (full hash `8e56cace2ad5ae30f29c958faa82800490fa69f8`), not any later commit.
+
+- A5 ran the full local harness outside Git at `8e56cac`: `failures=0`. Steps that passed: ruff check and format, repository policy, CI scope tests, backend unit tests, frontend, owner rehearsal script tests, cobrain tests, readiness tests, and the PostgreSQL integration suite in a disposable container. So the PostgreSQL tests listed above were run in that harness, and the "not run here" cell for PostgreSQL is out of date for that candidate.
+- The backend unit step reported 51 failed, 3102 passed, 652 errors, which the local harness allows as the known Mac baseline. These failures were not compared against a base checkout, so this does not show they are unrelated to this change.
+- Still not run: hosted CI, browser execution (the test is switched on in `scripts/test-containers.sh`; no browser has run it), `scripts/test-db-restore.sh`, and independent review. The first integrator review of `8e56cac` gave verdict FIX for documentation only; its code reading found no blocking issue, and it ran no tests.
+- Later commits, including this addendum, have no exact-head evidence yet. Evidence for them is not claimed here.
+- Owner confirmation of the migration text, the neutral-pair constraint and the refusing downgrade remains open.
