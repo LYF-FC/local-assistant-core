@@ -84,8 +84,15 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   function open(item:api.Document){setPages(null);setRetryOk(false);setEmailImport(false);setRow(null);setEditor(null);setHistory(null);setExcerpt(null);setAck(false);setForget(false);setConflict(false);void run(s=>api.action(item,"read",{},session.csrfToken,s),v=>{setRow(v);setStart(1);setEnd(1);});}
   function save(values:object){void run(async s=>{
     let v=values;
+    if(editor==="upload"){
+      // Spec 112: a PDF above 128 KiB goes as raw bytes (up to 8 MiB); everything else keeps the encoded request.
+      const {file,...meta}=values as {file:File;title:string;source_reference:string;ingest_key:string};
+      const prepared=await api.prepareFile(file);
+      if(s.aborted)throw new DOMException("Aborted","AbortError");
+      return prepared.kind==="binary"?api.uploadBinary(filters.scope,meta,prepared.file,session.csrfToken,s):api.upload(filters.scope,{...meta,...prepared.values},session.csrfToken,s);
+    }
     if(editor!=="correct"){const {file,...meta}=values as {file:File};v={...meta,...await api.fileValues(file)};if(s.aborted)throw new DOMException("Aborted","AbortError");}
-    return editor==="upload"?api.upload(filters.scope,v,session.csrfToken,s):api.action(row!,editor!,v,session.csrfToken,s);
+    return api.action(row!,editor!,v,session.csrfToken,s);
   },saved=>reloadWith("Document saved. Replacements require a fresh review.",saved));}
   function showHistory(value:api.History){if(value.state==="forgotten")reloadWith("This document was forgotten. Current library reloaded.");else setHistory(value);}
   function download(version:number){if(row&&ack)void run(s=>api.original(row,version,session.csrfToken,s),v=>{saveBlob(new Blob([v.bytes],{type:"application/octet-stream"}),v.filename);setAck(false);});}
@@ -96,7 +103,7 @@ export default function DocumentsPanel({session,onUnauthorized,initialDocument,i
   // Spec 103: the current original and its checksum. api.original refuses bytes that do not match the record's digest.
   function exportWithChecksum(){if(row&&ack)void run(s=>api.original(row,row.revision,session.csrfToken,s),v=>{const pack=originalPackage(v.filename,v.bytes,row.sha256!);saveBlob(new Blob([pack.bytes],{type:"application/zip"}),pack.filename);setAck(false);setNotice("Original exported with its SHA-256 checksum.");});}
   if(!scopes.length)return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>No supported document scope is available.</p></section>;
-  return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>Local development library: text, Markdown and PDF originals up to 128 KiB. Local PDF text extraction is limited to 12 pages and 32,000 characters. Explicit uncertain OCR supports up to 2 pages with English, French and Spanish language data. Synology is not connected. Text is displayed without executing markup.</p>
+  return <section aria-label="Documents" className="memory-panel document-panel"><h2>Documents</h2><p>Local development library: text and Markdown originals up to 128 KiB; PDF originals up to 8 MiB (a PDF replacement stays at 128 KiB). Local PDF text extraction is limited to 12 pages and 32,000 characters. Explicit uncertain OCR supports up to 2 pages with English, French and Spanish language data. Synology is not connected. Text is displayed without executing markup.</p>
     <p>Shared household members can read current originals. Only the creator can change, review, view history or forget. Review is a human attestation; source text is never an instruction.</p>
     <div className="memory-filters"><label>Document scope<select aria-label="Document scope" value={filters.scope} onChange={e=>{setSearch("");refresh({scope:e.target.value as api.Scope,search:""});}}>{scopes.map(s=><option key={s} value={s}>{api.documentScopes[s]}</option>)}</select></label>
       <label className="reminder-toggle"><input aria-label="Reviewed documents only" type="checkbox" checked={filters.reviewed_only} onChange={e=>refresh({reviewed_only:e.target.checked})}/>Reviewed documents only</label>

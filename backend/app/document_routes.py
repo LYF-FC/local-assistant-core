@@ -1,14 +1,16 @@
+import hashlib
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
+from app import document_upload, identity
 from app import documents as tasks
-from app import identity
 from app.auth_routes import get_db, run
-from app.manual_tasks import History
+from app.manual_tasks import History, authority
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 
@@ -28,6 +30,50 @@ def execute(db, request, operation):
 @router.post("")
 def create(body: tasks.Upload, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: tasks.create(db, token, csrf, body))
+
+
+def refusal(db, request, why, user=None):
+    """One audited, fixed refusal. The reply never echoes a header, a name or a byte."""
+    outcome = run(db, request, lambda: identity.denied(db, why.status, why.event, user=user), True)
+    return JSONResponse(outcome.payload, status_code=outcome.status)
+
+
+def stored(db, request, meta, digest, data, user):
+    if hashlib.sha256(data).hexdigest() != digest:
+        return refusal(db, request, document_upload.Refused(422, "documents.upload_digest"), user)
+    if not data.startswith(b"%PDF-"):
+        return refusal(db, request, document_upload.Refused(422, "documents.upload_not_pdf"), user)
+    return execute(db, request, lambda token, csrf: tasks.create(db, token, csrf, meta, data))
+
+
+@router.post("/upload")
+async def upload(request: Request, db: Annotated[Session, Depends(get_db)]):
+    """A PDF as the raw body (spec 112). Authority is checked before the body is read and again after."""
+    try:
+        declared, meta, digest = document_upload.inspect(request)
+    except document_upload.Refused as why:
+        return await run_in_threadpool(refusal, db, request, why)
+    probe = await run_in_threadpool(
+        run,
+        db,
+        request,
+        lambda: authority(
+            db,
+            request.cookies.get(identity.COOKIE),
+            request.headers.get("x-csrf-token"),
+            meta.scope,
+            event_prefix="documents",
+        ),
+        True,
+    )
+    if isinstance(probe, identity.Result):
+        return JSONResponse(probe.payload, status_code=probe.status)
+    user = probe[0]
+    try:
+        data = await document_upload.read(request, declared)
+    except document_upload.Refused as why:
+        return await run_in_threadpool(refusal, db, request, why, user)
+    return await run_in_threadpool(stored, db, request, meta, digest, data, user)
 
 
 @router.post("/query")
@@ -104,6 +150,44 @@ def original(
         db,
         request,
         lambda token, csrf: tasks.operate(db, token, csrf, identifier, body, "original"),
+    )
+
+
+@router.post("/{identifier}/original/download")
+def original_download(
+    identifier: UUID,
+    body: tasks.Original,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """The stored bytes themselves (spec 112), for originals too large for the encoded JSON reply."""
+    outcome = run(
+        db,
+        request,
+        lambda: tasks.operate(
+            db,
+            request.cookies.get(identity.COOKIE),
+            request.headers.get("x-csrf-token"),
+            identifier,
+            body,
+            "original_download",
+        ),
+        unsafe=True,
+    )
+    if outcome.status != 200:
+        return JSONResponse(outcome.payload, status_code=outcome.status)
+    item = outcome.payload
+    return Response(
+        item["bytes"],
+        media_type=item["content_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{item["download_filename"]}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Butler-Sha256": item["sha256"],
+            "X-Butler-Revision": str(item["revision"]),
+            "X-Butler-Current-Revision": str(item["current_revision"]),
+        },
     )
 
 

@@ -541,3 +541,49 @@ def test_a_real_process_kill_at_each_point_is_recovered_by_a_fresh_process(root,
 
 def dest_unknown(destination):
     return destination.unknown_evidence({PROOF})
+
+
+# ----------------------------------------------------------------------- spec 112: originals above 128 KiB
+def test_an_original_far_above_the_old_limit_is_published_byte_for_byte_without_overwrite(
+    root, dest
+):
+    from pdf_fixtures import large_pdf
+
+    big = large_pdf(12, 3 * 1024 * 1024)
+    assert len(big) > 20 * 131072
+    assert dest.publish(PROOF, PATH, big, EPOCH) == filing.Outcome.ACCEPTED
+    published = Path(root[0], PATH)
+    assert published.read_bytes() == big and sha(published.read_bytes()) == sha(big)
+    assert stat_of(root, ".evidence", PROOF).st_ino == published.stat().st_ino
+    assert lookup(dest, data=big) == filing.Lookup.FILED
+    # A second request for the same name never replaces it, identical bytes or not.
+    assert dest.publish(OTHER, PATH, big, EPOCH) == filing.Outcome.COLLISION
+    assert published.read_bytes() == big
+    assert lookup(dest, data=big) == filing.Lookup.FILED
+    # Other bytes than the ones that were published are never reported as filed.
+    assert lookup(dest, data=big + b"0") == filing.Lookup.UNPROVEN
+
+
+def test_the_exact_byte_bound_is_the_filing_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    from pdf_fixtures import large_pdf
+
+    limit = folder_destination.MAX_PDF
+    assert limit == 8 * 1024 * 1024
+    exact = large_pdf(12, limit)
+    over = exact + b"0"
+    both = sha(exact) + "," + sha(over)
+    monkeypatch.setattr(settings, "filing_folder_allowed_sha256", both)
+    assert folder_destination.acceptable_original(exact, sha(exact), len(exact))
+    assert not folder_destination.acceptable_original(over, sha(over), len(over))
+    # The request-time refusal agrees with the worker-time refusal.
+    monkeypatch.setattr(settings, "filing_folder_root_id", "11111111-1111-4111-8111-111111111111")
+    plan = {"relative_path": "invoices/2026/report.pdf"}
+    assert filing.folder_refusal(SimpleNamespace(sha256=sha(exact), byte_size=limit), plan) is None
+    refused = filing.folder_refusal(SimpleNamespace(sha256=sha(over), byte_size=limit + 1), plan)
+    assert refused == "filing.folder_source_refused"
+    unlisted = filing.folder_refusal(SimpleNamespace(sha256="0" * 64, byte_size=limit), plan)
+    assert (
+        unlisted == "filing.folder_source_refused"
+    )  # a hash that is not listed, whatever its size

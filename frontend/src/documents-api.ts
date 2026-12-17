@@ -1,6 +1,9 @@
 import { taskScopes } from "./tasks-api";
 export const documentScopes = taskScopes;
 export type Scope = keyof typeof documentScopes;
+// Spec 112: the encoded JSON path stays at 128 KiB; a PDF above that travels as raw bytes, up to 8 MiB.
+export const LEGACY_BYTES = 131072;
+export const MAX_PDF_BYTES = 8 * 1024 * 1024;
 export type Document = { id: string; owner_id: string; scope: Scope; state: "active" | "forgotten"; revision: number; created_at: string; updated_at: string; can_edit: boolean; title?: string; filename?: string; source_reference?: string; sha256?: string; byte_size?: number; reviewed?: boolean; line_count?: number; content_text?: string; text_origin?: "original_utf8"|"pdf_text"; text_sha256?:string; extraction?:Extraction };
 export type Filters = { scope: Scope; reviewed_only: boolean; search: string; after: string | null };
 export type Page = { schema_version: 1; mode: "document_page"; actor_id: string; checked_at: string; page_limit: 25; managed_copy: false | null; filters: Filters; items: Document[]; next_cursor: string | null };
@@ -19,7 +22,7 @@ export function parseDocument(v: unknown, full = true, history = false): Documen
   const meta = { id:v.id, owner_id:v.owner_id, scope:v.scope as Scope, revision:v.revision, created_at:v.created_at, updated_at:v.updated_at, can_edit: history ? false : v.can_edit as boolean };
   if (v.state === "forgotten") return {...meta,state:"forgotten"};
   const pdf=v.text_origin==="pdf_text";
-  if (v.state !== "active" || !text(v.title,160) || !v.title.trim() || !text(v.filename,120) || !text(v.source_reference,512) || !v.source_reference.trim() || typeof v.reviewed !== "boolean" || typeof v.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(v.sha256) || !integer(v.byte_size) || v.byte_size>131072 || (!pdf&&!integer(v.line_count)) || (pdf&&(!Number.isSafeInteger(v.line_count)||(v.line_count as number)<0)) || !["original_utf8","pdf_text"].includes(v.text_origin as string) || (full && (!text(v.content_text,32000) || (!pdf&&!v.content_text.length)))) invalid();
+  if (v.state !== "active" || !text(v.title,160) || !v.title.trim() || !text(v.filename,120) || !text(v.source_reference,512) || !v.source_reference.trim() || typeof v.reviewed !== "boolean" || typeof v.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(v.sha256) || !integer(v.byte_size) || v.byte_size>MAX_PDF_BYTES || (!pdf&&!integer(v.line_count)) || (pdf&&(!Number.isSafeInteger(v.line_count)||(v.line_count as number)<0)) || !["original_utf8","pdf_text"].includes(v.text_origin as string) || (full && (!text(v.content_text,32000) || (!pdf&&!v.content_text.length)))) invalid();
   let extraction:Extraction|undefined;
   if(pdf){
     if(!v.filename.toLowerCase().endsWith(".pdf")||typeof v.text_sha256!=="string"||!/^[a-f0-9]{64}$/.test(v.text_sha256))invalid();
@@ -39,7 +42,7 @@ export function parseExtraction(v:unknown,lines:number):Extraction{
  return{engine:v.engine as Extraction["engine"],version:v.version,status:v.status as Extraction["status"],pages,page_spans:spans,empty_pages:empty};
 }
 export class DocumentError extends Error {
-  constructor(public status:number) { super(status === 409 ? "The document changed or a library limit was reached. Your draft is kept; discard and reload before retrying." : status === 422 ? "Check the document details, file limits and requested lines." : [401,403,404,410].includes(status) ? "Documents are no longer available. Reload your session or library." : "Documents are unavailable. Reload before repeating a change."); }
+  constructor(public status:number) { super(status === 413 ? "This file is larger than the limit (128 KiB for text, 8 MiB for a PDF). Nothing was saved." : [400,408,411,429].includes(status) ? "The file did not arrive completely or uploads are busy. Nothing was saved; try again." : status === 415 ? "Only a PDF can be uploaded this way. Nothing was saved." : status === 409 ? "The document changed or a library limit was reached. Your draft is kept; discard and reload before retrying." : status === 422 ? "Check the document details, file limits and requested lines." : [401,403,404,410].includes(status) ? "Documents are no longer available. Reload your session or library." : "Documents are unavailable. Reload before repeating a change."); }
 }
 export async function request(path:string, body:object, csrf:string, signal:AbortSignal):Promise<unknown> {
   const response = await fetch(`/api/v1/documents${path}`,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});
@@ -96,19 +99,66 @@ export async function excerpt(row:Document,start:number,end:number,csrf:string,s
   }
   return {...doc,start_line:start,end_line:end,excerpt:v.excerpt,notice:v.notice,...(spans?{page_spans:spans}:{})};
 }
+async function verifiedDigest(bytes:Uint8Array<ArrayBuffer>,sha:string,row:Document,version:number,signal:AbortSignal){
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  if (Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("")!==sha || (version===row.revision && sha!==row.sha256)) invalid();
+  if (signal.aborted) throw new DOMException("Aborted","AbortError");
+}
+// Spec 112: the stored bytes as a binary reply. Its SHA-256 is checked against the record before anything is returned.
+async function originalBinary(row:Document,version:number,csrf:string,signal:AbortSignal):Promise<{bytes:Uint8Array<ArrayBuffer>;filename:string}> {
+  const response=await fetch(`/api/v1/documents/${row.id}/original/download`,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify({scope:row.scope,expected_revision:row.revision,version,acknowledge_copy_limits:true})});
+  if (!response.ok) throw new DocumentError(response.status);
+  const sha=response.headers.get("X-Butler-Sha256"),disposition=response.headers.get("Content-Disposition")??"";
+  const name=/^attachment; filename="([0-9a-f-]{36}-v[0-9]+\.(?:pdf|txt))"$/.exec(disposition)?.[1];
+  if (!sha || !/^[a-f0-9]{64}$/.test(sha) || !name || ![`${row.id}-v${version}.txt`,`${row.id}-v${version}.pdf`].includes(name) || response.headers.get("X-Butler-Revision")!==String(version) || response.headers.get("X-Butler-Current-Revision")!==String(row.revision)) invalid();
+  if(version===row.revision&&name!==`${row.id}-v${version}.${row.text_origin==="pdf_text"?"pdf":"txt"}`)invalid();
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  if (!bytes.length || bytes.length>MAX_PDF_BYTES) invalid();
+  await verifiedDigest(bytes,sha,row,version,signal);
+  return {bytes,filename:name};
+}
 export async function original(row:Document,version:number,csrf:string,signal:AbortSignal):Promise<{bytes:Uint8Array<ArrayBuffer>;filename:string}> {
-  const v=await request(`/${row.id}/original`,{scope:row.scope,expected_revision:row.revision,version,acknowledge_copy_limits:true},csrf,signal);
+  // A current original above the JSON limit goes straight to the binary reply; an older version tries JSON first.
+  if (version===row.revision && (row.byte_size??0)>LEGACY_BYTES) return originalBinary(row,version,csrf,signal);
+  let v:unknown;
+  try { v=await request(`/${row.id}/original`,{scope:row.scope,expected_revision:row.revision,version,acknowledge_copy_limits:true},csrf,signal); }
+  catch (e) { if (e instanceof DocumentError && e.status===413) return originalBinary(row,version,csrf,signal); throw e; }
   if (!object(v) || v.schema_version!==1 || v.document_id!==row.id || v.current_revision!==row.revision || v.revision!==version || v.managed_copy!==false || !text(v.original_base64,174764) || typeof v.sha256!=="string" || !/^[a-f0-9]{64}$/.test(v.sha256) || ![`${row.id}-v${version}.txt`,`${row.id}-v${version}.pdf`].includes(v.download_filename as string)) invalid();
   if(version===row.revision&&v.download_filename!==`${row.id}-v${version}.${row.text_origin==="pdf_text"?"pdf":"txt"}`)invalid();
   const raw=atob(v.original_base64),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-  if (!bytes.length || bytes.length>131072 || btoa(raw)!==v.original_base64) invalid();
-  const digest=await crypto.subtle.digest("SHA-256",bytes);
-  if (Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("")!==v.sha256 || (version===row.revision && v.sha256!==row.sha256)) invalid();
-  if (signal.aborted) throw new DOMException("Aborted","AbortError");
+  if (!bytes.length || bytes.length>LEGACY_BYTES || btoa(raw)!==v.original_base64) invalid();
+  await verifiedDigest(bytes,v.sha256,row,version,signal);
   return {bytes,filename:v.download_filename as string};
 }
+function base64url(value:string):string {
+  let raw=""; for (const byte of new TextEncoder().encode(value)) raw+=String.fromCharCode(byte);
+  return btoa(raw).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+}
+async function sha256Hex(blob:Blob):Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer())),x=>x.toString(16).padStart(2,"0")).join("");
+}
+// Spec 112: a PDF as the raw request body. The server checks the digest, so a corrupted or cut-off body is never stored.
+export async function uploadBinary(scope:Scope,meta:{title:string;source_reference:string;ingest_key:string},file:File,csrf:string,signal:AbortSignal):Promise<Document> {
+  if (!/\.pdf$/i.test(file.name) || !file.size || file.size>MAX_PDF_BYTES) throw new Error("Choose a nonempty PDF up to 8 MiB.");
+  const digest=await sha256Hex(file);
+  if (signal.aborted) throw new DOMException("Aborted","AbortError");
+  const response=await fetch("/api/v1/documents/upload",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:{"Content-Type":"application/pdf","X-CSRF-Token":csrf,"X-Butler-Sha256":digest,"X-Butler-Upload":base64url(JSON.stringify({scope,title:meta.title,source_reference:meta.source_reference,filename:file.name,ingest_key:meta.ingest_key}))},body:file});
+  if (!response.ok) throw new DocumentError(response.status);
+  const v=parseDocument(await response.json());
+  if (v.state!=="active" || v.scope!==scope || !v.can_edit || v.revision!==1 || v.reviewed!==false || v.sha256!==digest || v.byte_size!==file.size) invalid();
+  return v;
+}
+export type Prepared = {kind:"json";values:{filename:string;original_base64:string}} | {kind:"binary";file:File};
+export async function prepareFile(file:File):Promise<Prepared> {
+  if (/\.pdf$/i.test(file.name) && file.size>LEGACY_BYTES) {
+    if (file.size>MAX_PDF_BYTES) throw new Error("Choose a PDF up to 8 MiB.");
+    if (new TextDecoder().decode(new Uint8Array(await file.slice(0,5).arrayBuffer()))!=="%PDF-") throw new Error("Choose a PDF original with a valid header.");
+    return {kind:"binary",file};
+  }
+  return {kind:"json",values:await fileValues(file)};
+}
 export async function fileValues(file:File):Promise<{filename:string;original_base64:string}> {
-  if (!/\.(txt|md|pdf)$/i.test(file.name) || !file.size || file.size>131072) throw new Error("Choose a nonempty .txt, .md or .pdf file up to 128 KiB; extracted text is limited to 32,000 characters.");
+  if (!/\.(txt|md|pdf)$/i.test(file.name) || !file.size || file.size>131072) throw new Error("Choose a nonempty .txt or .md file, or a .pdf, up to 128 KiB here (a larger PDF is sent as a binary upload, up to 8 MiB); extracted text is limited to 32,000 characters.");
   const bytes=new Uint8Array(await file.arrayBuffer());
   if(file.name.toLowerCase().endsWith(".pdf")){
     if(new TextDecoder().decode(bytes.slice(0,5))!=="%PDF-")throw new Error("Choose a PDF original with a valid header.");
