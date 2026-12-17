@@ -330,6 +330,10 @@ def test_schema_round_trip_and_synthetic_record_survival():
         migrate("upgrade", "head")
         migrate("check")
         assert "needs_candidate_states" in inspect(engine).get_table_names()
+        # Spec 111: 0052 holds a sealed audit row and neutral rows that cannot be removed, so its
+        # exact upgrade, refusing downgrade, old-row and audit-survival checks run in a fresh
+        # database: test_needs_candidate_states_postgres.py::test_0052_upgrade_downgrade_and_audit_survival.
+        # This shared database only passes through 0052 on the way down and back up.
         # Spec 102: 0049 downgrades and upgrades on its own, removing only its own table.
         migrate("downgrade", "0048_needs_calendar_rule")
         assert "connector_policies" not in inspect(engine).get_table_names()

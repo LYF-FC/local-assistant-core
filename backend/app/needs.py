@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime
-from sqlalchemy import exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
@@ -272,5 +272,136 @@ def choose(db, token, csrf, body, action):
             "code": code,
             "state": state or "snoozed",
             "snoozed_until": recorded.get("snoozed_until"),
+        },
+    )
+
+
+CHOICE_LIMIT = 100
+
+
+def _utc(moment):
+    # SQLite returns naive datetimes; PostgreSQL returns aware ones.
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
+def _active(row, now):
+    """Whether this stored choice hides its candidate now (the briefing's own rule)."""
+    if row.snoozed_until is not None and _utc(row.snoozed_until) > now:
+        return True
+    return row.state == "dismissed" and row.rule not in NO_DISMISS
+
+
+def choices(db, token, csrf, body):
+    """The viewer's own active hiding choices whose record they can still see (spec 111)."""
+    current = manual_tasks.authority(db, token, csrf, body.scope, event_prefix="needs")
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    rows = db.scalars(
+        select(NeedsCandidateState)
+        .where(
+            *_own(user, body.scope),
+            or_(
+                *[
+                    and_(NeedsCandidateState.rule == rule, _hides(rule, now))
+                    for rule in SOURCE_TYPES
+                ]
+            ),
+        )
+        .order_by(NeedsCandidateState.updated_at.desc(), NeedsCandidateState.id)
+        .limit(CHOICE_LIMIT + 1)
+    ).all()
+    truncated = len(rows) > CHOICE_LIMIT
+    rows = rows[:CHOICE_LIMIT]
+    visible = set()
+    for rule in {row.rule for row in rows}:
+        query, column = eligible(rule, user, body.scope, now)
+        ids = [row.source_id for row in rows if row.rule == rule]
+        visible.update((rule, found[0]) for found in db.execute(query.where(column.in_(ids))))
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "needs.session_denied", user=user)
+    session.last_seen_at = now
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "scope": body.scope,
+            "items": [
+                {
+                    "code": f"{row.rule}:{row.source_id}",
+                    "rule": row.rule,
+                    "source_type": row.source_type,
+                    "source_id": str(row.source_id),
+                    "choice": "dismissed" if row.state == "dismissed" else "snoozed",
+                    "snoozed_until": _utc(row.snoozed_until).isoformat()
+                    if row.snoozed_until is not None
+                    else None,
+                }
+                for row in rows
+                if (row.rule, row.source_id) in visible
+            ],
+            "truncated": truncated,
+        },
+    )
+
+
+def undo(db, token, csrf, body):
+    """Return one of the viewer's own snoozed or dismissed candidates to neutral (spec 111).
+
+    The row is locked first, so competing requests serialize: one writes the reversal and its
+    audit event, the others find a neutral row and change nothing.
+    """
+    current = manual_tasks.authority(db, token, csrf, body.scope, event_prefix="needs")
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    source_type = SOURCE_TYPES[body.rule]
+    row = db.scalar(
+        select(NeedsCandidateState)
+        .where(
+            *_own(user, body.scope),
+            NeedsCandidateState.rule == body.rule,
+            NeedsCandidateState.source_type == source_type,
+            NeedsCandidateState.source_id == body.source_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "needs.session_denied", user=user)
+    code = f"{body.rule}:{body.source_id}"
+    changed = False
+    neutral = row is not None and row.state is None and row.snoozed_until is None
+    if not neutral:
+        if row is None or not _active(row, now):
+            return identity.denied(db, 409, "needs.not_found", user=user, scope=body.scope)
+        previous = "dismissed" if row.state == "dismissed" else "snoozed"
+        row.state = None
+        row.snoozed_until = None
+        row.updated_at = now
+        db.flush()
+        identity.audit(
+            db,
+            "needs.undone",
+            "success",
+            user=user,
+            scope=body.scope,
+            entity_type=source_type,
+            entity=str(body.source_id),
+            metadata={"code": code, "from": previous},
+        )
+        changed = True
+    session.last_seen_at = now
+    return identity.Result(
+        200,
+        {
+            "schema_version": 1,
+            "scope": body.scope,
+            "code": code,
+            "state": "neutral",
+            "snoozed_until": None,
+            "changed": changed,
         },
     )

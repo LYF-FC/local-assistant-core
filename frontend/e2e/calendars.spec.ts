@@ -78,6 +78,28 @@ test.describe.serial("scoped daily overview",()=>{
   await item(later.id).getByLabel("Snooze until (this device's time)",{exact:true}).fill(local);await item(later.id).getByRole("button",{name:"Snooze",exact:true}).click();await expect(item(kept.id)).toBeVisible();await expect(item(later.id)).toHaveCount(0);
   await page.reload({waitUntil:"networkidle"});csrf=await enter(page);await refresh(page);await expect(item(kept.id)).toContainText("Confirmed candidate");await expect(item(dropped.id)).toHaveCount(0);await expect(item(later.id)).toHaveCount(0);
  });
+ test("a viewer undoes their own snooze and dismissal, nobody else's briefing changes, and calendar Dismiss never appears",async({page,browser},testInfo)=>{
+  let csrf=await enter(page);const scope="household_shared";await select(page,scope);
+  const make=(title:string)=>post(page,csrf,"/api/v1/tasks",{scope,title,due_at:"2026-10-20T09:00:00Z",assignment:"unknown",source_reference:"Synthetic undo source"});
+  const dropped=await make("Synthetic undo dismissed"),later=await make("Synthetic undo snoozed");
+  const needs=()=>panel(page).getByRole("region",{name:"Needs candidates",exact:true}),hidden=()=>panel(page).getByRole("region",{name:"Hidden by you",exact:true});
+  const item=(id:string)=>needs().getByRole("listitem").filter({hasText:id}),entry=(id:string)=>hidden().getByRole("listitem").filter({hasText:id});
+  await refresh(page);
+  await item(dropped.id).getByRole("button",{name:"Dismiss",exact:true}).click();await expect(item(dropped.id)).toHaveCount(0);
+  const tomorrow=new Date(Date.now()+86400000),local=new Date(tomorrow.getTime()-tomorrow.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  await item(later.id).getByLabel("Snooze until (this device's time)",{exact:true}).fill(local);await item(later.id).getByRole("button",{name:"Snooze",exact:true}).click();await expect(item(later.id)).toHaveCount(0);
+  await expect(entry(dropped.id)).toContainText(`Dismissed: An open task is overdue. Source: manual task ${dropped.id}.`);await expect(entry(later.id)).toContainText("Snoozed until");
+  await expect(hidden().getByRole("button",{name:"Dismiss",exact:true})).toHaveCount(0);
+  const peer=await browser.newContext({baseURL:origin});const login=await peer.request.post("/api/v1/auth/login",{headers:{Origin:origin},data:{slug:"browser-memory-viewer",password}});expect(login.status()).toBe(200);const peerCsrf=(await login.json()).csrf_token,headers={Origin:origin,"X-CSRF-Token":peerCsrf};
+  const peerChoices=await peer.request.post("/api/v1/needs/choices",{headers,data:{scope}});expect(peerChoices.status()).toBe(200);expect((await peerChoices.json()).items).toEqual([]);
+  expect((await peer.request.post("/api/v1/needs/undo",{headers,data:{scope,rule:"task_overdue",source_id:dropped.id}})).status()).toBe(409);
+  const peerBriefing=await peer.request.post("/api/v1/calendars/briefing",{headers,data:{scope,day:"2026-10-25",timezone:"UTC",horizon_days:1}});expect(peerBriefing.status()).toBe(200);expect(JSON.stringify((await peerBriefing.json()).needs_candidates)).toContain(`task_overdue:${dropped.id}`);await peer.close();
+  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:testInfo.outputPath("needs-undo-mobile.png"),fullPage:true});await page.setViewportSize({width:1280,height:800});
+  await entry(dropped.id).getByRole("button",{name:"Undo",exact:true}).click();await expect(item(dropped.id)).toContainText("Candidate, not confirmed: An open task is overdue.");await expect(entry(dropped.id)).toHaveCount(0);await expect(item(later.id)).toHaveCount(0);await expect(entry(later.id)).toBeVisible();
+  await page.reload({waitUntil:"networkidle"});csrf=await enter(page);await select(page,scope);await refresh(page);await expect(item(dropped.id)).toBeVisible();await expect(item(later.id)).toHaveCount(0);await expect(entry(later.id)).toBeVisible();
+  await entry(later.id).getByRole("button",{name:"Undo",exact:true}).click();await expect(item(later.id)).toContainText("Candidate, not confirmed");await expect(hidden()).toContainText("You have no active snooze or dismissal.");
+  const refused=await page.request.post("/api/v1/needs/dismiss",{headers:{"X-CSRF-Token":csrf,Origin:origin},data:{scope,rule:"calendar_overload_day",source_id:randomUUID()}});expect(refused.status()).toBe(422);
+ });
  test("a busy calendar is marked untrusted and next actions are listed read-only",async({page})=>{
   const csrf=await enter(page),scope="member_a_private";
   const calendar=await post(page,csrf,"/api/v1/calendars",{scope,label:"Synthetic busy calendar"});

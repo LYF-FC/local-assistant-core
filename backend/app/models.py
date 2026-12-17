@@ -1620,7 +1620,8 @@ class NeedsCandidateState(Base):
         ),
         CheckConstraint(
             "(state IS NOT NULL AND state IN ('confirmed','dismissed') AND snoozed_until IS NULL) "
-            "OR (state IS NULL AND snoozed_until IS NOT NULL)",
+            "OR (state IS NULL AND snoozed_until IS NOT NULL) "
+            "OR (state IS NULL AND snoozed_until IS NULL)",
             name="ck_needs_candidate_choice",
         ),
     )

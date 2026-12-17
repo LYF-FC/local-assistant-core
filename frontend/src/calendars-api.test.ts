@@ -92,3 +92,23 @@ it("shows a provider mode and sync summary on source cards and refuses a malform
  respond(card);expect((await api.listSources("household_shared",null,"synthetic",new AbortController().signal)).items[0].sync?.status).toBe("ok");
  respond({...card,sync:{...card.sync,status:"weird"}});await expect(api.listSources("household_shared",null,"synthetic",new AbortController().signal)).rejects.toThrow();
  respond({...card,mode:"live"});await expect(api.listSources("household_shared",null,"synthetic",new AbortController().signal)).rejects.toThrow();});
+// Undo of a hidden needs choice (spec 111).
+const hiddenTask={code:`task_overdue:${id}`,rule:"task_overdue",source_type:"manual_task",source_id:id,choice:"dismissed",snoozed_until:null};
+const hiddenSnooze={code:`calendar_overload_day:${owner}`,rule:"calendar_overload_day",source_type:"calendar_source",source_id:owner,choice:"snoozed",snoozed_until:"2026-11-09T10:00:00Z"};
+const choices=(items:unknown[],extra:object={})=>({schema_version:1,scope:"household_shared",items,truncated:false,...extra});
+it("parses a viewer's hidden choices and refuses anything outside the contract",()=>{
+ expect(api.parseNeedChoices(choices([hiddenTask,hiddenSnooze]),"household_shared").items).toEqual([hiddenTask,hiddenSnooze]);
+ const bad=[choices([{...hiddenTask,title:"Private payload"}]),choices([{...hiddenTask,rule:"inferred_need"}]),choices([{...hiddenTask,source_type:"approval"}]),choices([{...hiddenTask,code:"task_overdue:other"}]),
+  choices([{...hiddenTask,choice:"confirmed"}]),choices([{...hiddenTask,snoozed_until:"2026-11-09T10:00:00Z"}]),choices([{...hiddenSnooze,snoozed_until:null}]),choices([{...hiddenSnooze,choice:"dismissed",snoozed_until:null}]),
+  choices([hiddenTask,hiddenTask]),choices(Array.from({length:101},(_,i)=>({...hiddenTask,source_id:`00000000-0000-4000-8000-${String(i).padStart(12,"0")}`,code:`task_overdue:00000000-0000-4000-8000-${String(i).padStart(12,"0")}`}))),
+  choices([hiddenTask],{extra:1}),choices([hiddenTask],{scope:"member_a_private"}),choices([hiddenTask],{truncated:"no"}),{...choices([hiddenTask]),schema_version:2}];
+ for(const value of bad)expect(()=>api.parseNeedChoices(value,"household_shared")).toThrow();
+});
+it("sends the undo for the viewer's own candidate and refuses a reply that does not match",async()=>{
+ const reply={schema_version:1,scope:"household_shared",code:hiddenTask.code,state:"neutral",snoozed_until:null,changed:true};
+ const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify(reply)));vi.stubGlobal("fetch",fetchMock);
+ await api.undoNeed(hiddenTask as api.NeedChoice,"household_shared","synthetic",new AbortController().signal);
+ expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/needs/undo");expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({scope:"household_shared",rule:"task_overdue",source_id:id});
+ for(const wrong of [{...reply,state:"dismissed"},{...reply,code:"task_overdue:other"},{...reply,changed:"yes"},{...reply,extra:1}]){vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify(wrong))));await expect(api.undoNeed(hiddenTask as api.NeedChoice,"household_shared","synthetic",new AbortController().signal)).rejects.toThrow();}
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response("{}",{status:409})));await expect(api.undoNeed(hiddenTask as api.NeedChoice,"household_shared","synthetic",new AbortController().signal)).rejects.toThrow();
+});
