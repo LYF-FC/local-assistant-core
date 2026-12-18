@@ -2,7 +2,7 @@
 
 Written after the implementation. It records what exists, what was tested at which level, and what remains. Nothing here is an acceptance and nothing here says the pinned Qwen4 model works.
 
-## Implemented (branch `codex/muse-spec113-durable`, on `main` at `2fcc53b`)
+## Implemented (branch `codex/muse-spec113-durable`, on `main` at `2ffa7a4`)
 
 - `app/local_answer_transport.py`: `invoice_trial()` (the single validator), `chat_payload(..., trial)`, `select_passages(..., trial)` and `main()` accepting `trial` for the invoice task only.
 - `app/config.py`: `invoice_draft_think`, `invoice_draft_keep_alive_seconds`, `invoice_draft_deadline_seconds`; blank is unset; invalid values fail settings validation.
