@@ -1164,10 +1164,12 @@ class Documents(Adapter):
 
     name = "documents"
     mutations = ("correct", "replace", "forget")
-    extra_by_id = ("original", "excerpt")
+    extra_by_id = ("original", "original_download", "excerpt")
 
     def shared_status(self, is_creator, op):
-        return 200 if is_creator or op in {"read", "original", "excerpt"} else 403
+        return (
+            200 if is_creator or op in {"read", "original", "original_download", "excerpt"} else 403
+        )
 
     def create(self, actor, scope, label):
         return upload(
@@ -1219,6 +1221,15 @@ class Documents(Adapter):
             caller,
             rec,
             "original",
+            expected_revision=rec.row["revision"],
+            acknowledge_copy_limits=True,
+        )
+
+    def original_download(self, caller, rec):
+        return self._post(
+            caller,
+            rec,
+            "original/download",
             expected_revision=rec.row["revision"],
             acknowledge_copy_limits=True,
         )

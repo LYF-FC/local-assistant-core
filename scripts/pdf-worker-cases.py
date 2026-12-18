@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend/tests"))
-from pdf_fixtures import pdf, scanned_pdf
+from pdf_fixtures import large_pdf, large_texts, pdf, scanned_pdf
 
 cases = [
     ("one", pdf(), "ready", "Synthetic invoice 100.00", 1),
@@ -40,6 +40,11 @@ cases = [
         "",
         0,
     ),
+]
+# Spec 112: a 12-page digital report 12 times the old 128 KiB limit, and one page beyond the page limit.
+cases += [
+    ("large-digital", large_pdf(12, 1_572_864), "ready", "\n".join(large_texts(12)), 12),
+    ("large-page-limit", large_pdf(13, 1_572_864), "resource_limit", "", 0),
 ]
 ocr_text = "Synthetic invoice\nFacture facture\nFactura total\nTOTAL 123.45"
 cases += [

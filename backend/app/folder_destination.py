@@ -30,6 +30,7 @@ from pathlib import Path
 
 from app import filing
 from app.config import settings
+from app.upload_limits import MAX_PDF_BYTES
 
 MARKER = ".butler-filing-pilot-root-v1"
 LOCK = ".butler-filing-pilot.lock"
@@ -40,7 +41,7 @@ AUTHORITY = (
 PUBLISHING = ".publishing"  # suffix: the link may have been attempted
 STAGING = ".staging-"  # infix: scratch copy that has not become evidence; never a proof
 PURPOSE = "synthetic invoice filing pilot; test data only"
-MAX_PDF = 131072
+MAX_PDF = MAX_PDF_BYTES
 MAX_EVIDENCE = 5000
 LOCK_WAIT_SECONDS = 5.0
 PART = re.compile(r"[a-z0-9][a-z0-9_.-]{0,159}")

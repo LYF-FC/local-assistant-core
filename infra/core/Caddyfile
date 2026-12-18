@@ -16,6 +16,17 @@
     header -Server
     # Preserve handler order and keep the larger bound limited to original uploads.
     route {
+        # Spec 112: one dedicated route takes a raw binary PDF (8 MiB). No other route gets this bound.
+        @document_binary_upload {
+            method POST
+            path /api/v1/documents/upload
+        }
+        handle @document_binary_upload {
+            request_body {
+                max_size 8MiB
+            }
+            import butler_api_proxy
+        }
         @document_upload {
             method POST
             path /api/v1/documents /api/v1/documents/*/replace

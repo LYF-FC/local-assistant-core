@@ -12,7 +12,7 @@ from sqlalchemy import Integer, func, or_, select, update
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
-from app import document_archive, document_archiving, identity, pdf_ingestion
+from app import document_archive, document_archiving, identity, pdf_ingestion, upload_limits
 from app.manual_tasks import Expected, Scoped, authority, stamp
 from app.models import DocumentRecord as Record
 from app.models import DocumentVersion as Version
@@ -20,7 +20,7 @@ from app.models import DocumentVersion as Version
 MAX_ACTIVE = 64
 MAX_RECORDS = 128
 MAX_VERSIONS = 50
-MAX_RETAINED_BYTES = 8 * 1024 * 1024
+MAX_RETAINED_BYTES = upload_limits.MAX_RETAINED_BYTES
 
 
 class Metadata(BaseModel):
@@ -88,6 +88,22 @@ def prepare(body):
 
 class Upload(Metadata, File, Scoped):
     ingest_key: UUID | None = None
+
+
+class UploadMeta(Metadata, Scoped):
+    """Display metadata of a binary PDF upload. The bytes travel in the request body, never a path."""
+
+    filename: str = Field(min_length=1, max_length=120)
+    ingest_key: UUID
+
+    @field_validator("filename")
+    @classmethod
+    def pdf_basename(cls, value):
+        if any(
+            ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF or c in "/\\" for c in value
+        ) or not value.lower().endswith(".pdf"):
+            raise ValueError("A PDF basename is required")
+        return value
 
 
 class Extraction(Expected):
@@ -244,18 +260,24 @@ def quota(db, user, extra, *, creating=False):
     return used + extra <= MAX_RETAINED_BYTES
 
 
-def create(db, token, csrf, body):
+def create(db, token, csrf, body, binary=None):
+    """Store a new original. ``binary`` is a PDF received as raw bytes (``body`` is then UploadMeta)."""
     current = authority(db, token, csrf, body.scope, exclusive_user=True, event_prefix="documents")
     if isinstance(current, identity.Result):
         return current
     user, session = current
-    pdf = body.filename.lower().endswith(".pdf")
+    pdf = binary is not None or body.filename.lower().endswith(".pdf")
     if pdf and body.ingest_key is None:
         return identity.denied(db, 422, "documents.ingest_key_required", user=user)
     request_hash = (
         hashlib.sha256(
             json.dumps(
-                body.model_dump(mode="json"),
+                body.model_dump(mode="json")
+                | (
+                    {}
+                    if binary is None
+                    else {"original_sha256": hashlib.sha256(binary).hexdigest()}
+                ),
                 sort_keys=True,
                 separators=(",", ":"),
                 ensure_ascii=False,
@@ -275,7 +297,11 @@ def create(db, token, csrf, body):
                 return identity.denied(db, 409, "documents.ingest_conflict", user=user)
             audit(db, user, previous, "upload_replayed")
             return identity.Result(201, presented(previous, user))
-    original, text, extraction = prepare(body)
+    if binary is None:
+        original, text, extraction = prepare(body)
+    else:
+        original = binary
+        extraction, text = pdf_ingestion.extract(original)
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "documents.session_denied", user=user)
     if not quota(db, user, len(original) + len(text.encode("utf-8")), creating=True):
@@ -327,7 +353,11 @@ def operate(db, token, csrf, identifier, body, operation):
     if (
         write
         or operation == "history"
-        or (operation == "original" and body.version is not None and body.version != row.revision)
+        or (
+            operation in {"original", "original_download"}
+            and body.version is not None
+            and body.version != row.revision
+        )
     ) and row.owner_id != user.id:
         return identity.denied(db, 403, "documents.owner_denied", user=user, scope=body.scope)
     session.last_seen_at = identity.now_utc()
@@ -429,13 +459,29 @@ def operate(db, token, csrf, identifier, body, operation):
                 **({"page_spans": page_spans} if row.extraction_json is not None else {}),
             ),
         )
-    if operation == "original":
+    if operation in {"original", "original_download"}:
         version = body.version or row.revision
         saved = db.scalar(
             select(Version).where(Version.document_id == row.id, Version.revision == version)
         )
         if saved is None or saved.original_bytes is None:
             return identity.denied(db, 404, "documents.version_not_found", user=user)
+        pdf = saved.snapshot.get("text_origin") == "pdf_text"
+        if operation == "original_download":
+            audit(db, user, row, "original_exported")
+            return identity.Result(
+                200,
+                {
+                    "bytes": bytes(saved.original_bytes),
+                    "sha256": saved.snapshot["sha256"],
+                    "content_type": "application/pdf" if pdf else "text/plain; charset=utf-8",
+                    "download_filename": f"{row.id}-v{version}." + ("pdf" if pdf else "txt"),
+                    "revision": version,
+                    "current_revision": row.revision,
+                },
+            )
+        if len(saved.original_bytes) > upload_limits.LEGACY_BYTES:
+            return identity.denied(db, 413, "documents.original_use_download", user=user)
         audit(db, user, row, "original_exported")
         return identity.Result(
             200,

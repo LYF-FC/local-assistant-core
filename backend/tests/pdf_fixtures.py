@@ -1,7 +1,21 @@
 """Hand-built synthetic PDFs; no external records, media or generator dependency."""
 
 
-def pdf(pages=("Synthetic invoice 100.00",), *, encrypted=False, compressed=False, font_size=12):
+def filler(size):
+    """Deterministic incompressible bytes for an unreferenced stream: size without meaning."""
+    import random
+
+    return random.Random(112).randbytes(size)
+
+
+def pdf(
+    pages=("Synthetic invoice 100.00",),
+    *,
+    encrypted=False,
+    compressed=False,
+    font_size=12,
+    padding=0,
+):
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
     font_id = 3 + 2 * len(pages)
     children = []
@@ -30,6 +44,11 @@ def pdf(pages=("Synthetic invoice 100.00",), *, encrypted=False, compressed=Fals
     objects.append(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     )
+    if padding:
+        # An unreferenced stream: a valid file that is larger without any extra page or text.
+        objects.append(
+            f"<< /Length {padding} >>\nstream\n".encode() + filler(padding) + b"\nendstream"
+        )
     encryption = b""
     if encrypted:
         objects.append(
@@ -100,3 +119,27 @@ def scanned_pdf(pages=1, *, blank=False, mixed=False):
         f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode()
     )
     return bytes(output)
+
+
+def large_texts(pages=12):
+    """Page texts of the synthetic multi-page report: about 1,300 characters a page."""
+    return tuple(
+        "\n".join(
+            f"Synthetic report page {page} line {line}: item {page * 100 + line} "
+            f"amount {page * 10 + line}.00"
+            for line in range(1, 21)
+        )
+        for page in range(1, pages + 1)
+    )
+
+
+def large_pdf(pages=12, size=1_572_864):
+    """A valid digital PDF of ``pages`` text pages and exactly ``size`` bytes (spec 112)."""
+    texts = large_texts(pages)
+    padding = size - len(pdf(texts))
+    for _ in range(5):
+        raw = pdf(texts, padding=padding)
+        if len(raw) == size:
+            return raw
+        padding += size - len(raw)
+    raise AssertionError("Could not reach the requested size")

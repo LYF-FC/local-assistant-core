@@ -11,9 +11,10 @@ import sys
 
 from app.config import settings
 from app.document_archive import ArchiveError, open_root
+from app.upload_limits import MAX_PDF_BYTES
 
 STATES = {"ready", "no_text", "encrypted", "invalid", "resource_limit", "unavailable"}
-MAX_ORIGINAL = 131072
+MAX_ORIGINAL = MAX_PDF_BYTES
 MAX_RESPONSE = 262144
 
 

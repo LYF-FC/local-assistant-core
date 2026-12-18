@@ -20,7 +20,7 @@ from pathlib import Path
 
 GUARD = "/usr/local/bin/pdf-guard"
 ROOT = Path("/run/butler-pdf")
-MAX_INPUT = 131072
+MAX_INPUT = 8 * 1024 * 1024  # repeats backend/app/upload_limits.MAX_PDF_BYTES; a test compares them
 MAX_TEXT = 32000
 MAX_OUTPUT = 131072
 MAX_RESPONSE = 262144

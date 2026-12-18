@@ -218,6 +218,18 @@ group(
         ("POST", "/{identifier}/read", swept("documents", "read")),
         ("POST", "/{identifier}/history", swept("documents", "history")),
         ("POST", "/{identifier}/original", swept("documents", "by_id:original")),
+        ("POST", "/{identifier}/original/download", swept("documents", "by_id:original_download")),
+        (
+            "POST",
+            "/upload",
+            credited(
+                "spec 112 binary create: session, CSRF, origin and scope grant are checked before the "
+                "body is read (a revoked or foreign scope, a bad token and a foreign origin are "
+                "refused with nothing stored), and the stored document is the caller's own",
+                "test_binary_upload.py::test_authority_is_checked_before_the_body_is_read",
+                "test_binary_upload.py::test_only_the_owner_reads_a_private_original",
+            ),
+        ),
         ("POST", "/{identifier}/excerpt", swept("documents", "by_id:excerpt")),
         ("POST", "/{identifier}/correct", swept("documents", "mutation:correct")),
         ("POST", "/{identifier}/replace", swept("documents", "mutation:replace")),
