@@ -28,17 +28,25 @@ Run in this worktree on macOS with SQLite test databases:
 
 ## Not run
 
-- Real PostgreSQL: the new `test_candidate_authorization_and_account_isolation_on_real_postgres` and the existing restricted answer tests. The new test was written but never executed anywhere, so even its syntax against a live database is unproven.
-- Correction after the first exact-head PostgreSQL run (2 failed, 1 error): the new test turned the model on and also installed a selector that fails the test, so dispatch reached it, the test failed before its cleanup, and its active shared record then appeared in the existing `test_runtime_originals_versions_search_citations_and_scrub` listing. The retrieval code was not the cause. The test now leaves the model disabled (source-only) and forgets everything it created in a `finally`. This fix has not been run against PostgreSQL here (no Docker on this machine); the rerun of both affected tests and the full exact-head check is still required.
+- Real PostgreSQL by the author: none. The new `test_candidate_authorization_and_account_isolation_on_real_postgres` and the existing restricted answer tests were written here but not executed on this machine (no Docker).
+- Later PostgreSQL evidence, reported by others and not re-run by the author: a first exact-head PostgreSQL run failed (2 failed, 1 error) because the new test turned the model on and installed a selector that fails the test, so dispatch reached it, the test failed before its cleanup, and its active shared record then appeared in the existing `test_runtime_originals_versions_search_citations_and_scrub` listing. The retrieval code was not the cause. The test now leaves the model disabled (source-only) and forgets everything it created in a `finally`. A4's review of head 4411fd7 cites A5's `validate.log` for that head as recording a pass of the PostgreSQL integration suite on a disposable database; A4 did not check it independently and the author did not inspect it. Treat that as unconfirmed by this document.
+- Hosted CI for this branch: no result is recorded here; it is neither claimed passed nor failed.
 - Browser: no new browser test was added, so `scripts/test-containers.sh` was not changed. The existing `frontend/e2e/answers.spec.ts` was not run; its scripted selector always cites source 1, so the ranking order of several uploaded documents could change which quotation it sees; I read the spec but did not run it, so it needs a hosted run.
 - Any local model, Qwen4 or relay. The scripted fixture proves API and citation behaviour only.
 - Compose, the Mini trial, real documents, family acceptance.
 
 ## Remains
 
-1. Disposable PostgreSQL run (T9) and a hosted CI browser run (T10).
+1. Confirmation of the disposable PostgreSQL pass at the final head (T9) and a hosted CI run including the browser specification (T10).
 2. The separate relay review and the owner's answers to the open questions in `spec.md`; then the Qwen4 pin and the synthetic Mini trial (T11).
-3. Master, register, roadmap and feature overview entries for this slice are updated in the A6 step.
+
+## Follow-up after A4's review of 4411fd7
+
+- Added `test_source_changed_between_ranking_and_locking_is_rejected` (SQLite, four cases: updated, forgotten, unreviewed, moved to another scope). It writes to the row inside `document_retrieval.rank`, after the ranking read and before the lock, without touching the request's already loaded rows, which is what another committed transaction looks like. It asserts 409, no `sources`, no quoted text in the body, no model call, an `answers.sources_changed` audit event and no `answers.prepared` event. It passed (17 in the file).
+- Mutation check by the author: disabling `sources != chosen` fails the "updated" case; the other three cases are also caught by the `row is None` branch. Replacing that branch with `continue` alone is still caught by the comparison, so the two checks overlap. Both mutations were reverted; no application code changed.
+- No application bug was found, so no code outside the test changed.
+- Not changed, still open from A4: `retrieval.candidates` counts `min(rows read, 200)` and so can overstate when the 4-million-character cap stops ranking early; one newest document over 4 million characters gives `no_sources` with `capped: true`, with no route-level test.
+- Passage fitting, stated exactly: passages are taken in rank order (at most eight, three per document); a passage that does not fit the remaining byte budget is skipped and later, smaller ones may still be taken; 413 `answers.context_limit` is returned only when something matched but no matched passage fits at all.
 
 ## Risks
 

@@ -10,7 +10,8 @@ Order: spec, plan and tasks first, then code, then convergence.
 - [x] T6 API tests on SQLite for the scenarios in the spec; existing answer and isolation tests kept passing.
 - [x] T7 PostgreSQL candidate authorization and account isolation test (written; needs a disposable database).
 - [x] T8 `docs/DOCUMENT_ANSWERS.md` retrieval paragraph.
-- [ ] T9 Real PostgreSQL run of T7 and of the existing restricted answer tests (not run here).
+- [ ] T9 Real PostgreSQL run of T7 and of the existing restricted answer tests (not run by the author; an A5 pass is reported in A4's review and unconfirmed here; hosted CI result not recorded).
+- [x] T12 Regression for a source updated, forgotten, unreviewed or moved out of scope between ranking and locking (A4 follow-up, SQLite).
 - [ ] T10 Existing browser answer specification run in hosted CI (not run here; no new browser test).
 - [ ] T11 Separate review of the answer relay, then the Qwen4 pin, then the synthetic Mini trial (owner and A5).
 

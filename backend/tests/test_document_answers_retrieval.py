@@ -1,5 +1,7 @@
 """Spec 115: bounded multi-passage retrieval through the existing answer route (synthetic data)."""
 
+from uuid import UUID
+
 import pytest
 from test_approvals import signin
 from test_document_answers import ask, enabled, reviewed
@@ -140,3 +142,69 @@ def test_selector_cites_a_range_inside_a_later_candidate(auth_client, monkeypatc
     (passage,) = value["passages"]
     assert passage["source"] == 3 and passage["document"] == value["sources"][2]["document"]
     assert passage["text"] == value["sources"][2]["text"].split("\n")[0]
+
+
+@pytest.mark.parametrize("change", ["updated", "forgotten", "unreviewed", "moved_scope"])
+def test_source_changed_between_ranking_and_locking_is_rejected(
+    auth_client, auth_store, monkeypatch, change
+):
+    """A chosen row that changes or leaves scope after ranking gives 409 and no sources."""
+    from sqlalchemy import select, update
+
+    from app.auth_routes import get_db
+    from app.main import app
+    from app.models import AuditEvent, DocumentRecord
+
+    h = signin(auth_client)
+    row = reviewed(auth_client, h, "Quarterly invoice total\nTOTAL 123.45")
+    enabled(monkeypatch)
+    monkeypatch.setattr(
+        answer_adapter, "select_passages", lambda *args: pytest.fail("No dispatch after drift")
+    )
+    real_rank = document_answers.document_retrieval.rank
+    calls, sessions = [], []
+
+    def dependency():
+        with auth_store() as db:
+            sessions.append(db)
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, dependency)
+
+    def drifting(candidates, question):
+        result = real_rank(candidates, question)
+        assert result[0], "the document must have been ranked before it changes"
+        calls.append(change)
+        values = {
+            "updated": {"content_text": "Quarterly invoice total\nTOTAL 999.99", "revision": 2},
+            "forgotten": dict.fromkeys(
+                ("title", "filename", "source_reference", "content_text", "sha256", "byte_size"),
+                None,
+            )
+            | {
+                "state": "forgotten",
+                "reviewed": None,
+                "extraction_json": None,
+                "ingest_hash": None,
+            },
+            "unreviewed": {"reviewed": False},
+            "moved_scope": {"scope_key": "member_a_private"},
+        }[change]
+        # Written through the request's connection but not into its loaded rows, which is what
+        # another transaction committing before the lock looks like to this request.
+        sessions[-1].execute(
+            update(DocumentRecord).where(DocumentRecord.id == UUID(row["id"])).values(**values),
+            execution_options={"synchronize_session": False},
+        )
+        return result
+
+    monkeypatch.setattr(document_answers.document_retrieval, "rank", drifting)
+    response = ask(auth_client, h, question="invoice total")
+    assert calls == [change]
+    assert response.status_code == 409
+    assert "sources" not in response.json()
+    assert "123.45" not in response.text and "999.99" not in response.text
+    with auth_store() as db:
+        events = [e.event_type for e in db.scalars(select(AuditEvent))]
+    assert "answers.sources_changed" in events
+    assert not any(e.startswith("answers.prepared") for e in events)
