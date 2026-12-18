@@ -1,9 +1,9 @@
 import type {Document} from "./documents-api";
-import type {Receipt} from "./invoices-api";
+import type {FilingPlan,Receipt} from "./invoices-api";
 export const states=["pending","unknown","filed","failed","cancelled"] as const;
 export type FilingState=typeof states[number];
 export type Filing={id:string;document_id:string|null;owner_id:string;scope:Document["scope"];destination:"synthetic"|"local_folder";state:FilingState;revision:number;plan_revision:number|null;source_revision:number|null;attempts:number;next_attempt_at:string|null;resolved_at:string|null;reason:string|null;created_at:string;updated_at:string;scrubbed:boolean};
-export type Listing={items:Filing[];next_cursor:string|null;notice:string;checked_at:string;local_folder_available:boolean};
+export type Listing={items:Filing[];next_cursor:string|null;notice:string;checked_at:string;local_folder_available:boolean;local_folder_alpha:{root_id:string}|null};
 export type Event={revision:number;operation:string;recorded_at:string;snapshot:Filing|null};
 export type Events={execution_id:string;items:Event[];next_cursor:number|null};
 export type Created={replayed:boolean;filing:Filing};
@@ -25,11 +25,20 @@ export function parseFiling(v:unknown,doc:Document,historical=false,owner:string
  return {...v,scrubbed:v.scrubbed===true} as Filing;
 }
 async function send(path:string,body:object,csrf:string,signal:AbortSignal):Promise<unknown>{const r=await fetch(`/api/v1/filing/${path}`,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},signal,body:JSON.stringify(body)});if(!r.ok)throw new FilingError(r.status);return r.json();}
-export async function requestFiling(doc:Document,receipt:Receipt,csrf:string,signal:AbortSignal,destination:"synthetic"|"local_folder"="synthetic"):Promise<Created>{
+// The separate family-alpha consent (spec 114): everything in it comes from the saved record and the approved plan the
+// panel shows, plus the root the server named. A difference from the current record is refused here and again by the server.
+export type Alpha={plan:FilingPlan;rootId:string};
+export async function requestFiling(doc:Document,receipt:Receipt,csrf:string,signal:AbortSignal,destination:"synthetic"|"local_folder"="synthetic",alpha?:Alpha):Promise<Created>{
  if(receipt.review_revision===null||receipt.status!=="reviewed")throw new FilingError(409);
  const base={scope:doc.scope,document_id:doc.id,expected_document_revision:doc.revision,expected_review_revision:receipt.review_revision};
+ let consent:object|undefined;
+ if(alpha){
+  const p=alpha.plan;
+  if(destination!=="local_folder"||p.state!=="approved"||p.source_revision!==doc.revision||p.source_sha256!==doc.sha256||typeof doc.byte_size!=="number"||!uuid(alpha.rootId))throw new FilingError(409);
+  consent={acknowledge_exact_pdf:true,source_sha256:p.source_sha256,source_byte_size:doc.byte_size,relative_path:p.relative_path,folder_root_id:alpha.rootId};
+ }
  // Each destination has its own acknowledgement; the folder one is never implied by the synthetic one.
- const body=destination==="local_folder"?{...base,destination,acknowledge_local_folder:true,acknowledge_exact_plan:true}:{...base,acknowledge_synthetic_destination:true,acknowledge_exact_plan:true};
+ const body=destination==="local_folder"?{...base,destination,acknowledge_local_folder:true,acknowledge_exact_plan:true,...(consent?{alpha_consent:consent}:{})}:{...base,acknowledge_synthetic_destination:true,acknowledge_exact_plan:true};
  const v=await send("request",body,csrf,signal);
  if(!obj(v)||v.schema_version!==1||typeof v.replayed!=="boolean")invalid();
  const filing=parseFiling(v.filing,doc);
@@ -40,11 +49,13 @@ export async function requestFiling(doc:Document,receipt:Receipt,csrf:string,sig
 export async function queryFilings(doc:Document,csrf:string,signal:AbortSignal,caller:string=doc.owner_id):Promise<Listing>{
  const v=await send("query",{scope:doc.scope,state:"all",document_id:doc.id},csrf,signal);
  if(!obj(v)||v.schema_version!==1||v.scope!==doc.scope||v.owner_id!==caller||v.state!=="all"||!date(v.checked_at)||typeof v.notice!=="string"||v.notice.length>200||!Array.isArray(v.items)||v.items.length>25||!(v.next_cursor===null||uuid(v.next_cursor))||!(v.local_folder_available===undefined||typeof v.local_folder_available==="boolean"))invalid();
+ const alphaRaw=v.local_folder_alpha;
+ if(alphaRaw!==undefined&&(!obj(alphaRaw)||Object.keys(alphaRaw).length!==1||!uuid(alphaRaw.root_id)))invalid();
  const items=v.items.map(i=>parseFiling(i,doc,false,caller));
  if(caller!==doc.owner_id&&items.length>0)invalid();
  if(new Set(items.map(i=>i.id)).size!==items.length)invalid();
  // An absent capability means no pilot folder: nothing is offered unless the server says so.
- return {items,next_cursor:v.next_cursor as string|null,notice:v.notice,checked_at:v.checked_at,local_folder_available:v.local_folder_available===true};
+ return {items,next_cursor:v.next_cursor as string|null,notice:v.notice,checked_at:v.checked_at,local_folder_available:v.local_folder_available===true,local_folder_alpha:v.local_folder_available===true&&obj(alphaRaw)?{root_id:alphaRaw.root_id as string}:null};
 }
 export async function filingHistory(doc:Document,filing:Filing,after:number,csrf:string,signal:AbortSignal):Promise<Events>{
  const v=await send("history",{scope:doc.scope,execution_id:filing.id,after},csrf,signal);

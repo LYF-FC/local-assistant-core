@@ -87,11 +87,11 @@ No table, role or grant changes. The runtime role already has table-level `SELEC
 
 ## Not in this slice
 
-A browser consent screen (the consent is an API field; the panel still sends only the pilot request); automatic filing; any real document; production or non-test activation; new destinations; wider limits (file, quota and page bounds are Spec 112's); a change to the write-epoch design; any recovery-set change.
+Automatic filing; any real document; production or non-test activation; new destinations; wider limits (file, quota and page bounds are Spec 112's); a change to the write-epoch design; any recovery-set change.
 
 ## Clarifications
 
-1. **Plan versus code.** The A5 plan was written without the code. It expects a `file_requests` table with `status='rejected'` rows; the repository records a refusal as an audit event with `result_status='denied'` and keeps filings in `filing_executions`, so negative evidence here is the denial event, the row count and the unchanged folder. It drives uploads through Playwright; a browser cannot reach the folder-pilot stack in hosted CI (Spec 112, clarification 5), so no browser test is added and none is claimed. Its 2 MiB size-limit case is below the real limit (8 MiB), so the bound is tested at 8 MiB and one byte over, as in Spec 112.
+1. **Plan versus code.** The A5 plan was written without the code. It expects a `file_requests` table with `status='rejected'` rows; the repository records a refusal as an audit event with `result_status='denied'` and keeps filings in `filing_executions`, so negative evidence here is the denial event, the row count and the unchanged folder. It drives uploads through Playwright; a browser cannot reach the folder-pilot stack in hosted CI (Spec 112, clarification 5), so the original slice added no browser test; the browser step below (follow-up task `t_330116a8`) adds a mocked-API one and says what it does not prove. Its 2 MiB size-limit case is below the real limit (8 MiB), so the bound is tested at 8 MiB and one byte over, as in Spec 112.
 2. **"Restore a revoked request should succeed"** (A5 case 9) contradicts the brief ("restore and revocation closure"). The code closes it: a request is bound to the activation that was current when made; revocation or a later activation never revives it. The tests assert closure, and that a *new* request after re-activation works.
 3. **"Replay a successful filing"** is the request replay (`replayed: true`, no second write), not a second write.
 4. **One executed recorded Mini case.** The brief asks for it. It needs a host with Docker, PostgreSQL and the folder-pilot stack; none exists in this worktree, so it is **not run** and is listed as remaining.
@@ -101,6 +101,25 @@ A browser consent screen (the consent is an API field; the panel still sends onl
 
 1. Approval of migration `0054_filing_alpha_consent`, its refuse-on-downgrade rule and the exact CHECK and trigger text above.
 2. Whether `family_alpha` may be switched on for any installation, and which one; this slice activates nothing and leaves the default `pilot`.
-3. Whether the consent should be a browser step (and its wording), or stay an API-level act until the alpha owner has seen it.
+3. The wording of the browser consent below was written by the engineer, not chosen by the owner; whether it is the wording the alpha owner wants is unanswered.
 4. Whether the allow-list should be removed entirely once the alpha is accepted, or kept as the pilot's own mode.
 5. Whether the family alpha may ever lift the development/test-only guard of the folder destination (not decided here).
+
+## Browser consent step (follow-up task `t_330116a8`)
+
+The first slice left the consent as an API field: the filing panel sent only the pilot request, so an unlisted PDF could not be filed from the browser. This follow-up adds the visible, separate action. No migration, setting, route, role or grant changes; migration `0054` and the real-stack activation still await owner approval.
+
+### What the server adds
+
+The existing `POST /api/v1/filing/query` answer gains `local_folder_alpha: {"root_id": "<the configured marked root>"}`, present only when the folder is advertised **and** the mode is `family_alpha` (never in `pilot`, never for an invalid mode, never in production). It grants nothing; the request still compares every consent value with the current record under lock. The root id is the one value the browser cannot derive from the document or the plan.
+
+### What the panel does
+
+- With no `local_folder_alpha` the panel is exactly as before (the pilot fieldset when `local_folder_available`, the simulation fieldset, the folder-only view). Pilot behaviour and the disabled behaviour are unchanged, and the pilot button still sends no `alpha_consent`.
+- With it (owner, PDF original, no request yet for this source and plan, no unresolved status read) a **separate** fieldset "File this exact reviewed PDF (family alpha)" is added. It shows the selected destination (path and marked root id), the current reviewed source (file name, source revision, size, SHA-256) and the approved plan (review revision and path). The pilot checkboxes do not enable it; it has its own two checkboxes (exact PDF and path; used once, real file, not recalled by forgetting) and its own button, "File this exact reviewed PDF".
+- The request body is the pilot body plus `alpha_consent` built only from the loaded record and the approved plan: `source_sha256` and `relative_path` from the plan, `source_byte_size` from the document, `folder_root_id` from the listing. Before sending, the client refuses (without calling the server) a plan that is not approved, a plan whose source revision or SHA-256 is not the current document's, a missing size, a malformed root, or a consent for the synthetic destination. The server then compares the same values again, so this is a convenience, not the guard.
+- Exact plan approval (`expected_review_revision` and the plan's approved state), no promotion of an earlier request (a request exists per document and plan revision; once one exists for the current source and plan the fieldset is not offered again), denial, replay (`replayed: true` shows the existing notice) and the owner-only permission are the server's and the panel's existing behaviour, unchanged.
+
+### Evidence level
+
+The browser case runs against a **mocked, stateful API**: it proves what the page shows and sends. It does **not** prove an actual unlisted filing: the folder-pilot stack (Docker, PostgreSQL, the marked root, the folder worker) is not available to hosted CI or to this worktree, so no browser test files a real PDF. That filing is proved in-process by `backend/tests/test_filing_alpha.py` (request body shape identical to what the panel sends) and remains to be shown on the disposable PostgreSQL and host stack.

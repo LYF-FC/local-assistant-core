@@ -194,6 +194,22 @@ def test_the_listing_advertises_the_alpha_folder_without_a_list(ready, monkeypat
     assert available() is False  # the pilot needs a listed hash
 
 
+def test_only_the_alpha_mode_names_the_root_for_the_browser_consent(ready, monkeypatch):
+    def page():
+        return ready.client.post(
+            "/api/v1/filing/query", headers=ready.h, json={"scope": ready.doc["scope"]}
+        ).json()
+
+    assert page()["local_folder_alpha"] == {"root_id": settings.filing_folder_root_id}
+    # A listed hash in pilot mode is advertised as before, with no alpha offer.
+    monkeypatch.setattr(settings, "filing_folder_mode", "pilot")
+    monkeypatch.setattr(settings, "filing_folder_allowed_sha256", sha(ready.raw))
+    listed = page()
+    assert listed["local_folder_available"] is True and "local_folder_alpha" not in listed
+    monkeypatch.setattr(settings, "filing_folder_mode", "garbage")
+    assert "local_folder_alpha" not in page()
+
+
 @pytest.mark.parametrize(
     "changes",
     [

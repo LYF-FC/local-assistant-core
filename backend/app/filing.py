@@ -713,6 +713,12 @@ def listing(db, token, csrf, body):
             "notice": "Each record names its destination: a synthetic filing stores metadata only; a pilot-folder filing writes a real file.",
             # Present only when configured, so an unconfigured install answers exactly as before.
             **({"local_folder_available": True} if folder_advertised() else {}),
+            # Spec 114: only in the configured family-alpha mode, the root the browser must name in the separate consent.
+            **(
+                {"local_folder_alpha": {"root_id": settings.filing_folder_root_id}}
+                if folder_advertised() and folder_mode() == MODE_ALPHA
+                else {}
+            ),
         },
     )
 

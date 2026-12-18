@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from "vitest";
 import {cancelFiling,filingHistory,parseFiling,queryFilings,requestFiling,FilingError,type Filing} from "./filing-api";
 import type {Document} from "./documents-api";
-import type {Receipt} from "./invoices-api";
+import type {FilingPlan,Receipt} from "./invoices-api";
 const id="11111111-1111-4111-8111-111111111111",owner="22222222-2222-4222-8222-222222222222",exec="33333333-3333-4333-8333-333333333333";
 const doc={id,owner_id:owner,scope:"household_shared",revision:2,can_edit:true} as Document;
 const receipt={status:"reviewed",review_revision:4} as Receipt;
@@ -95,6 +95,38 @@ it("sends the folder request with its own acknowledgement and never the syntheti
  expect(created.filing.destination).toBe("local_folder");
  const [,init]=fetch.mock.calls[0];
  expect(JSON.parse(init.body)).toEqual({scope:"household_shared",document_id:id,expected_document_revision:2,expected_review_revision:4,destination:"local_folder",acknowledge_local_folder:true,acknowledge_exact_plan:true});
+});
+const root="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",hash="a".repeat(64);
+const alphaDoc={...doc,sha256:hash,byte_size:4096} as Document;
+const plan={state:"approved",source_revision:2,source_sha256:hash,relative_path:"invoices/2026/v/x.pdf"} as FilingPlan;
+it("sends the separate exact consent built from the reviewed record, the approved plan and the named root",async()=>{
+ const fetch=reply({schema_version:1,replayed:false,filing:row({destination:"local_folder"})},201);vi.stubGlobal("fetch",fetch);
+ await requestFiling(alphaDoc,receipt,"csrf",signal,"local_folder",{plan,rootId:root});
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:"household_shared",document_id:id,expected_document_revision:2,expected_review_revision:4,destination:"local_folder",acknowledge_local_folder:true,acknowledge_exact_plan:true,alpha_consent:{acknowledge_exact_pdf:true,source_sha256:hash,source_byte_size:4096,relative_path:"invoices/2026/v/x.pdf",folder_root_id:root}});
+});
+it.each([
+ ["unapproved plan",{plan:{...plan,state:"proposed"} as FilingPlan,rootId:root}],
+ ["another source revision",{plan:{...plan,source_revision:1},rootId:root}],
+ ["another source hash",{plan:{...plan,source_sha256:"b".repeat(64)},rootId:root}],
+ ["malformed root",{plan,rootId:"not-a-root"}],
+])("never sends an alpha consent for %s",async(_n,alpha)=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ await expect(requestFiling(alphaDoc,receipt,"c",signal,"local_folder",alpha)).rejects.toBeInstanceOf(FilingError);
+ await expect(requestFiling(doc,receipt,"c",signal,"local_folder",{plan,rootId:root})).rejects.toBeInstanceOf(FilingError);
+ await expect(requestFiling(alphaDoc,receipt,"c",signal,"synthetic",{plan,rootId:root})).rejects.toBeInstanceOf(FilingError);
+ expect(fetch).not.toHaveBeenCalled();
+});
+it.each([
+ ["named with the folder",{local_folder_available:true,local_folder_alpha:{root_id:root}},root],
+ ["named without the folder capability",{local_folder_alpha:{root_id:root}},null],
+ ["absent",{local_folder_available:true},null],
+])("reads the alpha root only with the advertised folder: %s",async(_n,extra,expected)=>{
+ vi.stubGlobal("fetch",reply({schema_version:1,checked_at:"2026-11-22T10:00:00+00:00",owner_id:owner,scope:"household_shared",state:"all",items:[],next_cursor:null,notice:"n",...extra}));
+ expect((await queryFilings(doc,"c",signal)).local_folder_alpha?.root_id??null).toBe(expected);
+});
+it.each([["text","x"],["extra key",{root_id:root,mode:"x"}],["bad id",{root_id:"nope"}],["null",null]])("rejects a malformed alpha root: %s",async(_n,value)=>{
+ vi.stubGlobal("fetch",reply({schema_version:1,checked_at:"2026-11-22T10:00:00+00:00",owner_id:owner,scope:"household_shared",state:"all",items:[],next_cursor:null,notice:"n",local_folder_available:true,local_folder_alpha:value}));
+ await expect(queryFilings(doc,"c",signal)).rejects.toThrow();
 });
 it("refuses an answer for another destination than the one requested",async()=>{
  vi.stubGlobal("fetch",reply({schema_version:1,replayed:false,filing:row({destination:"synthetic"})},201));

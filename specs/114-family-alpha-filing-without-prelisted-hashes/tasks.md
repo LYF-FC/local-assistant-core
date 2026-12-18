@@ -17,3 +17,7 @@ Each task names its evidence. Status is recorded in convergence.md, not here.
 | T11 | Head references to 0054 and the 0052 and 0053 round-trip tests stepping down through it | `test_calendar_schema.py` (runs), PostgreSQL tests (not run here) |
 | T12 | `local-folder-pilot.override.yml`, `docs/LOCAL_FOLDER_PILOT.md` | repository policy check |
 | T13 | `make check`; convergence.md | command output |
+| T14 | Query names the marked root only in `family_alpha` mode (`t_330116a8`) | `test_filing_alpha.py::test_only_the_alpha_mode_names_the_root_for_the_browser_consent` |
+| T15 | `requestFiling` builds the consent from the record, plan and root; refuses an inexact plan; parser accepts only a lone UUID root with the folder capability | `filing-api.test.ts` |
+| T16 | Separate consent fieldset in the filing panel; pilot request unchanged | `invoice-ux.spec.ts` (mocked API; not run here) |
+| T17 | Docs for the browser step | `docs/LOCAL_FOLDER_PILOT.md` |

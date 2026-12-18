@@ -282,3 +282,7 @@ guide, not a result: nothing here is verified or accepted, and owner acceptance 
    the same filing and Finder still contains one export. The exact request control disappears once the receipt is
    known. Automated replay tests exercise the API path. If the receipt is Unknown or unavailable, leave the files in
    place and follow the safe next action shown. Withdraw writes and stop only the disposable project as in Setup step 5.
+
+### Browser consent (family-alpha mode)
+
+When the mode is `family_alpha` and the folder is configured, the filing panel adds a separate fieldset, "File this exact reviewed PDF (family alpha)", next to the pilot one. It shows the destination path and marked root, the reviewed source (name, revision, size, SHA-256) and the approved plan, has its own two checkboxes and sends the `alpha_consent` described above, built from that record. The pilot button never sends it. The page proves nothing about the server: every value is compared again under lock. The query answer carries `local_folder_alpha.root_id` only in this mode. Still synthetic, development/test only, and dependent on the owner's decision on migration `0054`.

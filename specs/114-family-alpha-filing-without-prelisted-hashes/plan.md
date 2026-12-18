@@ -29,7 +29,7 @@ Implements `spec.md` in this folder. Base `93d4a6c95adc2689b66454b8db50c4c641ad6
 
 - **In-process (runs here):** a generated synthetic PDF of 200 KiB (above 128 KiB, unlisted) goes through upload, review, an approved plan, the separate consented request, the worker, and a byte-identical file at the exact path. Negative cases: no consent, consent in pilot mode, invalid mode, wrong owner, wrong scope, stale document revision and review revision, wrong digest, wrong size, wrong path, wrong root id, unactivated root, changed bytes after the request (digest check at claim), collision with a foreign file, mode switched back with old alpha work pending, pilot work queued then the mode changed with the list emptied, revoked and re-activated authority, replay (same and different consent), cancel, forgetting (scrub clears the digest), exact 8 MiB bound and one byte over, unmarked root.
 - **Disposable PostgreSQL (written here, not run here):** real seal and binding trigger text, the CHECK, the runtime role's rights, the migration round trip, a consented filing on the restricted role through the worker, the request refused for each wrong value. All in the `ws` fixture, because a filed row cannot be deleted and would block the downgrade tests that follow.
-- **Browser:** none added. Hosted CI does not run the folder-pilot stack, and the consent is not a UI step in this slice.
+- **Browser:** added by the follow-up (`t_330116a8`): two cases in `frontend/browser/invoice-ux.spec.ts`, mocked API, in the lane hosted CI already runs. No real-folder browser test: no folder harness is reachable from hosted CI or this worktree.
 - **Recorded Mini case:** not possible here (no Docker or PostgreSQL); stated in convergence.md.
 
 ## Sequence
@@ -44,3 +44,17 @@ Implements `spec.md` in this folder. Base `93d4a6c95adc2689b66454b8db50c4c641ad6
 
 - The migration replaces a trigger function by copying its 0040 body; a transcription error is the main hazard and is covered only by PostgreSQL tests that cannot run here. The test compares the function text with 0040 apart from the one added rule, which at least runs offline.
 - An installation that sets `family_alpha` and also keeps a long allow-list gets both; this is intended and tested.
+
+## Follow-up plan: browser consent step (`t_330116a8`)
+
+Design: the browser needs one value it cannot derive, the marked root id, so the query answer names it, only in `family_alpha` mode and only with the folder advertised. Everything else in the consent is taken from the document and the approved plan already on screen. The separate fieldset and button keep the pilot request byte-for-byte unchanged. Client-side checks only refuse earlier; the server's comparison under lock stays the guard.
+
+| File | Change |
+|---|---|
+| `backend/app/filing.py` | `query`: add `local_folder_alpha` when advertised and mode is `family_alpha` |
+| `backend/tests/test_filing_alpha.py` | root named in alpha mode only |
+| `frontend/src/filing-api.ts` | parse `local_folder_alpha`; `requestFiling(..., alpha)` builds the consent and refuses an inexact plan |
+| `frontend/src/FilingExecutionPanel.tsx` | the separate fieldset, its own state, reset with the other consents |
+| `frontend/src/filing-api.test.ts` | payload, refusals, parsing |
+| `frontend/browser/invoice-ux.spec.ts` | mocked-API cases (already listed in `.github/workflows/ci.yml`; `scripts/test-containers.sh` does not run this lane) |
+| `docs/LOCAL_FOLDER_PILOT.md` | the browser step |
