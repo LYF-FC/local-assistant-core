@@ -155,7 +155,7 @@ the attachments; the stored original of an imported document is the attachment i
 
 ## Guarantees and limits
 
-- The exact original bytes of the reviewed source revision are written, only if they are a PDF of at most 128 KiB
+- The exact original bytes of the reviewed source revision are written, only if they are a PDF of at most 8 MiB (128 KiB before spec 112)
   whose SHA-256 is on the allowlist. Anything else is refused at request time and again at claim time.
 - A name is created by `link(2)` from an evidence file (`.evidence/<proof>`), never by replace. A taken name is a
   `collision` and is never overwritten. Identical bytes under the name are **not** adopted.

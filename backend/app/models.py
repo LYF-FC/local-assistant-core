@@ -623,7 +623,7 @@ class FilingExecution(Base):
             "destination IN ('synthetic','local_folder')", name="ck_filing_destination"
         ),
         CheckConstraint(
-            "(destination='synthetic' AND folder_root_id IS NULL AND folder_proof IS NULL AND folder_target IS NULL AND folder_sha256 IS NULL AND folder_size IS NULL) OR (destination='local_folder' AND folder_root_id IS NOT NULL AND length(folder_root_id)=36 AND (folder_proof IS NULL OR length(folder_proof)=64) AND (folder_sha256 IS NULL OR length(folder_sha256)=64) AND (folder_size IS NULL OR folder_size BETWEEN 1 AND 131072) AND (attempts=0 OR folder_proof IS NOT NULL))",
+            "(destination='synthetic' AND folder_root_id IS NULL AND folder_proof IS NULL AND folder_target IS NULL AND folder_sha256 IS NULL AND folder_size IS NULL) OR (destination='local_folder' AND folder_root_id IS NOT NULL AND length(folder_root_id)=36 AND (folder_proof IS NULL OR length(folder_proof)=64) AND (folder_sha256 IS NULL OR length(folder_sha256)=64) AND (folder_size IS NULL OR folder_size BETWEEN 1 AND 8388608) AND (attempts=0 OR folder_proof IS NOT NULL))",
             name="ck_filing_folder",
         ),
         CheckConstraint(
@@ -728,7 +728,7 @@ class DocumentRecord(Base):
         ),
         CheckConstraint("state IN ('active','forgotten')", name="ck_document_state"),
         CheckConstraint(
-            "(state='active' AND title IS NOT NULL AND length(trim(title)) BETWEEN 1 AND 160 AND filename IS NOT NULL AND source_reference IS NOT NULL AND length(trim(source_reference)) BETWEEN 1 AND 512 AND content_text IS NOT NULL AND length(content_text) BETWEEN 0 AND 32000 AND sha256 IS NOT NULL AND length(sha256)=64 AND byte_size IS NOT NULL AND byte_size BETWEEN 1 AND 131072 AND reviewed IS NOT NULL AND ((extraction_json IS NULL AND length(content_text)>=1) OR (extraction_json IS NOT NULL AND (reviewed=false OR extraction_json ->> 'status'='ready'))) AND ((ingest_key IS NULL AND ingest_hash IS NULL) OR (ingest_key IS NOT NULL AND ingest_hash IS NOT NULL AND length(ingest_hash)=64))) OR (state='forgotten' AND title IS NULL AND filename IS NULL AND source_reference IS NULL AND content_text IS NULL AND sha256 IS NULL AND byte_size IS NULL AND reviewed IS NULL AND extraction_json IS NULL AND ingest_hash IS NULL)",
+            "(state='active' AND title IS NOT NULL AND length(trim(title)) BETWEEN 1 AND 160 AND filename IS NOT NULL AND source_reference IS NOT NULL AND length(trim(source_reference)) BETWEEN 1 AND 512 AND content_text IS NOT NULL AND length(content_text) BETWEEN 0 AND 32000 AND sha256 IS NOT NULL AND length(sha256)=64 AND byte_size IS NOT NULL AND byte_size BETWEEN 1 AND 8388608 AND reviewed IS NOT NULL AND ((extraction_json IS NULL AND length(content_text)>=1) OR (extraction_json IS NOT NULL AND (reviewed=false OR extraction_json ->> 'status'='ready'))) AND ((ingest_key IS NULL AND ingest_hash IS NULL) OR (ingest_key IS NOT NULL AND ingest_hash IS NOT NULL AND length(ingest_hash)=64))) OR (state='forgotten' AND title IS NULL AND filename IS NULL AND source_reference IS NULL AND content_text IS NULL AND sha256 IS NULL AND byte_size IS NULL AND reviewed IS NULL AND extraction_json IS NULL AND ingest_hash IS NULL)",
             name="ck_document_content",
         ),
         Index("ix_document_scope_owner", "scope_key", "owner_id", "id"),

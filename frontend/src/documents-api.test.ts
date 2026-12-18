@@ -8,7 +8,7 @@ function mock(v:unknown){const fetch=vi.fn().mockResolvedValue(new Response(JSON
 afterEach(()=>vi.unstubAllGlobals());
 it("uses protected no-store POST search without putting source text into URLs",async()=>{const fetch=mock(page),abort=signal();expect((await api.list(filters,"synthetic",abort)).items[0].title).toBe(row.title);expect(fetch).toHaveBeenCalledWith("/api/v1/documents/query",expect.objectContaining({method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal:abort,body:JSON.stringify(filters),headers:{"Content-Type":"application/json","X-CSRF-Token":"synthetic"}}));});
 it.each([401,403,404,409,410,422,503])("sanitizes %s denial and does not retry",async status=>{const fetch=vi.fn().mockResolvedValue(new Response("Synthetic private error",{status}));vi.stubGlobal("fetch",fetch);await expect(api.list(filters,"synthetic",signal())).rejects.toBeInstanceOf(api.DocumentError);expect(fetch).toHaveBeenCalledTimes(1);});
-it.each([{revision:true},{scope:"technical_admin"},{can_edit:"yes"},{reviewed:1},{byte_size:131073},{sha256:"bad"},{title:" "},{text_origin:"model"},{content_text:"x".repeat(32001)},{line_count:0}])("rejects malformed source metadata %j",change=>expect(()=>api.parseDocument({...row,...change})).toThrow("Invalid document"));
+it.each([{revision:true},{scope:"technical_admin"},{can_edit:"yes"},{reviewed:1},{byte_size:8*1024*1024+1},{sha256:"bad"},{title:" "},{text_origin:"model"},{content_text:"x".repeat(32001)},{line_count:0}])("rejects malformed source metadata %j",change=>expect(()=>api.parseDocument({...row,...change})).toThrow("Invalid document"));
 it.each([{items:[row,row]},{items:Array(26).fill(row)},{items:[{...row,scope:"household_shared"}]},{next_cursor:row.id},{actor_id:null},{filters:{...filters,search:"other"}},{managed_copy:false},{page_limit:50}])("rejects misleading or mismatched pages %j",async change=>{mock({...page,...change});await expect(api.list(filters,"synthetic",signal())).rejects.toThrow("Invalid document");});
 it("requires a fresh acknowledged unmanaged page export",async()=>{const fetch=mock({...page,managed_copy:false});await api.list(filters,"synthetic",signal(),true);expect(fetch.mock.calls[0][0]).toBe("/api/v1/documents/export");expect(JSON.parse(fetch.mock.calls[0][1].body).acknowledge_copy_limits).toBe(true);});
 it("pins mutations to stable identity and next revision and strips tombstone content",async()=>{const fetch=mock({...row,revision:2});await api.action(row,"correct",{reviewed:true},"synthetic",signal());expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({scope:row.scope,expected_revision:1});mock({...row,revision:2,id:row.owner_id});await expect(api.action(row,"correct",{},"synthetic",signal())).rejects.toThrow();expect(api.parseDocument({...row,state:"forgotten"})).not.toHaveProperty("content_text");});
@@ -47,4 +47,78 @@ it("validates explicit OCR provenance and its two-page bound",async()=>{
  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({mode:"ocr",expected_revision:1});
  expect(()=>api.parseExtraction({...ocr.extraction,status:"no_text",pages:3,page_spans:[]},0)).toThrow("Invalid document");
  expect(()=>api.parseExtraction({...ocr.extraction,engine:"unknown-ocr"},2)).toThrow("Invalid document");
+});
+
+// Spec 112: raw-byte PDF upload and download above the 128 KiB encoded limit.
+const MIB=1024*1024;
+const sha=async(bytes:Uint8Array<ArrayBuffer>)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+const pdfBytes=(size:number)=>{const b=new Uint8Array(size);b.set([37,80,68,70,45]);for(let i=5;i<size;i++)b[i]=i%251;return b as Uint8Array<ArrayBuffer>;};
+const pdfRow=(over:Partial<api.Document>={})=>({...row,filename:"report.pdf",text_origin:"pdf_text" as const,text_sha256:"b".repeat(64),extraction,...over}) as unknown as api.Document;
+it("accepts a document of exactly 8 MiB and refuses one byte more",()=>{
+ expect(api.parseDocument(pdfRow({byte_size:8*MIB})).byte_size).toBe(8*MIB);
+ expect(()=>api.parseDocument(pdfRow({byte_size:8*MIB+1}))).toThrow("Invalid document");
+});
+it("sends a PDF above 128 KiB as raw bytes with its digest and checks the reply against both",async()=>{
+ const bytes=pdfBytes(300000),file=new File([bytes],"report.pdf"),digest=await sha(bytes);
+ const prepared=await api.prepareFile(file);expect(prepared.kind).toBe("binary");
+ const reply=pdfRow({filename:"report.pdf",sha256:digest,byte_size:bytes.length});
+ const fetch=mock(reply);
+ const key="33333333-3333-4333-8333-333333333333";
+ const saved=await api.uploadBinary(row.scope,{title:"Synthetic report",source_reference:"Synthetic source",ingest_key:key},file,"synthetic",signal());
+ expect(saved.byte_size).toBe(300000);
+ const [url,init]=fetch.mock.calls[0];
+ expect(url).toBe("/api/v1/documents/upload");
+ expect(init).toMatchObject({method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",body:file});
+ expect(init.headers["Content-Type"]).toBe("application/pdf");
+ expect(init.headers["X-Butler-Sha256"]).toBe(digest);
+ expect(init.headers["X-CSRF-Token"]).toBe("synthetic");
+ const meta=JSON.parse(atob(init.headers["X-Butler-Upload"].replaceAll("-","+").replaceAll("_","/")));
+ expect(meta).toEqual({scope:row.scope,title:"Synthetic report",source_reference:"Synthetic source",filename:"report.pdf",ingest_key:key});
+ // A reply that names other bytes than were sent is refused.
+ mock({...reply,sha256:"0".repeat(64)});
+ await expect(api.uploadBinary(row.scope,{title:"t",source_reference:"s",ingest_key:key},file,"synthetic",signal())).rejects.toThrow("Invalid document");
+ mock({...reply,byte_size:299999});
+ await expect(api.uploadBinary(row.scope,{title:"t",source_reference:"s",ingest_key:key},file,"synthetic",signal())).rejects.toThrow("Invalid document");
+});
+it("chooses the encoded path for small files and refuses oversized, mislabelled or empty PDFs before any request",async()=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ expect((await api.prepareFile(new File([pdfBytes(1000)],"small.pdf"))).kind).toBe("json");
+ expect((await api.prepareFile(new File(["Synthetic note"],"note.md"))).kind).toBe("json");
+ await expect(api.prepareFile(new File([pdfBytes(8*MIB+1)],"big.pdf"))).rejects.toThrow("8 MiB");
+ const notPdf=pdfBytes(200000);notPdf[0]=71;
+ await expect(api.prepareFile(new File([notPdf],"fake.pdf"))).rejects.toThrow("valid header");
+ await expect(api.prepareFile(new File([new Uint8Array(200000)],"big.md"))).rejects.toThrow();
+ await expect(api.uploadBinary(row.scope,{title:"t",source_reference:"s",ingest_key:"x"},new File([],"empty.pdf"),"synthetic",signal())).rejects.toThrow();
+ await expect(api.uploadBinary(row.scope,{title:"t",source_reference:"s",ingest_key:"x"},new File([pdfBytes(300000)],"report.txt"),"synthetic",signal())).rejects.toThrow();
+ expect(fetch).not.toHaveBeenCalled();
+});
+it.each([413,400,408,411,429,415])("explains a %s refusal of an upload without echoing the server",async status=>{
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response("Synthetic private error",{status})));
+ const err=await api.uploadBinary(row.scope,{title:"t",source_reference:"s",ingest_key:"k"},new File([pdfBytes(200000)],"r.pdf"),"synthetic",signal()).catch(e=>e);
+ expect(err).toBeInstanceOf(api.DocumentError);expect(err.message).toContain("Nothing was saved");expect(err.message).not.toContain("Synthetic private");
+});
+function binaryReply(bytes:Uint8Array<ArrayBuffer>,digest:string,over:Record<string,string>={}){
+ return new Response(bytes,{headers:{"Content-Type":"application/pdf","Content-Disposition":`attachment; filename="${row.id}-v1.pdf"`,"X-Butler-Sha256":digest,"X-Butler-Revision":"1","X-Butler-Current-Revision":"1",...over}});
+}
+it("downloads a large current original as bytes and verifies the digest before returning it",async()=>{
+ const bytes=pdfBytes(500000),digest=await sha(bytes),current=pdfRow({sha256:digest,byte_size:bytes.length});
+ const fetch=vi.fn().mockResolvedValue(binaryReply(bytes,digest));vi.stubGlobal("fetch",fetch);
+ const got=await api.original(current,1,"synthetic",signal());
+ expect(got.bytes).toEqual(bytes);expect(got.filename).toBe(`${row.id}-v1.pdf`);
+ expect(fetch.mock.calls[0][0]).toBe(`/api/v1/documents/${row.id}/original/download`);
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({scope:row.scope,expected_revision:1,version:1,acknowledge_copy_limits:true});
+ for(const over of <Record<string,string>[]>[{"X-Butler-Sha256":"0".repeat(64)},{"X-Butler-Revision":"2"},{"X-Butler-Current-Revision":"2"},{"Content-Disposition":'attachment; filename="../x.pdf"'},{"X-Butler-Sha256":"bad"}]){
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(binaryReply(bytes,digest,over)));
+  await expect(api.original(current,1,"synthetic",signal())).rejects.toThrow("Invalid document");
+ }
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(binaryReply(bytes.slice(0,100) as Uint8Array<ArrayBuffer>,digest)));
+ await expect(api.original(current,1,"synthetic",signal())).rejects.toThrow("Invalid document");
+});
+it("falls back to the binary reply when the encoded one answers 413 for an older version",async()=>{
+ const bytes=pdfBytes(400000),digest=await sha(bytes);
+ const older=pdfRow({revision:2,sha256:"c".repeat(64),byte_size:100});
+ const fetch=vi.fn().mockResolvedValueOnce(new Response("{}",{status:413})).mockResolvedValueOnce(binaryReply(bytes,digest,{"X-Butler-Current-Revision":"2",'Content-Disposition':`attachment; filename="${row.id}-v1.pdf"`}));
+ vi.stubGlobal("fetch",fetch);
+ expect((await api.original(older,1,"synthetic",signal())).bytes).toEqual(bytes);
+ expect(fetch).toHaveBeenCalledTimes(2);expect(fetch.mock.calls[1][0]).toContain("/original/download");
 });
