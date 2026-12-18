@@ -552,6 +552,6 @@ The approval is limited to the family-alpha invoice trial. It does not activate 
 
 ## Family alpha filing consent migration — Spec 114, migration 0054 approved
 
-The owner explicitly approved migration `0054_filing_alpha_consent` for the Spec 114 branch (recorded in task `t_2cb40091`, 18 December 2026). It adds the nullable `folder_consent` column to `filing_executions`, the CHECK `ck_filing_consent` and a replacement of the `butler_filing_folder_binding` trigger function, and its downgrade refuses, changing nothing, while any consent value is set. No new grant is made; the runtime role's existing table-level privileges apply.
+The owner explicitly approved migration `0054_filing_alpha_consent` for the Spec 114 branch (18 December 2026). It adds the nullable `folder_consent` column to `filing_executions`, the CHECK `ck_filing_consent` and a replacement of the `butler_filing_folder_binding` trigger function, and its downgrade refuses, changing nothing, while any consent value is set. No new grant is made; the runtime role's existing table-level privileges apply.
 
 This decision covers the migration only. It does not activate `family_alpha` (the default stays `pilot`), accept the browser wording, lift the folder destination's development/test guard, authorize any rollout or real destination, or record owner acceptance of the feature. Disposable PostgreSQL evidence and independent review are still required before merge.

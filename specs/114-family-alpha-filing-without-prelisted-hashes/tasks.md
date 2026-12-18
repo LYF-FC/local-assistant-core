@@ -6,7 +6,7 @@ Each task names its evidence. Status is recorded in convergence.md, not here.
 |---|---|---|
 | T1 | `filing_folder_mode` setting, default `pilot` | `test_filing_alpha.py::test_mode_defaults_and_ambiguous_values` |
 | T2 | `FilingExecution.folder_consent` and `ck_filing_consent` in `models.py` | in-process suite; PostgreSQL `alembic check` (not run here) |
-| T3 | Draft migration `0054_filing_alpha_consent` (column, CHECK, binding function, refusing downgrade) | `test_filing_alpha_postgres.py` (not run here); offline text test |
+| T3 | Migration `0054_filing_alpha_consent` (owner-approved) (column, CHECK, binding function, refusing downgrade) | `test_filing_alpha_postgres.py` (not run here); offline text test |
 | T4 | `AlphaConsent`, `Request.alpha_consent`, `consent_digest`, `consent_authorizes`, `folder_mode` | unit tests |
 | T5 | `request()`: alpha branch, fixed refusals, digest stored, replay compared, advertising | request tests |
 | T6 | `folder_destination.acceptable_original(consented=)`; `filing_worker.folder_original` checks provenance at claim and publication | worker tests |

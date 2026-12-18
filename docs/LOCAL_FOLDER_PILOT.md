@@ -158,8 +158,9 @@ the attachments; the stored original of an imported document is the attachment i
 Default **off**. `BUTLER_FILING_FOLDER_MODE` is empty or `pilot` (everything above, unchanged) or `family_alpha`. Any other
 value (a typo, `true`, a different case) is ambiguous: the folder is not offered, no folder request is taken and queued
 folder work is withdrawn before any write. It is still development and test only, on the same dedicated marked root, with
-synthetic documents only. Setting it needs migration `0054_filing_alpha_consent`, which is a draft awaiting the owner's
-decision (`specs/114-family-alpha-filing-without-prelisted-hashes/spec.md`); nothing here activates it.
+synthetic documents only. Setting it needs migration `0054_filing_alpha_consent`, which the owner approved on 18 December 2026
+(`DECISIONS.md`, `specs/114-family-alpha-filing-without-prelisted-hashes/spec.md`). The approval covers the migration only: it
+does not activate the mode, a private deployment or acceptance, and nothing here activates it.
 
 In `family_alpha` mode a request may carry a separate, one-time consent next to the two acknowledgements:
 
@@ -285,4 +286,4 @@ guide, not a result: nothing here is verified or accepted, and owner acceptance 
 
 ### Browser consent (family-alpha mode)
 
-When the mode is `family_alpha` and the folder is configured, the filing panel adds a separate fieldset, "File this exact reviewed PDF (family alpha)", next to the pilot one. It shows the destination path and marked root, the reviewed source (name, revision, size, SHA-256) and the approved plan, has its own two checkboxes and sends the `alpha_consent` described above, built from that record. The pilot button never sends it. The page proves nothing about the server: every value is compared again under lock. The query answer carries `local_folder_alpha.root_id` only in this mode. Still synthetic, development/test only, and dependent on the owner's decision on migration `0054`.
+When the mode is `family_alpha` and the folder is configured, the filing panel adds a separate fieldset, "File this exact reviewed PDF (family alpha)", next to the pilot one. It shows the destination path and marked root, the reviewed source (name, revision, size, SHA-256) and the approved plan, has its own two checkboxes and sends the `alpha_consent` described above, built from that record. The pilot button never sends it. The page proves nothing about the server: every value is compared again under lock. The query answer carries `local_folder_alpha.root_id` only in this mode. Still synthetic, development/test only, and the browser wording is the engineer's, not the owner's. Migration `0054` is owner-approved; activation of the mode, a private deployment and acceptance are still pending.
