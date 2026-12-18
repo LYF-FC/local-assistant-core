@@ -10,6 +10,9 @@ ENV VITE_BUTLER_INVOICE_PROTOTYPE=$VITE_BUTLER_INVOICE_PROTOTYPE
 # Off unless that prototype build also asks for spec 082 local drafting ("1"); the API stays disabled by default.
 ARG VITE_BUTLER_INVOICE_LOCAL_DRAFT=""
 ENV VITE_BUTLER_INVOICE_LOCAL_DRAFT=$VITE_BUTLER_INVOICE_LOCAL_DRAFT
+# Spec 113: set to the server's BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS (12 to 45) so the browser waits that long plus 8 seconds; blank keeps 20 seconds.
+ARG VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS=""
+ENV VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS=$VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS
 RUN npm run build
 FROM nginx:1.31-alpine
 COPY --from=build /app/dist /usr/share/nginx/html

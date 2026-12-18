@@ -118,6 +118,52 @@ def test_settings_refuse_out_of_bounds_options(values):
         Settings(postgres_password=PASSWORD, **values)
 
 
+# Forms pydantic's lax parsing would take but the documented contract (and the relay) refuse.
+LAX_THINK = ("0", "no", "off", "False", "FALSE", "f", "n", 0, "true", True, "1")
+LAX_SECONDS = ("12.0", "1e1", "+15", "1_5", "1 5", "0x10", "١٥", "15s", 15.0, True, 12345)
+
+
+@pytest.mark.parametrize("value", LAX_THINK)
+def test_api_and_relay_refuse_the_same_think_forms(value, monkeypatch):
+    with pytest.raises(ValidationError):
+        Settings(postgres_password=PASSWORD, invoice_draft_think=value)
+    if isinstance(value, str):
+        with pytest.raises(SystemExit):
+            start_relay(monkeypatch, BUTLER_INVOICE_DRAFT_THINK=value)
+
+
+@pytest.mark.parametrize("value", LAX_SECONDS)
+@pytest.mark.parametrize("name", ["keep_alive_seconds", "deadline_seconds"])
+def test_api_and_relay_refuse_the_same_seconds_forms(name, value, monkeypatch):
+    with pytest.raises(ValidationError):
+        Settings(postgres_password=PASSWORD, **{f"invoice_draft_{name}": value})
+    if isinstance(value, str):
+        with pytest.raises(SystemExit):
+            start_relay(monkeypatch, **{f"BUTLER_INVOICE_DRAFT_{name.upper()}": value})
+
+
+def test_api_and_relay_accept_the_same_padded_forms(monkeypatch):
+    # Surrounding whitespace and leading zeros are tolerated identically by both.
+    accepted = Settings(
+        postgres_password=PASSWORD,
+        invoice_draft_think=" false ",
+        invoice_draft_keep_alive_seconds=" 0030 ",
+        invoice_draft_deadline_seconds="012",
+    )
+    seen = start_relay(
+        monkeypatch,
+        BUTLER_INVOICE_DRAFT_THINK=" false ",
+        BUTLER_INVOICE_DRAFT_KEEP_ALIVE_SECONDS=" 0030 ",
+        BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS="012",
+    )
+    assert (False, 30, 12) == seen[0]["trial"]
+    assert (
+        accepted.invoice_draft_think,
+        accepted.invoice_draft_keep_alive_seconds,
+        accepted.invoice_draft_deadline_seconds,
+    ) == (False, 30, 12)
+
+
 def test_settings_accept_the_bounded_trial_from_environment_strings():
     accepted = Settings(
         postgres_password=PASSWORD,

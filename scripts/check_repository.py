@@ -76,6 +76,7 @@ DRAFTING_PROFILE = {
                 "args": {
                     "VITE_BUTLER_INVOICE_PROTOTYPE": "${VITE_BUTLER_INVOICE_PROTOTYPE:-}",
                     "VITE_BUTLER_INVOICE_LOCAL_DRAFT": "${VITE_BUTLER_INVOICE_LOCAL_DRAFT:-}",
+                    "VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS": "${VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS:-}",
                 }
             }
         },

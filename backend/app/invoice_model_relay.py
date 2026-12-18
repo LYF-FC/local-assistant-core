@@ -15,7 +15,13 @@ from threading import BoundedSemaphore
 
 import httpx
 
-from app.local_answer_transport import chat_payload, invoice_trial, pinned_entry, strict_json
+from app.local_answer_transport import (
+    chat_payload,
+    invoice_option,
+    invoice_trial,
+    pinned_entry,
+    strict_json,
+)
 
 LISTEN = ("invoice-model-relay", 11434)  # resolves to the internal network address only
 UPSTREAM = "http://host.docker.internal:11434"
@@ -165,16 +171,7 @@ OPTIONS = (
 
 def option(name, kind):
     """One optional environment value: blank is unset; anything not exact is refused."""
-    value = os.environ.get(name, "").strip()
-    if not value:
-        return None
-    if kind == "think":
-        if value.lower() != "false":
-            raise ValueError("Unlisted option")
-        return False
-    if not re.fullmatch(r"[0-9]{1,4}", value):
-        raise ValueError("Unlisted option")
-    return int(value)
+    return invoice_option(kind, os.environ.get(name))
 
 
 def main():

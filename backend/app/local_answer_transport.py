@@ -96,6 +96,30 @@ MAX_KEEP_ALIVE = 1800
 MAX_DEADLINE = 45
 
 
+def invoice_option(kind, raw):
+    """One opt-in invoice option as given by an environment value or a setting, or refusal.
+
+    Blank or missing is unset (Compose passes a blank for an unset variable). `think` is exactly
+    `false`; seconds are one to four ASCII digits. This is the only parser: the API settings and
+    the relay both use it, so a value accepted by one is accepted by the other.
+    """
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return None
+    if raw is None:
+        return None
+    if kind == "think":
+        if raw is False or raw == "false":
+            return False
+        raise ValueError("Invalid invoice drafting option")
+    if type(raw) is int:
+        return raw
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,4}", raw):
+        return int(raw)
+    raise ValueError("Invalid invoice drafting option")
+
+
 def invoice_trial(think=None, keep_alive=None, deadline=None):
     """Validated invoice-only options as (think, keep_alive seconds, deadline seconds), or refusal.
 
