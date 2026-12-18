@@ -65,15 +65,15 @@ At the claim and again at the publication, under the same locks as today, the wo
 
 Resolved digest and size are checked at the request, at the claim (`folder_original` reads the exact source revision's bytes and compares length and SHA-256 with the record) and at the publication (the same read under the shared locks, then the sealed intent `folder_sha256`/`folder_size` equals the effect, then `FolderDestination.publish` stages, reads back and links only the exact bytes). Also unchanged and not edited: the 8 MiB, 64 MiB quota and 12-page bounds; audit-before-effect (the intent and the attempt commit before any disk write); current authorization under lock (owner, scope grant, source and review); the dedicated marked root and its lock, descriptor-relative access with symlinks refused; no overwrite (an existing name is a collision, nothing is adopted); the evidence file, publication marker and hard link; the write epoch (revocation and restoration never revive an older request: a request made under an earlier activation ends as `authority_expired`); reconciliation and safe replay; the scrub on forgetting, which now also clears `folder_consent`.
 
-## Database change (awaits owner approval)
+## Database change (owner approved migration 0054)
 
-Migration `0054_filing_alpha_consent`, after `0053_pdf_upload_limits`. **This migration is a draft. It awaits the owner's migration decision and must not be applied to a non-disposable database or merged before that decision.** It changes only `filing_executions`:
+Migration `0054_filing_alpha_consent`, after `0053_pdf_upload_limits`. **The owner has explicitly approved this migration (recorded in [DECISIONS.md](../../DECISIONS.md#family-alpha-filing-consent-migration--spec-114-migration-0054-approved), task `t_2cb40091`), including its refuse-on-downgrade rule and the CHECK and trigger text below. The approval covers the migration only: it does not activate `family_alpha`, change the default `pilot`, add a grant or accept the feature. Disposable PostgreSQL evidence is still required before merge.** It changes only `filing_executions`:
 
 1. adds `folder_consent varchar(64)` (nullable; existing rows stay `NULL`, which means "pilot");
 2. adds CHECK `ck_filing_consent`: `folder_consent IS NULL OR (destination='local_folder' AND length(folder_consent)=64)`;
 3. replaces the function `butler_filing_folder_binding` (same trigger, no new trigger) with the 0040 body plus one rule: `folder_consent` can change only from a value to `NULL` in the same update that sets `scrubbed_at` for the first time.
 
-No table, role or grant changes. The runtime role already has table-level `SELECT, INSERT, UPDATE` on `filing_executions` (`runtime_role.py`), which covers the new column; **no grant decision is needed**, and `runtime_role.py` is untouched. The database does not recompute the digest (it has no copy of the original's text); it seals shape and immutability, and the application compares the value under lock.
+No table, role or grant changes. The runtime role already has table-level `SELECT, INSERT, UPDATE` on `filing_executions` (`runtime_role.py`), which covers the new column; **no new grant is made**, and `runtime_role.py` is untouched. The database does not recompute the digest (it has no copy of the original's text); it seals shape and immutability, and the application compares the value under lock.
 
 **Downgrade refuses, changing nothing,** while any `folder_consent` is set, because dropping the column would turn an alpha request into one that looks like a pilot request. Filing deletion is sealed, so a filed alpha request keeps the downgrade refused until its source is forgotten (which clears the value). PostgreSQL evidence is written, **not run** here: upgrade; `NULL` survives for an old row; the runtime role stores and cannot change or clear the value outside a scrub; downgrade refused with nothing changed while a value exists and allowed after the scrub; `alembic check` shows no drift. Tests that create these rows run only in the fresh-database `ws` fixture, never in the shared migrated database.
 
@@ -99,7 +99,7 @@ Automatic filing; any real document; production or non-test activation; new dest
 
 ## Open questions (not answered by the owner)
 
-1. Approval of migration `0054_filing_alpha_consent`, its refuse-on-downgrade rule and the exact CHECK and trigger text above.
+1. ~~Approval of migration `0054_filing_alpha_consent`~~ — answered: the owner approved it (see Database change). The questions below remain open.
 2. Whether `family_alpha` may be switched on for any installation, and which one; this slice activates nothing and leaves the default `pilot`.
 3. The wording of the browser consent below was written by the engineer, not chosen by the owner; whether it is the wording the alpha owner wants is unanswered.
 4. Whether the allow-list should be removed entirely once the alpha is accepted, or kept as the pilot's own mode.
@@ -107,7 +107,7 @@ Automatic filing; any real document; production or non-test activation; new dest
 
 ## Browser consent step (follow-up task `t_330116a8`)
 
-The first slice left the consent as an API field: the filing panel sent only the pilot request, so an unlisted PDF could not be filed from the browser. This follow-up adds the visible, separate action. No migration, setting, route, role or grant changes; migration `0054` and the real-stack activation still await owner approval.
+The first slice left the consent as an API field: the filing panel sent only the pilot request, so an unlisted PDF could not be filed from the browser. This follow-up adds the visible, separate action. No migration, setting, route, role or grant changes; migration `0054` is owner-approved (see Database change); the real-stack activation still awaits owner approval.
 
 ### What the server adds
 

@@ -3,8 +3,8 @@
 Revision ID: 0054_filing_alpha_consent
 Revises: 0053_pdf_upload_limits
 
-DRAFT. This migration awaits the owner's migration decision; it must not be applied to a
-non-disposable database or merged before that decision.
+The owner has approved this migration (DECISIONS.md, Spec 114). Disposable PostgreSQL evidence is
+still required before merge; applying it to a non-disposable database is a separate rollout step.
 
 It changes only ``filing_executions``: one nullable column ``folder_consent`` (a SHA-256 over the
 family-alpha consent; NULL means the request was made under the allow-list pilot guard, which is what

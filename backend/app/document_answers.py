@@ -1,70 +1,18 @@
 """Ephemeral scoped exact-source answers. Source text grants no execution authority."""
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import Field, field_validator
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import select
+from sqlalchemy.orm import defer
 
-from app import answer_adapter, documents, identity
+from app import answer_adapter, document_retrieval, documents, identity
 from app.manual_tasks import Scoped, authority, stamp
 from app.models import DocumentRecord
-
-STOP = frozenset(
-    [
-        "what",
-        "is",
-        "the",
-        "a",
-        "an",
-        "of",
-        "in",
-        "for",
-        "to",
-        "and",
-        "how",
-        "which",
-        "please",
-        "show",
-        "tell",
-        "me",
-        "que",
-        "qué",
-        "cuál",
-        "cual",
-        "es",
-        "el",
-        "la",
-        "los",
-        "las",
-        "un",
-        "una",
-        "de",
-        "en",
-        "por",
-        "para",
-        "y",
-        "le",
-        "les",
-        "des",
-        "du",
-        "quelle",
-        "quel",
-        "est",
-        "sont",
-        "une",
-        "et",
-        "dans",
-        "sur",
-        "pour",
-        "comment",
-        "montant",
-    ]
-)
 
 
 class Question(Scoped):
@@ -142,7 +90,9 @@ def audit(db, user, scope, request_id, event, sources, **extra):
     )
 
 
-def response(body, request_id, sources, expiry, status, *, invoked=False, passages=None):
+def response(
+    body, request_id, sources, expiry, status, *, invoked=False, passages=None, retrieval=None
+):
     return {
         "schema_version": 1,
         "request_id": request_id,
@@ -156,8 +106,75 @@ def response(body, request_id, sources, expiry, status, *, invoked=False, passag
         "max_bytes": body.max_bytes,
         "sources": sources,
         "passages": passages or [],
-        "notice": "Bounded lexical source selection; relevance and source truth are not independently verified. OCR recognition remains uncertain. No tool or external action is authorized.",
+        **(
+            {}
+            if retrieval is None
+            else {"retrieval": {"candidates": retrieval[0], "capped": retrieval[1]}}
+        ),
+        "notice": "Bounded lexical multi-passage selection (accents ignored for matching only); relevance and source truth are not independently verified. OCR recognition remains uncertain. No tool or external action is authorized.",
     }
+
+
+def select_sources(db, user, body):
+    """Rank bounded passages over authorized reviewed rows, then lock and rebuild what is chosen.
+
+    Returns (sources, candidates, capped). sources is False when a match exists but the hard byte
+    budget cannot hold even one, and None when a chosen row changed or left scope between ranking
+    and locking. Nothing is stored: the ranking is recomputed for every question.
+    """
+    rows = db.scalars(
+        select(DocumentRecord)
+        .options(defer(DocumentRecord.extraction_json))
+        .where(
+            *documents.visible(user, body.scope),
+            DocumentRecord.state == "active",
+            DocumentRecord.reviewed.is_(True),
+            DocumentRecord.content_text.is_not(None),
+        )
+        .order_by(DocumentRecord.updated_at.desc(), DocumentRecord.id)
+        .limit(document_retrieval.MAX_DOCUMENTS + 1)
+    ).all()
+    ranked, capped = document_retrieval.rank(
+        [(str(row.id), row.content_text) for row in rows], body.question
+    )
+    by_id = {str(row.id): row for row in rows}
+    chosen, matched = [], bool(ranked)
+    for item in ranked:
+        if len(chosen) == document_retrieval.MAX_PASSAGES:
+            break
+        trial = chosen + [
+            evidence(by_id[item.document], len(chosen) + 1, item.start_line, item.end_line, user)
+        ]
+        if len(encoded(trial)) <= body.max_bytes:
+            chosen = trial
+    if matched and not chosen:
+        return False, len(rows), capped
+    locked = {}
+    if chosen:
+        locked = {
+            str(row.id): row
+            for row in db.scalars(
+                select(DocumentRecord)
+                .where(
+                    DocumentRecord.id.in_([UUID(item["document"]["id"]) for item in chosen]),
+                    *documents.visible(user, body.scope),
+                    DocumentRecord.state == "active",
+                    DocumentRecord.reviewed.is_(True),
+                )
+                .order_by(DocumentRecord.id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        }
+    sources = []
+    for item in chosen:
+        row = locked.get(item["document"]["id"])
+        if row is None:
+            return None, len(rows), capped
+        sources.append(evidence(row, item["source"], item["start_line"], item["end_line"], user))
+    if sources != chosen:
+        return None, len(rows), capped
+    return sources, min(len(rows), document_retrieval.MAX_DOCUMENTS), capped
 
 
 def prepare(db, token, csrf, body):
@@ -168,41 +185,10 @@ def prepare(db, token, csrf, body):
     now = identity.now_utc()
     if not identity.attempt(db, "document-answers:" + str(user.id), 30, now):
         return identity.denied(db, 429, "answers.rate_limited", user=user), None
-    terms = list(
-        dict.fromkeys(
-            term for term in re.findall(r"[^\W_]+", body.question.lower()) if term not in STOP
-        )
-    )[:8]
-    sources = []
-    if terms:
-        matches = [
-            func.lower(DocumentRecord.content_text).contains(term, autoescape=True)
-            for term in terms
-        ]
-        score = sum(case((match, 1), else_=0) for match in matches)
-        rows = db.scalars(
-            select(DocumentRecord)
-            .where(
-                *documents.visible(user, body.scope),
-                DocumentRecord.state == "active",
-                DocumentRecord.reviewed.is_(True),
-                or_(*matches),
-            )
-            .order_by(score.desc(), DocumentRecord.id)
-            .limit(3)
-            .with_for_update(read=True)
-        ).all()
-        for row in rows:
-            lines = row.content_text.split("\n")
-            line = next(
-                (i for i, text in enumerate(lines) if any(term in text.lower() for term in terms)),
-                None,
-            )
-            if line is not None:
-                sources.append(
-                    evidence(row, len(sources) + 1, line + 1, min(len(lines), line + 8), user)
-                )
-    if len(encoded(sources)) > body.max_bytes:
+    sources, candidates, capped = select_sources(db, user, body)
+    if sources is None:
+        return identity.denied(db, 409, "answers.sources_changed", user=user), None
+    if sources is False:
         return identity.denied(db, 413, "answers.context_limit", user=user, scope=body.scope), None
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "answers.session_denied", user=user), None
@@ -219,12 +205,16 @@ def prepare(db, token, csrf, body):
         "prepared" if status == "prepared" else status,
         sources,
         items_bytes=len(encoded(sources)),
+        candidates=candidates,
+        capped=capped,
         adapter="local-passages-v1" if status == "prepared" else None,
         model=configured[2] if status == "prepared" else None,
         digest=configured[3] if status == "prepared" else None,
     )
     plan = Plan(user.id, identifier, sources, expiry, configured) if status == "prepared" else None
-    return identity.Result(200, response(body, identifier, sources, expiry, status)), plan
+    return identity.Result(
+        200, response(body, identifier, sources, expiry, status, retrieval=(candidates, capped))
+    ), plan
 
 
 def validate_selection(value, sources):

@@ -31,7 +31,7 @@ Written after the implementation. It records what exists, what was tested at whi
 
 - **No PostgreSQL evidence.** The migration replaces a trigger function; the offline text test shows only that the downgrade body equals the 0040 body and the upgrade adds one rule. The real behaviour (trigger order, the scrub exception, `alembic check`, the runtime role) is for the disposable-database run.
 - **Recorded Mini case and browser consent step** are missing; the brief asked for the former. They need a host.
-- **Migration 0054 is a draft.** The code reads and writes `folder_consent`; merging the branch without the owner's migration decision would put that in force. Downgrade is refused by design while any alpha request is unscrubbed.
+- **Migration 0054 is owner-approved but not yet merged or run on PostgreSQL here.** The code reads and writes `folder_consent`; the owner approved the migration; disposable PostgreSQL evidence is still required before merge. Downgrade is refused by design while any alpha request is unscrubbed.
 - **The consent had no UI in the first slice**; the follow-up below adds it. Its browser wording is the engineer's, not the owner's.
 - **Owner questions unanswered** (spec.md): approval of 0054; whether and where `family_alpha` may be switched on; a browser consent step; the future of the list; any lifting of the development and test guard. This slice activates nothing and the default stays `pilot`.
 - The A5 plan's evidence (a `file_requests` table, Playwright uploads, `docker-compose.test.yml`) does not exist in this repository and was not produced; spec.md, Clarifications, says how each case is covered instead.
@@ -48,4 +48,4 @@ Implemented (see spec.md, "Browser consent step"): `local_folder_alpha` in the q
 | Browser, mocked API | `invoice-ux.spec.ts`: the consent sends exactly the reviewed record; the pilot request carries no `alpha_consent`; no alpha offer without a named root; pilot and disabled cases unchanged | **written, not run here** (the sandbox refused to start Playwright). The lane is already in the hosted CI step, so it is not skipped there; `scripts/test-containers.sh` does not run `frontend/browser` and was not changed |
 | Actual unlisted filing from a browser | needs the folder-pilot stack | **not run, no harness**: neither hosted CI nor this worktree has an isolated folder harness. The server side of that filing is the in-process backend suite; the PostgreSQL suite stays not run |
 
-Remains: the real-stack browser case and the recorded Mini case; owner approval of migration `0054`; owner decision on the browser wording and on activation. Nothing is accepted by this follow-up.
+Remains: the real-stack browser case and the recorded Mini case; owner decision on the browser wording and on activation. Nothing is accepted by this follow-up.

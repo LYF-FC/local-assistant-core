@@ -20,7 +20,7 @@ Implements `spec.md` in this folder. Base `93d4a6c95adc2689b66454b8db50c4c641ad6
 | `backend/app/folder_destination.py` | `acceptable_original(..., consented=False)` |
 | `backend/app/filing_worker.py` | `folder_original` checks the row's provenance (`filing.consent_authorizes`) and passes `consented`; the two call sites already cancel as `plan_changed` |
 | `backend/app/models.py` | `FilingExecution.folder_consent`, `ck_filing_consent` |
-| `backend/alembic/versions/0054_filing_alpha_consent.py` | draft migration (column, CHECK, replaced binding function, refusing downgrade) |
+| `backend/alembic/versions/0054_filing_alpha_consent.py` | owner-approved migration (column, CHECK, replaced binding function, refusing downgrade) |
 | `infra/core/local-folder-pilot.override.yml` | pass `BUTLER_FILING_FOLDER_MODE` to the API and the worker; the worker no longer requires a non-empty allow-list (an alpha install may have none) |
 | `docs/LOCAL_FOLDER_PILOT.md` | the alpha mode, the consent, how to turn it off |
 | Tests | `backend/tests/test_filing_alpha.py` (in-process, SQLite), `backend/tests/integration/test_filing_alpha_postgres.py` (disposable PostgreSQL, `ws` fixture), head references to 0054 in `test_calendar_schema.py`, `test_recovery_staging_postgres.py`, `test_needs_candidate_states_postgres.py`, `test_pdf_upload_limits_postgres.py`, `scripts/test-db-restore.sh` |
