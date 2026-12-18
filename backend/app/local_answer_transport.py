@@ -90,12 +90,66 @@ def pinned_entry(receipt, model, digest):
     return selected
 
 
-def chat_payload(model, task, question, language, sources):
+DEFAULT_DEADLINE = 12
+# Spec 113: the invoice task alone may opt into these bounds; unset keeps the spec 082 behaviour.
+MAX_KEEP_ALIVE = 1800
+MAX_DEADLINE = 45
+
+
+def invoice_option(kind, raw):
+    """One opt-in invoice option as given by an environment value or a setting, or refusal.
+
+    Blank or missing is unset (Compose passes a blank for an unset variable). `think` is exactly
+    `false`; seconds are one to four ASCII digits. This is the only parser: the API settings and
+    the relay both use it, so a value accepted by one is accepted by the other.
+    """
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return None
+    if raw is None:
+        return None
+    if kind == "think":
+        if raw is False or raw == "false":
+            return False
+        raise ValueError("Invalid invoice drafting option")
+    if type(raw) is int:
+        return raw
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,4}", raw):
+        return int(raw)
+    raise ValueError("Invalid invoice drafting option")
+
+
+def invoice_trial(think=None, keep_alive=None, deadline=None):
+    """Validated invoice-only options as (think, keep_alive seconds, deadline seconds), or refusal.
+
+    `think` is unset (None, nothing is sent) or exactly False. Unset keep-alive is 0 (unload
+    afterwards) and an unset deadline is the shared 12 seconds.
+    """
+    keep_alive = 0 if keep_alive is None else keep_alive
+    deadline = DEFAULT_DEADLINE if deadline is None else deadline
+    if (
+        think not in (None, False)
+        or type(think) not in (type(None), bool)
+        or type(keep_alive) is not int
+        or not 0 <= keep_alive <= MAX_KEEP_ALIVE
+        or type(deadline) is not int
+        or not DEFAULT_DEADLINE <= deadline <= MAX_DEADLINE
+    ):
+        raise ValueError("Invalid invoice drafting option")
+    return think, keep_alive, deadline
+
+
+def chat_payload(model, task, question, language, sources, trial=None):
     """The only generation request Butler sends: no tools, no stream, unload afterwards."""
+    think, keep_alive, _ = invoice_trial(*(trial or ()))
+    if task != "invoice" and trial is not None:
+        raise ValueError("Options are for the invoice task only")
     return {
         "model": model,
         "stream": False,
-        "keep_alive": 0,
+        "keep_alive": keep_alive,
+        **({} if think is None else {"think": think}),
         "format": SCHEMAS[task],
         "options": {"temperature": 0, "num_predict": 256, "num_ctx": 16384},
         "messages": [
@@ -112,13 +166,25 @@ def chat_payload(model, task, question, language, sources):
 
 
 def select_passages(
-    question, language, sources, endpoint, model, digest, on_dispatch=None, task="answers"
+    question,
+    language,
+    sources,
+    endpoint,
+    model,
+    digest,
+    on_dispatch=None,
+    task="answers",
+    trial=None,
 ):
     """Only explicit configuration can reach this local HTTP boundary."""
     outcome = {"status": "unavailable", "invoked": False, "selection": None}
-    if not model or not digest or task not in SCHEMAS:
+    if not model or not digest or task not in SCHEMAS or (trial is not None and task != "invoice"):
         return outcome
-    deadline = time.monotonic() + 12
+    try:
+        seconds = invoice_trial(*(trial or ()))[2]
+    except (TypeError, ValueError):
+        return outcome
+    deadline = time.monotonic() + seconds
 
     def request(client, method, path, payload=None):
         remaining = deadline - time.monotonic()
@@ -157,7 +223,7 @@ def select_passages(
                 }
                 for item in sources
             ]
-            payload = chat_payload(model, task, question, language, references)
+            payload = chat_payload(model, task, question, language, references, trial)
             if on_dispatch is not None:
                 on_dispatch()
             outcome["invoked"] = True
@@ -212,6 +278,11 @@ def main():
             sys.stdout.buffer.write(b"D\n")
             sys.stdout.buffer.flush()
 
+        trial = body.get("trial")
+        if trial is not None:
+            if body.get("task") != "invoice" or not isinstance(trial, list) or len(trial) != 3:
+                raise ValueError("Options are for the invoice task only")
+            invoice_trial(*trial)
         outcome = select_passages(
             body["question"],
             body["language"],
@@ -221,6 +292,7 @@ def main():
             body["digest"],
             started,
             body.get("task", "answers"),
+            None if trial is None else tuple(trial),
         )
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, RecursionError):
         pass

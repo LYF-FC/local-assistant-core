@@ -543,3 +543,9 @@ On 17 December 2026, the owner approved both migration behaviours tested at `4c8
 The owner approved migration `0053_pdf_upload_limits`, the 8 MiB limit per PDF and the 64 MiB retained quota per owner for [PR #155](https://github.com/LYF-FC/local-assistant-core/pull/155) on the reviewed candidate `9ad22af`, subject to fresh green CI before merge. Migration 0053 raises the document and local-folder filing size constraints to 8 MiB. Its downgrade refuses without modifying data while any original or filing exceeds 128 KiB. A sealed filing above that size prevents the in-place downgrade.
 
 The candidate retains the existing 12-page digital PDF and two-page OCR bounds. This decision covers the migration and limits. It does not record family alpha acceptance, production deployment, broader document support or a model decision.
+
+## Local Qwen4 invoice trial limits — Spec 113, approved 18 December 2026
+
+The owner approved the 45-second invoice drafting deadline and 30-minute model keep-alive for the opt-in family-alpha invoice trial in [PR #156](https://github.com/LYF-FC/local-assistant-core/pull/156). The trial uses explicit thinking-off and the local, digest-pinned Qwen4 model. The default configuration remains disabled and retains its previous behavior when the optional settings are unset. For invoice review, prefer grounded and complete suggestions within the bound, with manual review available on an unavailable, incomplete or timed-out result.
+
+The approval is limited to the family-alpha invoice trial. It does not activate the profile on a real stack or approve broader model deployment, cited-answer wiring, model selection, or family-alpha acceptance.

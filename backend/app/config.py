@@ -8,7 +8,12 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
-from app.local_answer_transport import INVOICE_RELAY_URL, LOCAL_HOSTS
+from app.local_answer_transport import (
+    INVOICE_RELAY_URL,
+    LOCAL_HOSTS,
+    invoice_option,
+    invoice_trial,
+)
 
 
 def local_runtime_address(value: str) -> str:
@@ -71,6 +76,10 @@ class Settings(BaseSettings):
     invoice_drafts_enabled: bool = False
     invoice_draft_model: str = ""
     invoice_draft_digest: str = ""
+    # Spec 113 opt-in trial options for invoice drafting only; unset keeps the spec 082 behaviour.
+    invoice_draft_think: bool | None = None
+    invoice_draft_keep_alive_seconds: int | None = None
+    invoice_draft_deadline_seconds: int | None = None
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
@@ -99,6 +108,30 @@ class Settings(BaseSettings):
                 raise ValueError("An exact local model manifest digest is required")
             if enabled and not (model and digest):
                 raise ValueError("A local model profile requires explicit model configuration")
+        return self
+
+    @field_validator("invoice_draft_think", mode="before")
+    @classmethod
+    def strict_think(cls, value):
+        # Compose passes an empty string for an unset variable. Only exactly `false` is accepted,
+        # as the relay accepts it (not 0, no, off or any other lax boolean).
+        return invoice_option("think", value)
+
+    @field_validator(
+        "invoice_draft_keep_alive_seconds", "invoice_draft_deadline_seconds", mode="before"
+    )
+    @classmethod
+    def strict_seconds(cls, value):
+        # Whole ASCII digits only, as the relay parses them (not 1.0, 1e1, +5 or 1_8).
+        return invoice_option("seconds", value)
+
+    @model_validator(mode="after")
+    def invoice_trial_options(self):
+        invoice_trial(
+            self.invoice_draft_think,
+            self.invoice_draft_keep_alive_seconds,
+            self.invoice_draft_deadline_seconds,
+        )
         return self
 
     @field_validator("postgres_password")

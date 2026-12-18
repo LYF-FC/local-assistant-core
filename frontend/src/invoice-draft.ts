@@ -11,10 +11,28 @@ export type DraftRequest = { document_id: string; source_revision: number; sourc
 export type DraftProvider = (request: DraftRequest, signal: AbortSignal) => Promise<unknown>;
 export type DraftSetup = { provider: DraftProvider; timeoutMs: number; local?: boolean };
 
-/** Opt-in. The server bounds inference at 12 seconds; this deadline also covers its authority transactions. */
-export const localDraftSetup = (scope: Document["scope"], csrf: string): DraftSetup => ({
+/** The server's inference deadline when nothing is configured (spec 082), and its configurable bounds (spec 113). */
+export const DEFAULT_SERVER_DEADLINE_SECONDS = 12;
+export const MAX_SERVER_DEADLINE_SECONDS = 45;
+/** Margin over the server deadline for its authority transactions and the reads around the call. */
+export const CLIENT_MARGIN_SECONDS = 8;
+/**
+ * The browser deadline for the opt-in local draft call: the server inference deadline plus a fixed margin, so the browser
+ * never gives up before the server does. 20 seconds for the default 12, at most 53 for 45, inside the server's 60-second
+ * preparation lifetime. `configured` is the build-time VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS, which the operator sets
+ * to the same value as the server's BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS. Anything but whole seconds from 12 to 45
+ * (including blank) keeps the default, so a bad value never lengthens the wait.
+ */
+export function localDraftDeadlineMs(configured?: string | number): number {
+  const text = typeof configured === "number" ? String(configured) : (configured ?? "").trim();
+  const seconds = /^\d{1,2}$/.test(text) ? Number(text) : DEFAULT_SERVER_DEADLINE_SECONDS;
+  return (seconds >= DEFAULT_SERVER_DEADLINE_SECONDS && seconds <= MAX_SERVER_DEADLINE_SECONDS ? seconds : DEFAULT_SERVER_DEADLINE_SECONDS) * 1000 + CLIENT_MARGIN_SECONDS * 1000;
+}
+
+/** Opt-in. The server bounds inference at its configured deadline (12 to 45 seconds); this deadline also covers its authority transactions. */
+export const localDraftSetup = (scope: Document["scope"], csrf: string, deadline: string | number | undefined = import.meta.env.VITE_BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS): DraftSetup => ({
   local: true,
-  timeoutMs: 20000,
+  timeoutMs: localDraftDeadlineMs(deadline),
   provider: (request, signal) => draft({ id: request.document_id, scope }, request.source_revision, request.review_revision, csrf, signal),
 });
 const withoutSuggestions: Partial<Record<DraftReply["status"], "abstained" | "disabled" | "nothing" | "model" | "invalid">> = { abstained: "abstained", disabled: "disabled", no_candidates: "nothing", unavailable: "model", invalid: "invalid" };
