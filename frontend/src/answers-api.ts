@@ -10,7 +10,7 @@ const text=(v:unknown,max:number):v is string=>typeof v==="string"&&Array.from(v
 function invalid():never{throw new Error("Invalid source answer");}
 export class AnswerError extends Error{constructor(public status:number){super(status===409?"The sources or configuration changed. Ask again to rebuild current evidence.":status===413?"Matching excerpts are too long for this request. Narrow your question or inspect the document directly.":status===429?"The question budget was reached. Try again later.":[401,403,404,410].includes(status)?"Access changed. Refresh your session or scope.":"Document answers are unavailable. Try again deliberately; nothing was retried.");}}
 function evidence(v:unknown,scope:AnswerScope):Evidence{
- if(!object(v)||Object.keys(v).sort().join(",")!=="document,end_line,page_spans,source,start_line,text"||!integer(v.source)||v.source>3||!integer(v.start_line)||!integer(v.end_line)||v.end_line<v.start_line||v.end_line-v.start_line>=8||!text(v.text,32000)||v.text.split("\n").length!==v.end_line-v.start_line+1||!Array.isArray(v.page_spans))invalid();
+ if(!object(v)||Object.keys(v).sort().join(",")!=="document,end_line,page_spans,source,start_line,text"||!integer(v.source)||v.source>8||!integer(v.start_line)||!integer(v.end_line)||v.end_line<v.start_line||v.end_line-v.start_line>=8||!text(v.text,32000)||v.text.split("\n").length!==v.end_line-v.start_line+1||!Array.isArray(v.page_spans))invalid();
  const document=parseDocument(v.document,false);
  if(document.scope!==scope||document.state!=="active"||!document.reviewed||v.end_line>(document.line_count??0))invalid();
  const startLine=v.start_line as number,endLine=v.end_line as number;
@@ -19,11 +19,11 @@ function evidence(v:unknown,scope:AnswerScope):Evidence{
  return{source:v.source,document,start_line:v.start_line,end_line:v.end_line,text:v.text,page_spans:expected};
 }
 export function parseAnswer(v:unknown,scope:AnswerScope,language:string,maxBytes:number):Answer{
- if(!object(v)||v.schema_version!==1||!uuid(v.request_id)||v.scope!==scope||v.language!==language||v.max_bytes!==maxBytes||typeof v.model_invoked!=="boolean"||v.execution_allowed!==false||!text(v.notice,512)||!text(v.generated_at,64)||!text(v.valid_until,64)||!Array.isArray(v.sources)||v.sources.length>3||!Array.isArray(v.passages)||v.passages.length>5||!["source_only","no_sources","answered","insufficient","conflicting","unavailable","invalid_answer"].includes(v.status as string))invalid();
+ if(!object(v)||v.schema_version!==1||!uuid(v.request_id)||v.scope!==scope||v.language!==language||v.max_bytes!==maxBytes||typeof v.model_invoked!=="boolean"||v.execution_allowed!==false||!text(v.notice,512)||!text(v.generated_at,64)||!text(v.valid_until,64)||!Array.isArray(v.sources)||v.sources.length>8||!Array.isArray(v.passages)||v.passages.length>5||!["source_only","no_sources","answered","insufficient","conflicting","unavailable","invalid_answer"].includes(v.status as string))invalid();
  const start=Date.parse(v.generated_at),end=Date.parse(v.valid_until);
  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=Date.now()||end<=start||end-start>60000||start>Date.now()+5000)invalid();
  const sources=v.sources.map(s=>evidence(s,scope)),passages=v.passages.map(s=>evidence(s,scope));
- if(sources.some((s,i)=>s.source!==i+1)||new Set(sources.map(s=>s.document.id)).size!==sources.length||new TextEncoder().encode(JSON.stringify(v.sources)).length>maxBytes||new TextEncoder().encode(JSON.stringify(v.passages)).length>8192)invalid();
+ if(sources.some((s,i)=>s.source!==i+1)||new Set(sources.map(s=>`${s.document.id}:${s.start_line}:${s.end_line}`)).size!==sources.length||new TextEncoder().encode(JSON.stringify(v.sources)).length>maxBytes||new TextEncoder().encode(JSON.stringify(v.passages)).length>8192)invalid();
  if(v.status==="no_sources"?(sources.length||v.model_invoked||passages.length):!sources.length)invalid();
  if(v.status==="source_only"&&v.model_invoked)invalid();
  if(v.status==="answered"?(!v.model_invoked||!passages.length):passages.length)invalid();
