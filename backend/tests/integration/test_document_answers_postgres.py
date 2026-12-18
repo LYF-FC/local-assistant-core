@@ -196,7 +196,7 @@ def test_candidate_authorization_and_account_isolation_on_real_postgres(scenario
     """Ranking sees only rows the asking account may read; every other row is invisible to it."""
     client, h, _, admin, owner = scenario
     word = "zq" + uuid4().hex
-    enabled(monkeypatch)
+    # Model left disabled: this proves candidate authorization only, and no selector may run.
     monkeypatch.setattr(
         answer_adapter, "select_passages", lambda *args: pytest.fail("Source-only trial")
     )
@@ -211,27 +211,35 @@ def test_candidate_authorization_and_account_isolation_on_real_postgres(scenario
         )
         other_id, other_slug = other.id, other.slug
         owner_slug = db.get(User, owner).slug
-    private = reviewed(client, h, f"{word} private line", scope="member_b_private")
-    shared = reviewed(client, h, f"{word} shared line")
-    draft = upload(
-        client, h, original_base64=base64.b64encode(f"{word} draft".encode()).decode()
-    ).json()
-    gone = reviewed(client, h, f"{word} forgotten line")
-    assert call(client, h, gone, "forget").status_code == 200
+    created = []
+    try:
+        private = reviewed(client, h, f"{word} private line", scope="member_b_private")
+        created.append(private)
+        shared = reviewed(client, h, f"{word} shared line")
+        created.append(shared)
+        draft = upload(
+            client, h, original_base64=base64.b64encode(f"{word} draft".encode()).decode()
+        ).json()
+        created.append(draft)
+        gone = reviewed(client, h, f"{word} forgotten line")
+        assert call(client, h, gone, "forget").status_code == 200
 
-    def found(headers, scope):
-        value = ask(client, headers, question=word, scope=scope).json()
-        return {item["document"]["id"] for item in value["sources"]}
+        def found(headers, scope):
+            value = ask(client, headers, question=word, scope=scope).json()
+            return {item["document"]["id"] for item in value["sources"]}
 
-    assert found(h, "household_shared") == {shared["id"]}
-    assert found(h, "member_b_private") == {private["id"]}
-    other_headers = signin(client, other_slug)
-    assert found(other_headers, "household_shared") == {shared["id"]}
-    assert found(other_headers, "member_b_private") == set()
-    with admin.begin() as db:
-        set_scope(db, db.get(User, other_id), "household_shared", False)
-    assert ask(client, other_headers).status_code == 403
-    h = signin(client, owner_slug)
-    for row in (private, shared, draft):
-        current = call(client, h, row, "read").json()
-        assert call(client, h, current, "forget").status_code == 200
+        assert found(h, "household_shared") == {shared["id"]}
+        assert found(h, "member_b_private") == {private["id"]}
+        other_headers = signin(client, other_slug)
+        assert found(other_headers, "household_shared") == {shared["id"]}
+        assert found(other_headers, "member_b_private") == set()
+        with admin.begin() as db:
+            set_scope(db, db.get(User, other_id), "household_shared", False)
+        assert ask(client, other_headers).status_code == 403
+    finally:
+        # Always forget what this test created so a failure cannot leak an active shared record.
+        h = signin(client, owner_slug)
+        for row in created:
+            current = call(client, h, row, "read").json()
+            if current.get("state") == "active":
+                assert call(client, h, current, "forget").status_code == 200

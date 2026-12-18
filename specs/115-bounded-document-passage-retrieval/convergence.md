@@ -29,6 +29,7 @@ Run in this worktree on macOS with SQLite test databases:
 ## Not run
 
 - Real PostgreSQL: the new `test_candidate_authorization_and_account_isolation_on_real_postgres` and the existing restricted answer tests. The new test was written but never executed anywhere, so even its syntax against a live database is unproven.
+- Correction after the first exact-head PostgreSQL run (2 failed, 1 error): the new test turned the model on and also installed a selector that fails the test, so dispatch reached it, the test failed before its cleanup, and its active shared record then appeared in the existing `test_runtime_originals_versions_search_citations_and_scrub` listing. The retrieval code was not the cause. The test now leaves the model disabled (source-only) and forgets everything it created in a `finally`. This fix has not been run against PostgreSQL here (no Docker on this machine); the rerun of both affected tests and the full exact-head check is still required.
 - Browser: no new browser test was added, so `scripts/test-containers.sh` was not changed. The existing `frontend/e2e/answers.spec.ts` was not run; its scripted selector always cites source 1, so the ranking order of several uploaded documents could change which quotation it sees; I read the spec but did not run it, so it needs a hosted run.
 - Any local model, Qwen4 or relay. The scripted fixture proves API and citation behaviour only.
 - Compose, the Mini trial, real documents, family acceptance.
