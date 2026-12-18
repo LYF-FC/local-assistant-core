@@ -113,10 +113,14 @@ def inspect(row, user, granted, source, review):
 
 
 def folder_original(db, source, row):
-    """The exact approved original bytes, or None unless they are an acceptable published fixture.
+    """The exact approved original bytes, or None unless this request may write exactly them.
 
-    Read under the same shared source lock as the claim, for the exact source revision of the request.
+    The request's own provenance decides (``filing.consent_authorizes``: a pilot request needs a listed
+    fixture hash, an alpha request its still-matching consent), then the bytes must have the recorded
+    size and SHA-256. Read under the same shared source lock as the claim, for the exact source revision.
     """
+    if not filing.consent_authorizes(row, source):
+        return None
     data = db.scalar(
         select(DocumentVersion.original_bytes).where(
             DocumentVersion.document_id == source.id,
@@ -128,7 +132,9 @@ def folder_original(db, source, row):
     data = bytes(data)
     return (
         data
-        if folder_destination.acceptable_original(data, source.sha256, source.byte_size)
+        if folder_destination.acceptable_original(
+            data, source.sha256, source.byte_size, consented=row.folder_consent is not None
+        )
         else None
     )
 

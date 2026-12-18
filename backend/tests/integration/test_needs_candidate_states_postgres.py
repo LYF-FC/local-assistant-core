@@ -274,8 +274,9 @@ def test_0052_upgrade_downgrade_and_audit_survival(ws):
         ("task_due", "manual_task", "confirmed", None),
         ("approval_pending", "approval", None, "2999-01-01T00:00:00Z"),
     )
-    # Spec 112 added 0053 on top; this test is about 0052, so step down to it first (no large row exists).
-    assert version() == "0053_pdf_upload_limits"
+    # Specs 112 and 114 added 0053 and 0054 on top; this test is about 0052, so step down to it first
+    # (no large row and no consented filing exists).
+    assert version() == "0054_filing_alpha_consent"
     migrate("downgrade", "0052_needs_choice_undo")
     assert version() == "0052_needs_choice_undo"
     with owner.begin() as connection:
@@ -332,7 +333,7 @@ def test_0052_upgrade_downgrade_and_audit_survival(ws):
     # Upgrading again keeps the rows and the audit history, and accepts a neutral row again.
     migrate("upgrade", "head")
     migrate("check")
-    assert version() == "0053_pdf_upload_limits"
+    assert version() == "0054_filing_alpha_consent"
     with owner.begin() as connection:
         assert connection.execute(state, {"owner": ws.uid}).all() == kept
         assert connection.scalar(audit) == audit_before

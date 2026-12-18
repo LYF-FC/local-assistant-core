@@ -6,12 +6,14 @@ folder, network, mailbox or real destination exists here.
 """
 
 import hashlib
+import hmac
+import json
 import unicodedata
 from enum import StrEnum
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import null, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -23,11 +25,15 @@ from app.models import AuditEvent, FilingExecution, FilingExecutionEvent
 from app.models import DocumentRecord as Source
 from app.models import InvoiceReview as Review
 from app.notifications import BACKOFF, IN_FLIGHT_DEADLINE, MAX_ATTEMPTS, RECONCILE_INTERVAL
+from app.upload_limits import MAX_PDF_BYTES
 
 DESTINATION = "synthetic"
 LOCAL_FOLDER = "local_folder"
 DESTINATION_POLICY = "destination-v1"
 MAX_PATH = 384
+MODE_PILOT = "pilot"
+MODE_ALPHA = "family_alpha"
+CONSENT_VERSION = "family-alpha-v1"
 __all__ = ["BACKOFF", "IN_FLIGHT_DEADLINE", "MAX_ATTEMPTS", "RECONCILE_INTERVAL"]
 
 
@@ -134,6 +140,19 @@ def folder_allowed_hashes():
     }
 
 
+def folder_mode():
+    """The configured folder mode: ``pilot`` (default), ``family_alpha``, or None for anything else.
+
+    None is ambiguous configuration and every caller treats it as closed (spec 114).
+    """
+    value = (settings.filing_folder_mode or "").strip()
+    if value in {"", MODE_PILOT}:
+        return MODE_PILOT
+    if value == MODE_ALPHA:
+        return MODE_ALPHA
+    return None
+
+
 def folder_advertised():
     """Whether the listing may advertise the pilot folder: static configuration only.
 
@@ -141,18 +160,87 @@ def folder_advertised():
     """
     if settings.env not in {"development", "test"}:
         return False
+    mode = folder_mode()
+    if mode is None:
+        return False
     root = settings.filing_folder_root_id or ""
     try:
         root_id = UUID(root)
     except ValueError:
         return False
-    return root_id.int != 0 and str(root_id) == root and bool(folder_allowed_hashes())
+    listed = bool(folder_allowed_hashes()) or mode == MODE_ALPHA
+    return root_id.int != 0 and str(root_id) == root and listed
+
+
+def consent_digest(
+    *, owner_id, scope, document_id, source_revision, plan_revision, sha256, size, key, root_id
+):
+    """One digest over everything a family-alpha consent names (spec 114).
+
+    The request stores it; the claim and the publication recompute it from the locked row and source.
+    """
+    record = [
+        CONSENT_VERSION,
+        str(owner_id),
+        scope,
+        str(document_id),
+        source_revision,
+        plan_revision,
+        sha256,
+        size,
+        key,
+        root_id,
+    ]
+    return hashlib.sha256(json.dumps(record, separators=(",", ":")).encode()).hexdigest()
+
+
+def row_consent_digest(row, source):
+    return consent_digest(
+        owner_id=row.owner_id,
+        scope=row.scope_key,
+        document_id=row.document_id,
+        source_revision=row.source_revision,
+        plan_revision=row.plan_revision,
+        sha256=source.sha256,
+        size=source.byte_size,
+        key=row.destination_key,
+        root_id=row.folder_root_id,
+    )
+
+
+def consent_authorizes(row, source):
+    """Whether this folder request's own provenance allows its exact bytes to be written now.
+
+    A request without a consent digest was made under the pilot guard and needs its hash on the list, in
+    either valid mode: a mode change never widens it. A request with one needs the family-alpha mode and a
+    digest that still equals the consented record. Anything else, including an unknown mode, is refused.
+    """
+    mode = folder_mode()
+    if mode is None or not source.sha256 or not source.byte_size:
+        return False
+    if row.folder_consent is None:
+        return source.sha256 in folder_allowed_hashes()
+    if mode != MODE_ALPHA:
+        return False
+    return hmac.compare_digest(row.folder_consent, row_consent_digest(row, source))
 
 
 def explicit(value):
     if value is not True and value is not None:
         raise ValueError("Explicit acknowledgement required")
     return value
+
+
+class AlphaConsent(BaseModel):
+    """The separate, one-time consent to file this exact reviewed PDF in the family alpha (spec 114)."""
+
+    model_config = ConfigDict(extra="forbid")
+    acknowledge_exact_pdf: Literal[True]
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_byte_size: int = Field(strict=True, ge=1, le=MAX_PDF_BYTES)
+    relative_path: str = Field(min_length=1, max_length=MAX_PATH)
+    folder_root_id: str = Field(min_length=36, max_length=36)
+    _explicit = field_validator("acknowledge_exact_pdf", mode="before")(explicit)
 
 
 class Request(Scoped):
@@ -163,6 +251,7 @@ class Request(Scoped):
     acknowledge_synthetic_destination: Literal[True] | None = None
     acknowledge_local_folder: Literal[True] | None = None
     acknowledge_exact_plan: Literal[True]
+    alpha_consent: AlphaConsent | None = None
     _explicit = field_validator(
         "acknowledge_synthetic_destination",
         "acknowledge_local_folder",
@@ -185,6 +274,8 @@ class Request(Scoped):
         )
         if wanted is not True or other is not None:
             raise ValueError("Acknowledge exactly the chosen destination")
+        if self.alpha_consent is not None and self.destination != LOCAL_FOLDER:
+            raise ValueError("The family-alpha consent applies to the local folder only")
         return self
 
 
@@ -233,7 +324,7 @@ def view(row):
     return record
 
 
-def record_event(db, row, operation, actor=None):
+def record_event(db, row, operation, actor=None, **notes):
     db.flush()
     db.add(
         FilingExecutionEvent(
@@ -251,6 +342,7 @@ def record_event(db, row, operation, actor=None):
         "state": row.state,
         "attempts": row.attempts,
         "reason": row.reason,
+        **notes,
     }
     if actor is not None:
         identity.audit(
@@ -319,24 +411,44 @@ def current_plan(source, row):
     return plan
 
 
-def folder_refusal(source, plan):
+def folder_refusal(source, plan, consented=False):
     """Why this approved plan can never be written to the pilot folder, or None (fail closed)."""
     from app import folder_destination as folder  # imported here: it imports this module
 
+    mode = folder_mode()
+    if mode is None:
+        return "filing.folder_mode_invalid"
+    if consented and mode != MODE_ALPHA:
+        return "filing.alpha_not_enabled"
     if not settings.filing_folder_root_id or len(settings.filing_folder_root_id) != 36:
         return "filing.folder_not_configured"
     try:
         folder.parts_of(canonical_path(plan["relative_path"]))
     except (ValueError, folder.FolderError):
         return "filing.folder_name_refused"
-    if (
-        not source.sha256
-        or source.sha256 not in folder_allowed_hashes()
-        or not source.byte_size
-        or source.byte_size > folder.MAX_PDF
-    ):
+    if not source.sha256 or not source.byte_size or source.byte_size > folder.MAX_PDF:
         return "filing.folder_source_refused"
+    if not consented and source.sha256 not in folder_allowed_hashes():
+        return (
+            "filing.alpha_consent_required"
+            if mode == MODE_ALPHA
+            else "filing.folder_source_refused"
+        )
     return None
+
+
+def consent_matches(consent, source, plan, root_id):
+    """Every value the owner consented to equals the current record (the owner and scope are the session's)."""
+    try:
+        path = canonical_path(consent.relative_path)
+        return (
+            consent.source_sha256 == source.sha256
+            and consent.source_byte_size == source.byte_size
+            and path == canonical_path(plan["relative_path"])
+            and consent.folder_root_id == root_id
+        )
+    except ValueError:
+        return False
 
 
 def request(db, token, csrf, body):
@@ -377,6 +489,17 @@ def request(db, token, csrf, body):
     )
     if existing is not None and existing.destination != body.destination:
         return identity.denied(db, 409, "filing.destination_changed", user=user)
+    if existing is not None and existing.destination == LOCAL_FOLDER:
+        supplied = body.alpha_consent
+        if (existing.folder_consent is None) != (supplied is None):
+            return identity.denied(db, 409, "filing.consent_changed", user=user)
+        if supplied is not None:
+            if not consent_matches(supplied, source, plan, existing.folder_root_id):
+                return identity.denied(db, 409, "filing.consent_mismatch", user=user)
+            if not hmac.compare_digest(
+                existing.folder_consent, row_consent_digest(existing, source)
+            ):
+                return identity.denied(db, 409, "filing.consent_changed", user=user)
     if existing is not None:
         record = view(existing)
         identity.audit(
@@ -394,10 +517,28 @@ def request(db, token, csrf, body):
         key = destination_key(body.scope, plan["relative_path"])
     except ValueError:
         return identity.denied(db, 422, "filing.invalid_destination", user=user)
+    consent = None
     if body.destination == LOCAL_FOLDER:
-        refusal = folder_refusal(source, plan)
+        consented = body.alpha_consent is not None
+        refusal = folder_refusal(source, plan, consented)
         if refusal:
             return identity.denied(db, 422, refusal, user=user)
+        if consented:
+            if not consent_matches(
+                body.alpha_consent, source, plan, settings.filing_folder_root_id
+            ):
+                return identity.denied(db, 409, "filing.consent_mismatch", user=user)
+            consent = consent_digest(
+                owner_id=user.id,
+                scope=body.scope,
+                document_id=source.id,
+                source_revision=source.revision,
+                plan_revision=row.revision,
+                sha256=source.sha256,
+                size=source.byte_size,
+                key=key,
+                root_id=settings.filing_folder_root_id,
+            )
     epoch = None
     if body.destination == LOCAL_FOLDER:
         from app import folder_authority  # imported here: it imports this module's adapter
@@ -427,6 +568,7 @@ def request(db, token, csrf, body):
         destination=body.destination,
         folder_root_id=settings.filing_folder_root_id if body.destination == LOCAL_FOLDER else None,
         folder_epoch=epoch,
+        folder_consent=consent,
         revision=1,
         state="pending",
         attempts=0,
@@ -437,7 +579,13 @@ def request(db, token, csrf, body):
     try:
         with db.begin_nested():
             db.add(execution)
-            record_event(db, execution, "requested", user)
+            record_event(
+                db,
+                execution,
+                "requested",
+                user,
+                **({"consent": CONSENT_VERSION} if consent else {}),
+            )
     except IntegrityError:
         # A concurrent request reserved the destination first; the unique index is the arbiter.
         return identity.denied(db, 409, "filing.destination_taken", user=user)
@@ -504,7 +652,16 @@ def scrub_for_document(db, document_id):
                 folder_target=None,
                 **resolve("cancelled", now, "source_changed"),
             )
-        change(db, row, "scrubbed", now, destination_key=None, folder_target=None, scrubbed_at=now)
+        change(
+            db,
+            row,
+            "scrubbed",
+            now,
+            destination_key=None,
+            folder_target=None,
+            folder_consent=None,
+            scrubbed_at=now,
+        )
     if rows:
         db.execute(
             update(FilingExecutionEvent)

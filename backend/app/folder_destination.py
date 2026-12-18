@@ -118,15 +118,22 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def acceptable_original(data, sha256, size):
-    """The exact approved original must be a small PDF with the recorded hash that is a published fixture."""
+def acceptable_original(data, sha256, size, consented=False):
+    """The exact approved original: a PDF within the bound, of the recorded size and hash.
+
+    The hash must be a published fixture, unless the request carries its own family-alpha consent and the
+    mode is ``family_alpha`` (spec 114). The consent itself is judged by ``filing.consent_authorizes``.
+    """
+    permitted = (consented and filing.folder_mode() == filing.MODE_ALPHA) or (
+        sha256 in filing.folder_allowed_hashes()
+    )
     return (
         isinstance(data, bytes)
         and 0 < len(data) <= MAX_PDF
         and len(data) == size
         and data.startswith(b"%PDF-")
         and digest(data) == sha256
-        and sha256 in filing.folder_allowed_hashes()
+        and permitted
     )
 
 
