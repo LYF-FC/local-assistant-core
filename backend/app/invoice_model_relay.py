@@ -15,7 +15,7 @@ from threading import BoundedSemaphore
 
 import httpx
 
-from app.local_answer_transport import chat_payload, pinned_entry, strict_json
+from app.local_answer_transport import chat_payload, invoice_trial, pinned_entry, strict_json
 
 LISTEN = ("invoice-model-relay", 11434)  # resolves to the internal network address only
 UPSTREAM = "http://host.docker.internal:11434"
@@ -24,7 +24,7 @@ RESPONSE_LIMIT = 32768
 MANIFEST_LIMIT = 262144
 
 
-def permitted_chat(raw, model):
+def permitted_chat(raw, model, trial=None):
     """Rebuild the one allowed generation request from its bounded content, or refuse it."""
     body = strict_json(raw.decode("utf-8", errors="strict"))
     content = strict_json(body["messages"][1]["content"])
@@ -48,7 +48,7 @@ def permitted_chat(raw, model):
             or any(type(item[key]) is not int for key in ("source", "start_line", "end_line"))
         ):
             raise ValueError("Unlisted content")
-    expected = chat_payload(model, "invoice", question, "en", sources)
+    expected = chat_payload(model, "invoice", question, "en", sources, trial)
     if body != expected:
         raise ValueError("Unlisted request")
     return expected
@@ -57,8 +57,10 @@ def permitted_chat(raw, model):
 class Relay(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, model, digest, upstream=UPSTREAM):
+    def __init__(self, address, model, digest, upstream=UPSTREAM, trial=None):
         self.model, self.digest, self.upstream = model, digest, upstream
+        # Only the relay's own validated options are ever forwarded, never a caller's.
+        self.trial = invoice_trial(*(trial or ()))
         self.generation = BoundedSemaphore(1)
         super().__init__(address, Handler)
 
@@ -131,14 +133,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Length required")
             if not 1 <= int(length) <= REQUEST_LIMIT:
                 raise ValueError("Request limit")
-            payload = permitted_chat(self.rfile.read(int(length)), self.server.model)
+            payload = permitted_chat(
+                self.rfile.read(int(length)), self.server.model, self.server.trial
+            )
         except (OSError, UnicodeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
             return self.reply("refused", 403)
         if not self.server.generation.acquire(blocking=False):
             return self.reply("chat", 503)
         try:
             # Matches the API transport's overall deadline, so an abandoned call is not left running.
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + self.server.trial[2]
             self.server.pinned(deadline)
             body = self.server.call("POST", "/api/chat", RESPONSE_LIMIT, deadline, payload)
         except (httpx.HTTPError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
@@ -152,6 +156,27 @@ def json_bytes(value):
     return json.dumps(value, separators=(",", ":")).encode()
 
 
+OPTIONS = (
+    ("BUTLER_INVOICE_DRAFT_THINK", "think"),
+    ("BUTLER_INVOICE_DRAFT_KEEP_ALIVE_SECONDS", "seconds"),
+    ("BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS", "seconds"),
+)
+
+
+def option(name, kind):
+    """One optional environment value: blank is unset; anything not exact is refused."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    if kind == "think":
+        if value.lower() != "false":
+            raise ValueError("Unlisted option")
+        return False
+    if not re.fullmatch(r"[0-9]{1,4}", value):
+        raise ValueError("Unlisted option")
+    return int(value)
+
+
 def main():
     enabled = os.environ.get("BUTLER_INVOICE_DRAFTS_ENABLED", "")
     model = os.environ.get("BUTLER_INVOICE_DRAFT_MODEL", "")
@@ -162,7 +187,11 @@ def main():
         or not re.fullmatch(r"[a-f0-9]{64}", digest)
     ):
         sys.exit("The invoice model relay requires enabled drafting and an exact model pin")
-    with Relay(LISTEN, model, digest) as server:
+    try:
+        trial = invoice_trial(*(option(name, kind) for name, kind in OPTIONS))
+    except ValueError:
+        sys.exit("The invoice model relay options are invalid")
+    with Relay(LISTEN, model, digest, trial=trial) as server:
         server.serve_forever()
 
 

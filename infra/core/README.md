@@ -6,6 +6,8 @@ Caddy publishes 127.0.0.1:8080 by default. PostgreSQL has no host port. API, mig
 
 One opt-in exception: `invoice-drafts.override.yml` with `--profile invoice-drafts` (spec 082) starts `invoice_model_relay` on its own non-internal network to reach the host model runtime. It publishes no port and forwards only the pinned local invoice model calls; the API gains only an internal network to it. See the [spec 082 contract](../../specs/082-mvp01-local-invoice-drafting/spec.md).
 
+[Spec 113](../../specs/113-bounded-qwen4-invoice-drafting/spec.md) adds three optional, invoice-only variables to that profile, passed to both the API and the relay: `BUTLER_INVOICE_DRAFT_THINK` (only `false`), `BUTLER_INVOICE_DRAFT_KEEP_ALIVE_SECONDS` (0 to 1800) and `BUTLER_INVOICE_DRAFT_DEADLINE_SECONDS` (12 to 45). Unset keeps the spec 082 request and 12-second deadline; invalid values stop the API and the relay at start-up. Set them identically on both: the relay forwards only a request that matches its own values.
+
 From the root: `bash scripts/first-run.sh` creates a development .env with a generated DB password, then builds the shell. Alternatively use `docker compose --env-file .env -p butler-dev -f infra/core/compose.yml up -d --build`. Separate project names, credentials and ports are required for separate environments.
 
 `bash scripts/healthcheck.sh` exits nonzero when core checks fail. /health is Caddy liveness; /api/v1/live is API liveness; /api/v1/health is DB-backed readiness. Inference is optional and does not gate deterministic health. Speech is deliberately unavailable until spec 001.

@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from app.config import settings
-from app.local_answer_transport import strict_json
+from app.local_answer_transport import DEFAULT_DEADLINE, invoice_trial, strict_json
 
 _slots = BoundedSemaphore(1)
 
@@ -22,11 +22,17 @@ def configuration():
 
 
 def invoice_configuration():
+    """Enabled, endpoint, model, digest and the validated spec 113 options (think, keep-alive, deadline)."""
     return (
         settings.invoice_drafts_enabled,
         settings.invoice_draft_url,
         settings.invoice_draft_model,
         settings.invoice_draft_digest,
+        invoice_trial(
+            settings.invoice_draft_think,
+            settings.invoice_draft_keep_alive_seconds,
+            settings.invoice_draft_deadline_seconds,
+        ),
     )
 
 
@@ -41,7 +47,9 @@ def select_invoice_lines(question, sources):
 def _select(profile, task, question, language, sources):
     """Both profiles share one slot: at most one local transport per API process, never queued."""
     outcome = {"status": "unavailable", "invoked": False, "selection": None}
-    enabled, endpoint, model, digest = profile
+    enabled, endpoint, model, digest, *rest = profile
+    trial = rest[0] if rest else None
+    seconds = trial[2] if trial else DEFAULT_DEADLINE
     if not enabled or not model or not digest or not _slots.acquire(blocking=False):
         return outcome
     try:
@@ -58,6 +66,7 @@ def _select(profile, task, question, language, sources):
                 "language": language,
                 "sources": references,
                 "task": task,
+                **({"trial": list(trial)} if trial and task == "invoice" else {}),
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -77,7 +86,7 @@ def _select(profile, task, question, language, sources):
         ) as child:
             timed_out = False
             try:
-                output, _ = child.communicate(input=body, timeout=12)
+                output, _ = child.communicate(input=body, timeout=seconds)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 child.kill()
