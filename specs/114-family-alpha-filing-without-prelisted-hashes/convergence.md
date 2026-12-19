@@ -1,6 +1,6 @@
 # Convergence: spec 114
 
-Written after the implementation. It records what exists, what was tested at which level, and what remains. Nothing here is an acceptance, a gate decision or a claim that a PostgreSQL, browser, container or Mini test passed: those were **not run** where this was authored (no Docker, PostgreSQL or browser). Evidence from other hosts and roles is listed in the section "Evidence recorded after authoring" at the end; the tables below describe only what was run when each part was written. Base `93d4a6c95adc2689b66454b8db50c4c641ad650a`, branch `codex/muse-spec114-durable`.
+Written after the implementation. It records what exists, what was tested at which level, and what remains. Nothing here is an acceptance, a gate decision or a claim that a PostgreSQL, browser, container or Mini test passed: those were **not run** where this was authored (no Docker, PostgreSQL or browser). Evidence from other hosts and roles is listed in the section "Evidence recorded after authoring" at the end; the tables below describe only what was run when each part was written. Base `2d9402c7890edf6c3f9a2712c8debfc6444b6217` (merge-base with origin/main; the slice brief started from `93d4a6c95adc2689b66454b8db50c4c641ad650a`), branch `codex/muse-spec114-durable`.
 
 ## Implemented
 

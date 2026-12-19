@@ -1,6 +1,6 @@
 # Plan: spec 114
 
-Implements `spec.md` in this folder. Base `93d4a6c95adc2689b66454b8db50c4c641ad650a`.
+Implements `spec.md` in this folder. Base `2d9402c7890edf6c3f9a2712c8debfc6444b6217` (merge-base with origin/main; the slice brief started from `93d4a6c95adc2689b66454b8db50c4c641ad650a`).
 
 ## Design decisions
 
