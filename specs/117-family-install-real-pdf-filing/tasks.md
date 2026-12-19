@@ -1,0 +1,20 @@
+# Tasks: spec 117
+
+Each task names the spec row it covers. `[x]` means the work was done; the test level is stated and in `convergence.md`.
+
+- [x] T1 (row 1) `config.py`: add `family_alpha` to `Settings.env`.
+- [x] T2 (rows 4, 5, 7, 8, 9) `family_profile.py` and its use in `filing.py`, `folder_destination.py`.
+- [x] T3 (row 3) `main.py` restricted-role rule.
+- [x] T4 (row 6) synthetic destination refused on `family_alpha`.
+- [x] T5 (row 10) `filing_worker.main`: `family_alpha` folder-only, runtime role.
+- [x] T6 (row 11) `runtime_role.main`.
+- [x] T7 (row 13) Compose override and `docs/LOCAL_FOLDER_PILOT.md` (edited; `docker compose config` not run).
+- [x] T8 (rows 1-12) In-process tests, `backend/tests/test_family_profile.py` (42 tests, passed locally):
+  - predicate truth table (dev, test, family with each missing condition, staging, production);
+  - `create_app` still refuses staging and production, requires `butler_runtime` on `development` and `family_alpha`;
+  - full filing on `family_alpha` (unlisted synthetic PDF, byte equality, replay once);
+  - negative: wrong or absent mode, empty or nil root id, non-empty list, wrong root, synthetic destination, stale consent, wrong owner, revoked/older epoch, mode switched after request;
+  - worker `main` and `runtime_role.main` environment guards;
+  - existing `test_filing_alpha.py` and other filing suites rerun unmodified.
+- [x] T9 PostgreSQL case, **written only, NOT run** (no PostgreSQL here): `integration/test_family_profile_postgres.py`, fresh-database `ws` fixture, restricted role, `family_alpha` environment.
+- [x] T10 `make check` (backend step fails only on failures that predate this slice, see convergence), `make policy`, `make frontend`, convergence record.

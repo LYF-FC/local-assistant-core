@@ -363,8 +363,8 @@ def configure(connection, password: str) -> None:
 
 
 def main() -> None:
-    if settings.env not in {"development", "test"}:
-        raise RuntimeError("Role setup is development/test only")
+    if settings.env not in {"development", "test", "family_alpha"}:
+        raise RuntimeError("Role setup is development/test or the family installation only")
     if settings.env == "test" and not settings.postgres_db.startswith("butler_test"):
         raise RuntimeError("Tests require a disposable butler_test database")
     password = os.environ.get("BUTLER_RUNTIME_PASSWORD", "")

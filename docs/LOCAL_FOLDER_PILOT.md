@@ -185,6 +185,26 @@ as every other check, together with the digest and size of the stored bytes.
   identical file. Forgetting the source scrubs the stored consent digest and keeps the filed copy.
 - To switch the mode off, set it back to `pilot` (or empty) and restart the API and the folder worker.
 
+### One dedicated family installation (spec 117): `BUTLER_ENV=family_alpha`
+
+Source engineering only; nothing here deploys, activates or accepts anything. Real filing for the one family installation
+runs under its own closed environment value, not as `development` or `test`. Every key below must be set, otherwise the
+folder is closed (not advertised, no request taken, no claim or publication, the init and authority commands refuse):
+
+- `BUTLER_ENV=family_alpha` (for every service of the stack, including `role_setup`, `migrate` and the authority command);
+- `BUTLER_FILING_FOLDER_MODE=family_alpha` (exactly this text; `pilot`, empty and any other value close it);
+- `BUTLER_FILING_FOLDER_ROOT_ID` is the id printed once by `filing_folder_init` for the one marked, dedicated root;
+- `BUTLER_FILING_FOLDER_ALLOWED_SHA256` empty (a family installation has no fixture list);
+- the API and the filing worker run as `butler_runtime`; the worker runs `--destination folder` only. Memory and durable
+  destinations are refused there, a `synthetic` filing request is refused (`filing.destination_closed`), and
+  `mvp01-owner.override.yml` (the synthetic ledger worker) is not part of this stack;
+- the usual separate database step still applies: `folder_authority activate` with a technical-admin operator, per root
+  and epoch. A restored or older database is not activated and never revives older requests.
+
+Staging and production stay refused: the API will not start under them. All other development/test-only features
+(calendar, reminders, notifications, routines, the generic worker, work adapters, the archive, restore commands) stay
+closed on `family_alpha`. The databases of this environment have no `butler_test` name rule: use a dedicated database.
+
 ## Guarantees and limits
 
 - The exact original bytes of the reviewed source revision are written, only if they are a PDF of at most 8 MiB (128 KiB before spec 112)
