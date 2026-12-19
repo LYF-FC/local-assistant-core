@@ -13,6 +13,7 @@ family-alpha acceptance and it says nothing about real documents.
 """
 
 import base64
+import http.client
 import importlib.util
 import json
 import os
@@ -27,6 +28,9 @@ SHARED, PRIVATE = "household_shared", "member_a_private"
 ROUTE = "/api/v1/document-answers"
 # The Mini host runtime, read-only, only to record whether the pinned model was resident.
 HOST_RUNTIME = "http://127.0.0.1:11434/api/ps"
+# The app's answer deadline (at most 30 s, never loosened here) plus overhead for retrieval and the
+# relay hop: an answer request is given longer than the app waits, so the client never aborts first.
+ANSWER_OVERHEAD = 15
 
 # The four exact-schema synthetic cases: the same corpus and questions the earlier think=false probe
 # used (en, fr, es without accents, and a late passage), kept verbatim so runs stay comparable.
@@ -161,13 +165,37 @@ def residency(model):
     return next(({k: m.get(k) for k in ("digest", "expires_at")} for m in models if m.get("name") == model), None)
 
 
+def answer_timeout():
+    try:
+        deadline = int(os.environ.get("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", "30"))
+    except ValueError:
+        deadline = 30
+    return min(max(deadline, 1), 30) + ANSWER_OVERHEAD
+
+
+ASKED = {"error": None}  # sanitized failure text of the latest answer request, if any
+
+
 def ask_once(session, scope, language, question):
+    """One answer request; a transport failure is a failed slot (status 0), not a crash."""
     started = time.monotonic()
-    status, answer = session.call(ROUTE, {"scope": scope, "question": question, "language": language})
+    error = None
+    try:
+        status, answer = session.call(
+            ROUTE, {"scope": scope, "question": question, "language": language}, timeout=answer_timeout()
+        )
+        if status != 200:
+            error = getattr(session, "last_error", None)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        status, answer, error = 0, {}, f"client {type(exc).__name__}"
+    ASKED["error"] = (error or "")[:300] or None
     return status, answer, round(time.monotonic() - started, 3)
 
 
 def record(out, **fields):
+    if ASKED["error"]:
+        fields["error"] = ASKED["error"]
+    ASKED["error"] = None
     line = json.dumps(fields, ensure_ascii=False, sort_keys=True)
     out.write(line + "\n")
     out.flush()

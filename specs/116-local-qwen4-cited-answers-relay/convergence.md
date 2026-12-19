@@ -49,3 +49,10 @@ Run on macOS with SQLite test databases, loopback socket fixtures and a fake API
 - `think:false` may change answer quality; unmeasured. The earlier probe's citation check scored zero in both modes and so is no evidence either way.
 - A cold Qwen4 call is about 5 s (invoice measurement) plus model load; with a 30 s ceiling a first question after idle may feel slow but should fit; this is unverified for answers.
 - The A5 validation plan's own cases (204, 403 for unauthenticated, port 9000) do not match the code; this slice follows the spec 115 status contract.
+
+## Harness fix after the first real-stack attempt (A1 receipt `a1-unblocked-trial.PudMKr`)
+
+- Cause: `Session.call` in `scripts/mvp01-owner-seed.py` had a fixed 20 s read timeout, shorter than the 30 s answer deadline, so the first answer request aborted client-side and left no recorded slot.
+- Changed: `Session.call` takes a `timeout` (default still 20 s for every other request) and keeps a short bounded error text from an HTTP error body in `last_error`. `scripts/answers-local-trial.py` gives answer requests the configured app deadline (capped at 30 s) plus 15 s, records a transport failure as a failed slot (`http` 0, `ok` false, `error` "client <ExceptionName>") and continues; an HTTP failure line carries the first 300 characters of the error body.
+- Not changed: the product deadline, the transport and authorization fences, and the browser specification (its per-test limit is 300 s and its answer wait 60 s, both above the deadline, so no browser timeout caused this).
+- Tested: `python3 -m unittest scripts.test_answers_local_trial` (6 tests, includes a timeout slot and the timeout value) and `scripts/test_mvp01_owner.py` (30 run, 5 skipped) pass. This proves driver logic against a fake API only. Not run: the real stack, any model answer, Docker, browser, PostgreSQL, `make check`.

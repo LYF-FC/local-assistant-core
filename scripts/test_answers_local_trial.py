@@ -30,7 +30,9 @@ class FakeApi:
     def login(self, slug, password):
         self.slug = slug
 
-    def call(self, path, body):
+    def call(self, path, body, timeout=20):
+        if self.fault == "timeout" and path == trial.ROUTE and self.slug != trial.PEER and body["language"] == "fr":
+            raise TimeoutError("timed out")
         if path == "/api/v1/documents/query":
             return 200, {"items": [
                 {"title": title, "id": f"id-{key}", "revision": 1}
@@ -88,6 +90,24 @@ class DriverTests(unittest.TestCase):
                 failures, rows = self.run_pass(fault)
                 self.assertGreater(failures, 0)
                 self.assertEqual(rows[-1], {"case": "summary", "kind": "summary", "failures": failures})
+
+    def test_a_client_timeout_is_a_failed_slot_and_the_pass_continues(self):
+        failures, rows = self.run_pass("timeout")
+        by_case = {row["case"]: row for row in rows}
+        self.assertEqual((by_case["fr"]["http"], by_case["fr"]["ok"]), (0, False))
+        self.assertEqual(by_case["fr"]["error"], "client TimeoutError")
+        self.assertTrue(by_case["en"]["ok"] and by_case["es-unaccented"]["ok"])
+        self.assertEqual(rows[-1]["failures"], failures)
+        self.assertEqual(len(rows), 10)
+
+    def test_answer_requests_wait_longer_than_the_app_deadline(self):
+        os.environ.pop("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", None)
+        self.assertEqual(trial.answer_timeout(), 45)
+        os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"] = "99"
+        try:
+            self.assertEqual(trial.answer_timeout(), 45)
+        finally:
+            del os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"]
 
     def test_grounding_requires_the_exact_stored_lines_of_the_expected_document(self):
         text = "a\nTOTAL 1\nb"
