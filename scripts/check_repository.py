@@ -83,40 +83,86 @@ DRAFTING_PROFILE = {
     },
     "networks": {"invoice_model": {"internal": True}, "invoice_model_host": {"internal": False}},
 }
-MODEL_NETWORKS = set(DRAFTING_PROFILE["networks"])
+# Spec 116: the answers profile is pinned the same way and is a sibling of the drafting one. Each
+# profile file may define only its own relay and networks; no other file may touch either.
+_ANSWER_PIN = {
+    "BUTLER_DOCUMENT_ANSWERS_ENABLED": "${BUTLER_DOCUMENT_ANSWERS_ENABLED:-false}",
+    "BUTLER_DOCUMENT_ANSWER_MODEL": "${BUTLER_DOCUMENT_ANSWER_MODEL:-}",
+    "BUTLER_DOCUMENT_ANSWER_DIGEST": "${BUTLER_DOCUMENT_ANSWER_DIGEST:-}",
+    "BUTLER_DOCUMENT_ANSWER_THINK": "${BUTLER_DOCUMENT_ANSWER_THINK:-}",
+    "BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS": "${BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS:-}",
+    "BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "${BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS:-}",
+}
+ANSWERS_PROFILE = {
+    "services": {
+        "api": {
+            "environment": {**_ANSWER_PIN, "BUTLER_DOCUMENT_ANSWER_URL": "http://answer-model-relay:11434"},
+            "networks": ["answer_model"],
+        },
+        "answer_model_relay": {
+            "profiles": ["answers-local"],
+            "build": {"context": "../../backend", "dockerfile": "Dockerfile"},
+            "restart": "unless-stopped",
+            "command": ["python", "-m", "app.answer_model_relay"],
+            "environment": _ANSWER_PIN,
+            "extra_hosts": ["host.docker.internal:host-gateway"],
+            "networks": {"answer_model": {"aliases": ["answer-model-relay"]}, "answer_model_host": {}},
+            "read_only": True,
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "pids_limit": 32,
+            "mem_limit": "128m",
+        },
+    },
+    "networks": {"answer_model": {"internal": True}, "answer_model_host": {"internal": False}},
+}
+PROFILES = {
+    "invoice-drafts.override.yml": ("invoice drafting", DRAFTING_PROFILE),
+    "answers-local.override.yml": ("local answers", ANSWERS_PROFILE),
+}
+RELAYS = {"invoice_model_relay", "answer_model_relay"}
+MODEL_NETWORKS = {name for _, profile in PROFILES.values() for name in profile["networks"]}
 
 
-def drafting_errors(drafting):
+def profile_errors(label, reviewed, profile):
     def canonical(value):  # JSON keeps true, 1 and "true" apart; == does not
         return json.dumps(value, sort_keys=True, default=repr)
 
-    if canonical(drafting) == canonical(DRAFTING_PROFILE):
+    if canonical(profile) == canonical(reviewed):
         return []
-    services = drafting.get("services") or {}
+    services = profile.get("services") or {}
     differs = sorted(
         str(name)
-        for name in set(services) | set(DRAFTING_PROFILE["services"])
-        if canonical(services.get(name)) != canonical(DRAFTING_PROFILE["services"].get(name))
+        for name in set(services) | set(reviewed["services"])
+        if canonical(services.get(name)) != canonical(reviewed["services"].get(name))
     )
-    return [f"invoice drafting profile differs from the reviewed one (services: {differs or 'none; other sections'})"]
+    return [f"{label} profile differs from the reviewed one (services: {differs or 'none; other sections'})"]
+
+
+def drafting_errors(drafting):
+    return profile_errors("invoice drafting", DRAFTING_PROFILE, drafting)
+
+
+def answers_errors(answers):
+    return profile_errors("local answers", ANSWERS_PROFILE, answers)
 
 
 def scan_errors(name, document):
-    """Rules for every Compose file: only the drafting profile may touch the relay or the model networks."""
+    """Rules for every Compose file: only a reviewed profile file may touch its relay or model networks."""
     errors = []
     if "include" in document:
         errors.append(f"{name}: include is not allowed")
-    drafting = name == "invoice-drafts.override.yml"
-    if not drafting and MODEL_NETWORKS & set(document.get("networks") or {}):
-        errors.append(f"{name}: only the drafting profile may declare the model networks")
+    profile = name in PROFILES
+    if not profile and MODEL_NETWORKS & set(document.get("networks") or {}):
+        errors.append(f"{name}: only a reviewed model profile may declare the model networks")
     for service, config in (document.get("services") or {}).items():
         config = config or {}
         if "extends" in config:
             errors.append(f"{name}: {service} must not use extends")
-        if drafting:
+        if profile:
             continue
-        if service == "invoice_model_relay":
-            errors.append(f"{name}: only the drafting profile may define the relay")
+        if service in RELAYS:
+            errors.append(f"{name}: only a reviewed model profile may define a relay")
         if MODEL_NETWORKS & set(config.get("networks") or []):
             errors.append(f"{name}: {service} must not join a model network")
         if config.get("network_mode") not in (None, "none", "service:api"):
@@ -252,8 +298,10 @@ def check(root: Path = ROOT) -> list[str]:
         errors.append("Proxy app network must use the isolated reviewed subnet")
     drafting = load_rules((root / "infra/core/invoice-drafts.override.yml").read_text())
     errors.extend(drafting_errors(drafting))
+    answers = load_rules((root / "infra/core/answers-local.override.yml").read_text())
+    errors.extend(answers_errors(answers))
     for path in sorted((root / "infra/core").glob("*.y*ml")):
-        strict = path.name in ("compose.yml", "invoice-drafts.override.yml")
+        strict = path.name in ("compose.yml", *PROFILES)
         loader = load_rules if strict else load_compose
         errors.extend(scan_errors(path.name, loader(path.read_text())))
     # Scan only source-controlled candidates; runtime environments are intentionally excluded.

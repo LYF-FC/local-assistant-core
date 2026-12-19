@@ -1,0 +1,96 @@
+# Spec 116: opt-in local Qwen4 cited answers in the family Docker stack
+
+Family alpha, S4 follow-up to [spec 115](../115-bounded-document-passage-retrieval/spec.md) (Gate 2, CORE-10 / DOC-02). Synthetic data only. This document claims no gate acceptance, no model-quality result and no status change. Nothing here is activated: every new switch defaults off.
+
+## Source of this contract
+
+The slice brief is task `t_e5e8c46b`, released by A1 under standing delegation at base `74df659` (the Spec 114 merge, PR #158, on top of the Spec 115 merge, PR #157). It is not an owner decision. It read, and this spec follows, in this order: the constitution and `AGENTS.md`, spec 115 (its "Local-model configuration" section and open questions), the A2 family Docker connection proposal (`A2-FAMILY-DOCKER-CONNECTION.md`, its option B), the A2 trial plan, the A4 review of run 887 and the A5 `S4-validation-plan.md`.
+
+The A5 plan is a dry-run document with placeholder fixtures. Parts of it do not match this code (an empty result as HTTP 204, an unauthenticated query as 403, `synthetic_answer_model` as the Qwen4 service on port 9000, a "relay-answer" container that must not exist). The A1 reconciliation of spec 115 already corrected the fixture point, and this spec follows the code and the spec 115 status contract (`no_sources` with HTTP 200, 401/403 for an unauthenticated or unauthorised caller). The plan's case list is kept as categories: accent-folded FR/ES/EN ranking, no-match, account denial, stale or revoked source, exact quotations, selector abstention or failure, and a synthetic local-model run.
+
+## The problem
+
+At `74df659` the answer transport can reach a host model only from a host-direct API (A2 trial plan, D1). In the production-like Compose stack the `api` service sits on two internal networks and has no route to the host (spec 115, "Can the existing answer transport reach local inference in Compose? No."). Run 887 on the Mini also showed that, with the transport as it stands, every answers call is cold (`keep_alive` 0) and each non-manifest call is cut at 4 seconds; all five language cases ended `unavailable` at 4.28 to 4.48 seconds (A4 review). So the Docker path needs a connection and an honest answer to the latency question before a family trial can show a cited answer.
+
+## What changes (code, default off)
+
+1. **`answer_model_relay`** (`backend/app/answer_model_relay.py`, `infra/core/answers-local.override.yml`, profile `answers-local`): a sibling of the spec 082 invoice relay that shares nothing with it. Own listening name `answer-model-relay`, own internal network `answer_model`, own host-facing network `answer_model_host`, own switch, pin, options and one-slot generation semaphore, own server banner and log prefix. It publishes no port, has a read-only root, drops all capabilities, sets `no-new-privileges`, 32 pids and 128 MiB, and takes no upstream address from a caller (fixed `http://host.docker.internal:11434`).
+   - Allowed: `GET /api/tags` (answered with only the pinned model's entry; the pinned manifest is verified first) and `POST /api/chat` whose body, after parsing, equals exactly the request `local_answer_transport.chat_payload()` builds for the `answers` task from the question, language and sources it contains. Everything else is refused before the host.
+   - Bounds: request at most 32,768 bytes, response at most 32,768 bytes, question 2 to 500 characters, language `en`, `fr` or `es`, one to eight sources with exactly the four keys, the sources at most 8,192 bytes together, one generation at a time (a second is refused with 503, not queued), and the options' deadline as wall clock.
+   - Pin: it will not start unless `BUTLER_DOCUMENT_ANSWERS_ENABLED` is exactly `true`, the model tag matches `qwen4:` plus a plain tag suffix, and the digest is 64 lowercase hex. The tag is the owner's Qwen4 family only; any other family is refused at start. The pin itself is not baked in: the operator supplies it, and the manifest check before and after the call refuses a different digest.
+2. **Transport** (`local_answer_transport.py`): a second relay constant `ANSWER_RELAY_URL`; each task may address only its own relay (`RELAYS`); the invoice relay is unchanged and still invoice-only. The options validator became `task_trial(task, ...)` with the maxima per task; `invoice_trial` keeps its exact behaviour and `answer_trial` is new.
+3. **Answers-only options** (default unset; each is parsed by the same strict parser as the invoice options, but they are separate settings with their own names and their own bounds, not a copy of the invoice settings and not a general model profile):
+   - `BUTLER_DOCUMENT_ANSWER_THINK`: only `false` (answer only, reasoning off). Unset sends nothing.
+   - `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS`: 12 to 30 (the invoice maximum is 45; a prepared answer lives 60 seconds, which must also cover validation and the release audit).
+   - `BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS`: 0 to 1800. This is host-memory residency of a roughly 22 GB model; it is off by default and is the owner's decision (open question 3).
+   - `BUTLER_DOCUMENT_ANSWER_URL`: the relay address (`http://answer-model-relay:11434`, accepted nowhere else) or a local runtime address; blank means the existing `BUTLER_OLLAMA_URL`. The existing `BUTLER_OLLAMA_URL` and the invoice URL setting both still reject the relay address.
+   - When any option is set the adapter validates the trio, passes it to the child as `trial`, and the one `/api/chat` call may use the remaining deadline; manifest calls keep `min(4, remaining)`. When none is set the child receives byte-identical input as before, every call keeps 4 seconds, and `chat_payload` is unchanged. The tuple is part of the prepared configuration, so changing an option between preparation and dispatch returns the existing `409 answers.preparation_changed`.
+4. **Repository policy** (`scripts/check_repository.py`, `test_repository_compose_tags.py`): the committed `answers-local.override.yml` is pinned value for value like the drafting profile; only a reviewed profile file may define a relay or declare a model network; no other file may join either profile's networks or relay. The policy edit is part of what needs review (open question 1).
+5. **Recorded harness for A5** (`scripts/answers-local-trial.sh`, `scripts/answers-local-trial.py`, `frontend/e2e/answers-local-qwen.spec.ts`): see "Harness".
+
+Unchanged: the answer route, request and response contract, statuses, scopes, `documents.visible`, active and reviewed fences, byte budgets, ranking, `validate_selection`, quotation rebuilding, selector schema (at most five passages), audit contents, the invoice relay, invoice drafting and every migration and grant.
+
+## Latency, `think` and residency: what is and is not known
+
+Read from the durable receipts; **nothing was measured by this slice's author** (no Docker and no loaded model on the machine where this was written).
+
+| Evidence | What it shows |
+|---|---|
+| Spec 113 host trial (invoice route, head `bcabe575`) | pinned `qwen4:35b-a3b-q4_K_M`, cold 5.034 s, warm 3.003 s, 21,985,901,935 bytes in VRAM |
+| Run 887 (A4 review) | five language cases `unavailable` at 4.28 to 4.48 s: the 4 s per-call cap on a non-streamed generation; the wrong-digest case was refused in 0.267 s and the no-match case made no model call |
+| Think probe (Mini, 4 requests per mode, cap 4 s) | `think:false`: 4 of 4 completed, 3.124 to 3.507 s, 24 to 26 generated tokens; `think` unset: 1 of 4 completed, 3 timeouts at the cap |
+
+Findings. (a) With `think` unset the generation overruns the 4 second cap about three times in four; `think:false` fits under 4 s warm in that probe, but only by 0.5 to 0.9 s, and a cold start (about 5 s measured for invoices) does not fit. (b) The probe's own citation check scored 0 expected hits in both modes, so it is **no evidence of answer quality**, for or against `think:false`. (c) Whether answer-only (`think:false`) lowers quality on the four cases is therefore unmeasured; the harness records it.
+
+Decision made in this slice: provide the three bounded, answers-only, default-off options, so that the trial can run `think:false` with a 30 second deadline and a cold (keep-alive 0) model, which holds quality and local residency fixed (no external or paid model, nothing left resident in host memory by Butler). Warm residency is available (`KEEP_ALIVE_SECONDS`) but is left unset; whether Butler may keep a 22 GB model resident on the family Mini is the owner's decision. The brief's phrase "quality and local residency" is read as: prefer answer quality and keep inference on the local host. If it meant residency of the model in memory, that is open question 3.
+
+A longer deadline makes an interactive question wait up to 30 seconds. The route has no client timeout (the user can abandon; the screen cancels and discards a late answer), so a waiting request is bounded by the deadline and by the 60 second preparation life. Cancelling in the browser aborts only the browser's request: the API process finishes or kills its own bounded child at the deadline, and the relay's generation slot is held until its own deadline, so a following question inside that window can get `unavailable` (503 from the relay). This is stated, not hidden, in the risks.
+
+## Honesty, budget and isolation (all tested at the SQLite or unit level)
+
+- Disabled, unconfigured, wrong digest, manifest drift, deadline, slow or truncated reply, relay refusal, relay 502/503 and a missing relay each give `unavailable` or `invalid_answer` with no partial answer and no sources released as an answer.
+- No-match gives `no_sources` with no model call; budget overflow keeps `413 answers.context_limit`; abstention (`insufficient`, `conflicting`) and malformed or out-of-range citations keep their spec 115 outcomes.
+- Authorisation, scope, review, revision and source-identity fences run before dispatch exactly as in spec 115; the relay cannot widen them because it only forwards what the API already rebuilt and it rebuilds and compares the request itself.
+- Another account: authenticated but wrong scope is 401/403 from the existing authority check (spec 115 and `test_documents_isolation.py`); the harness exercises it live.
+
+## Harness for A5 (written; not run)
+
+`bash scripts/answers-local-trial.sh <head-sha> <absolute-output-dir>` mirrors the spec 113 host trial recipe: clean worktree at the stated head, host holds exactly the pinned tag and digest, the repository's isolated-stack preflight on the base configuration, a check that the answers profile adds only the relay and its two networks, an isolated Compose project (own project name, database `butler_test_ans116`, ports 29950/29954, subnets in `172.29.247.0/24`), synthetic accounts `mvp01-owner` and `mvp01-peer`, then `scripts/answers-local-trial.py`:
+
+1. `seed`: upload and review the corpus (English, French, Spanish, a late-passage French document, a decoy) in `household_shared` and one private document in `member_a_private`.
+2. `ask`: the four cases (`en`, `fr`, `es-unaccented`, `fr-late`: the same questions and corpus as the earlier think probe, kept verbatim), then `unanswerable` (lexically matching, answer absent: expect an abstention), `no-match` (expect `no_sources` and no model call), and the denials (the second account in the owner's private scope, in the shared scope it does not hold, and in its own scope). Each is one JSON line: status, `model_invoked`, wall seconds, sources, whether the decoy was cited, host model residency before and after, `ok` and problems. An `answered` check requires every quotation to equal the stored lines of its range, to come from the expected document, to contain the expected text and to carry `execution_allowed: false`.
+3. `clean`: forget what was created. The stack is removed with its volumes.
+
+The browser specification `frontend/e2e/answers-local-qwen.spec.ts` repeats the cases through the real screen after `seed` and checks the quotation region and the second account's view. **It is not switched on in `scripts/test-containers.sh`**, deliberately: hosted CI has no host Qwen4, so a copy there could only fail or, skipped, look green. It is skipped without `BUTLER_ANSWERS_LOCAL_QWEN_BROWSER_TESTS=1`, and it, the shell script and the live driver were not executed by the author. The driver's logic (grounding checks, denials, leak detection, summary) is covered by `scripts/test_answers_local_trial.py` against a fake API, which proves the judgement, not the stack.
+
+## Database and grants
+
+None. No migration, table, column, index, grant, role or audit event type is added or changed (the options are environment settings; the existing `answers.*` audit events and metadata are unchanged). Nothing awaits owner approval on a database account. What does await owner approval is the **connection topology** (a new internal and a new host-facing Docker network and a relay container, plus the policy edit that lets a second profile file define a relay), the **model pin** and the **residency** setting; see the open questions.
+
+## Test plan and levels
+
+| Level | What | Run by the author |
+|---|---|---|
+| Unit and in-process socket (`test_answer_model_relay.py`) | every allowed call; every other route, method, query and body refused before the host; wrong, remote and duplicate manifests; second generation refused; deadline frees the slot; start refusal without the exact Qwen4 pin or with bad options; no state shared with the invoice relay; each relay addressable only by its own task | yes |
+| Unit (`test_answer_trial_options.py`, `test_invoice_trial_options.py`) | unset equals spec 115; strict parsing and bounds in settings, transport, relay; per-call limits (4 s without options, deadline for the one generation with); kill and slot release; route cases `answered`, `unavailable`, `insufficient`, `invalid_answer`; changed options give 409; invoice maxima do not carry over | yes |
+| Policy (`test_repository_compose_tags.py`, `check_repository.py`) | the profile is pinned value for value; other files cannot reach either relay or network | yes |
+| Existing answer and retrieval suites | unchanged and passing | yes |
+| Harness logic (`scripts/test_answers_local_trial.py`) | judgement of a recording against a fake API | yes |
+| Real stack, real Qwen4, Docker, browser, real PostgreSQL | the harness above | **no** (no Docker or model here; A5 runs it) |
+
+## Clarifications
+
+1. *Why not the options as invoice settings?* The brief forbids copying invoice-only settings into a general profile. Answers have their own names, their own maxima (30 s, not 45) and their own switch; the strict parser is shared code, not shared settings.
+2. *Why a request limit of 32,768 and not the 16,384 spec 115 proposed?* The transport accepts 16,384 bytes of input, but the relay sees that content nested inside another JSON string, which can be larger for text with quotes or newlines. Refusing a legitimate request would look like a model outage. The content is still bounded to 8,192 bytes of sources and 500 characters of question.
+3. *Why must the tag start with `qwen4:`?* The brief permits only the owner's Qwen4 pin. The digest check remains the identity check; the prefix stops the relay from ever being started for another family.
+4. *Why does the dispatch response not carry `retrieval`?* Unchanged from spec 115: `retrieval` is in the preparation response only, and the one-call route returns the dispatch response. Not changed here (A4 noted the ambiguity; it is a spec 115 matter).
+5. *Why no keep-alive in the recorded pass?* Residency of the model in host memory is a separate owner decision. The pass runs cold so its numbers are the worst honest case, and A5 may add a second pass with a warm profile.
+
+## Open questions (the owner has not answered any)
+
+1. Is a dedicated `answer_model_relay` (a second host-facing container beside the invoice relay) the accepted connection for the family Docker stack, including the repository-policy allowance for a second profile file?
+2. Which Qwen4 tag and digest are the answer pin, and may answers and invoice drafting use the same host runtime and the same loaded model (they can contend for it; each relay serialises only its own calls)?
+3. May Butler keep the model resident (`KEEP_ALIVE_SECONDS`), and for how long? Does "local residency" in the brief mean data locality only, or memory residency too?
+4. Is a 30 second ceiling on an interactive answer acceptable, or should an answer slower than 12 seconds simply report `unavailable`?
+5. Is `think:false` (answer only) acceptable for quality, once the harness has recorded the four cases? It is unmeasured here.
+6. The spec 115 questions about the candidate cap, the five-passage selector limit and the plural fold remain open.

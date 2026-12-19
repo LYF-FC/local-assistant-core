@@ -1,0 +1,379 @@
+"""Spec 116: opt-in answers-only think/keep-alive/deadline options and the relay address.
+
+Unset options must leave the spec 115 behaviour exactly as it was; set options must be validated,
+aligned across every hop and bounded below the 60 second life of a prepared answer.
+Deterministic and synthetic only. Nothing here contacts an installed model.
+"""
+
+import json
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from app import answer_adapter, local_answer_transport
+from app.config import Settings, settings
+from app.local_answer_transport import ANSWER_RELAY_URL, answer_trial, chat_payload
+
+PASSWORD = "synthetic-password-with-enough-length"
+MODEL, DIGEST = "qwen4:synthetic-q4", "a" * 64
+ENTRY = {"name": MODEL, "digest": DIGEST, "size": 1, "details": {"format": "gguf"}}
+SOURCES = [{"source": 1, "start_line": 2, "end_line": 2, "text": "TOTAL 123.45 EUR"}]
+SELECTION = {"status": "answer", "passages": [{"source": 1, "start_line": 2, "end_line": 2}]}
+REPLY = {
+    "model": MODEL,
+    "done": True,
+    "done_reason": "stop",
+    "message": {"role": "assistant", "content": json.dumps(SELECTION)},
+}
+QUESTION = "What is the total?"
+TRIAL = (False, 0, 30)
+
+
+def profile(monkeypatch, **values):
+    monkeypatch.setattr(settings, "document_answers_enabled", True)
+    monkeypatch.setattr(settings, "document_answer_model", MODEL)
+    monkeypatch.setattr(settings, "document_answer_digest", DIGEST)
+    monkeypatch.setattr(settings, "ollama_url", "http://127.0.0.1:11435")
+    for name in (
+        "document_answer_url",
+        "document_answer_think",
+        "document_answer_keep_alive_seconds",
+        "document_answer_deadline_seconds",
+    ):
+        monkeypatch.setattr(settings, name, values.get(name, "" if name.endswith("url") else None))
+
+
+# --- defaults: spec 115 exactly -----------------------------------------------------------------
+
+
+def test_unset_options_keep_the_spec_115_request_exactly():
+    payload = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES)
+    assert payload["keep_alive"] == 0 and "think" not in payload
+    assert payload == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, (None, None, None))
+    assert payload["options"] == {"temperature": 0, "num_predict": 256, "num_ctx": 16384}
+    assert payload["stream"] is False and "tools" not in payload
+
+
+def test_settings_default_to_unset_and_treat_blank_compose_values_as_unset():
+    unset = Settings(postgres_password=PASSWORD)
+    assert (
+        unset.document_answer_url,
+        unset.document_answer_think,
+        unset.document_answer_keep_alive_seconds,
+        unset.document_answer_deadline_seconds,
+    ) == ("", None, None, None)
+    blank = Settings(
+        postgres_password=PASSWORD,
+        document_answer_url="",
+        document_answer_think="",
+        document_answer_keep_alive_seconds="",
+        document_answer_deadline_seconds=" ",
+    )
+    assert blank.document_answer_think is None and blank.document_answer_deadline_seconds is None
+
+
+def test_the_adapter_configuration_is_unchanged_when_nothing_is_set(monkeypatch):
+    profile(monkeypatch)
+    assert answer_adapter.configuration() == (True, "http://127.0.0.1:11435", MODEL, DIGEST, None)
+
+
+def test_the_relay_address_replaces_the_runtime_address_only_when_set(monkeypatch):
+    profile(monkeypatch, document_answer_url=ANSWER_RELAY_URL)
+    assert answer_adapter.configuration()[1] == ANSWER_RELAY_URL
+    monkeypatch.setattr(settings, "document_answer_url", "")
+    assert answer_adapter.configuration()[1] == "http://127.0.0.1:11435"
+
+
+def test_any_one_option_turns_the_validated_trial_on(monkeypatch):
+    profile(monkeypatch, document_answer_think=False)
+    assert answer_adapter.configuration()[4] == (False, 0, 12)
+    profile(monkeypatch, document_answer_deadline_seconds=30)
+    assert answer_adapter.configuration()[4] == (None, 0, 30)
+    profile(monkeypatch, document_answer_think=False, document_answer_keep_alive_seconds=600)
+    assert answer_adapter.configuration()[4] == (False, 600, 12)
+
+
+# --- invalid configuration ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"document_answer_think": "true"},
+        {"document_answer_think": "maybe"},
+        {"document_answer_think": "0"},
+        {"document_answer_think": True},
+        {"document_answer_keep_alive_seconds": 1801},
+        {"document_answer_keep_alive_seconds": -1},
+        {"document_answer_keep_alive_seconds": "forever"},
+        {"document_answer_keep_alive_seconds": "1e1"},
+        {"document_answer_deadline_seconds": 31},
+        {"document_answer_deadline_seconds": 45},
+        {"document_answer_deadline_seconds": 11},
+        {"document_answer_deadline_seconds": "12.0"},
+        {"document_answer_deadline_seconds": True},
+    ],
+)
+def test_settings_refuse_out_of_bounds_or_lax_options(values):
+    with pytest.raises(ValidationError):
+        Settings(postgres_password=PASSWORD, **values)
+
+
+def test_settings_accept_the_bounded_options_from_environment_strings():
+    accepted = Settings(
+        postgres_password=PASSWORD,
+        document_answer_think=" false ",
+        document_answer_keep_alive_seconds="1800",
+        document_answer_deadline_seconds="030",
+    )
+    assert (
+        accepted.document_answer_think,
+        accepted.document_answer_keep_alive_seconds,
+        accepted.document_answer_deadline_seconds,
+    ) == (False, 1800, 30)
+
+
+def test_answer_and_invoice_options_are_separate_settings():
+    values = Settings(postgres_password=PASSWORD, invoice_draft_deadline_seconds=45)
+    assert values.document_answer_deadline_seconds is None
+    with pytest.raises(ValidationError):  # the invoice maximum is not an answers value
+        Settings(postgres_password=PASSWORD, document_answer_deadline_seconds=45)
+
+
+# --- application, child adapter, transport ------------------------------------------------------
+
+
+class Child:
+    returncode = 0
+    killed = False
+
+    def __init__(self, record, expire=False):
+        self.record, self.expire = record, expire
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def kill(self):
+        self.killed = True
+
+    def communicate(self, input=None, timeout=None):
+        if input is not None:
+            self.record.update(body=json.loads(input), timeout=timeout)
+            if self.expire:
+                raise answer_adapter.subprocess.TimeoutExpired("fixed transport", timeout)
+        outcome = {"status": "unavailable", "invoked": False, "selection": None}
+        return json.dumps(outcome).encode(), None
+
+
+def run_adapter(monkeypatch, expire=False):
+    record = {}
+    child = Child(record, expire)
+    monkeypatch.setattr(answer_adapter.subprocess, "Popen", lambda *a, **k: child)
+    result = answer_adapter.select_passages(QUESTION, "en", [{**SOURCES[0]}])
+    return record, child, result
+
+
+def test_unset_options_send_nothing_new_to_the_child_and_keep_twelve_seconds(monkeypatch):
+    profile(monkeypatch)
+    record, _, _ = run_adapter(monkeypatch)
+    assert record["timeout"] == 12 and "trial" not in record["body"]
+    assert set(record["body"]) == {
+        "endpoint",
+        "model",
+        "digest",
+        "question",
+        "language",
+        "sources",
+        "task",
+    }
+
+
+@pytest.mark.parametrize(
+    ("values", "trial", "limit"),
+    [
+        ({"document_answer_think": False}, (False, 0, 12), 12),
+        ({"document_answer_deadline_seconds": 30}, (None, 0, 30), 30),
+        (
+            {"document_answer_think": False, "document_answer_deadline_seconds": 20},
+            (False, 0, 20),
+            20,
+        ),
+    ],
+)
+def test_the_parent_kill_deadline_follows_the_validated_answer_deadline(
+    monkeypatch, values, trial, limit
+):
+    profile(monkeypatch, document_answer_url=ANSWER_RELAY_URL, **values)
+    record, _, _ = run_adapter(monkeypatch)
+    assert record["timeout"] == limit and record["body"]["trial"] == list(trial)
+    assert record["body"]["task"] == "answers" and record["body"]["endpoint"] == ANSWER_RELAY_URL
+
+
+def test_a_timed_out_call_kills_the_child_and_frees_the_slot_for_the_next_question(monkeypatch):
+    profile(monkeypatch, document_answer_think=False, document_answer_deadline_seconds=30)
+    _, child, result = run_adapter(monkeypatch, expire=True)
+    assert child.killed and result == {"status": "unavailable", "invoked": False, "selection": None}
+    again, other, _ = run_adapter(monkeypatch)
+    assert again["timeout"] == 30 and not other.killed  # the slot was released, not leaked
+
+
+def mock_runtime(monkeypatch, handler):
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        local_answer_transport.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+
+def recording_runtime(monkeypatch):
+    seen = {"reads": {}}
+
+    def handler(request):
+        seen["reads"][request.url.path] = request.extensions["timeout"]["read"]
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [ENTRY]})
+        seen["payload"] = json.loads(request.content)
+        return httpx.Response(200, json=REPLY)
+
+    mock_runtime(monkeypatch, handler)
+    return seen
+
+
+def test_an_answer_without_options_keeps_the_four_second_limit_on_every_call(monkeypatch):
+    seen = recording_runtime(monkeypatch)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers"
+    )
+    assert outcome["status"] == "selected"
+    assert seen["reads"]["/api/tags"] <= 4 and seen["reads"]["/api/chat"] <= 4
+    assert "think" not in seen["payload"] and seen["payload"]["keep_alive"] == 0
+
+
+def test_an_answer_with_options_may_use_the_deadline_for_its_one_generation_only(monkeypatch):
+    seen = recording_runtime(monkeypatch)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=TRIAL
+    )
+    assert outcome["status"] == "selected"
+    assert seen["reads"]["/api/tags"] <= 4, "manifest reads keep their short limit"
+    assert 4 < seen["reads"]["/api/chat"] <= 30
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, TRIAL)
+    assert seen["payload"]["think"] is False and seen["payload"]["keep_alive"] == 0
+
+
+def test_a_slow_generation_is_unavailable_not_an_answer(monkeypatch):
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [ENTRY]})
+        raise httpx.ReadTimeout("generation exceeded its bound", request=request)
+
+    mock_runtime(monkeypatch, handler)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=TRIAL
+    )
+    assert outcome == {"status": "unavailable", "invoked": True, "selection": None}
+
+
+@pytest.mark.parametrize("trial", [(True, 0, 12), (None, 1801, 12), (None, 0, 31), (None, 0, 11)])
+def test_invalid_answer_options_never_reach_a_model(monkeypatch, trial):
+    seen = recording_runtime(monkeypatch)
+    with pytest.raises(ValueError):
+        chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, trial)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=trial
+    )
+    assert outcome == {"status": "unavailable", "invoked": False, "selection": None}
+    assert seen["reads"] == {}
+
+
+def test_the_trial_request_changes_only_the_two_options():
+    default = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES)
+    payload = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, (False, 1800, 30))
+    assert payload["think"] is False and payload["keep_alive"] == 1800
+    assert {k: v for k, v in payload.items() if k not in ("think", "keep_alive")} == {
+        k: v for k, v in default.items() if k not in ("think", "keep_alive")
+    }
+    assert answer_trial(False, 1800, 30) == (False, 1800, 30)
+
+
+# --- the route: options never loosen the fences around it ---------------------------------------
+
+
+def route_profile(monkeypatch, **values):
+    profile(monkeypatch, **values)
+    monkeypatch.setattr(settings, "document_answer_model", "qwen4:synthetic-q4")
+
+
+def test_changed_options_between_preparation_and_dispatch_stop_the_model(auth_client, monkeypatch):
+    from test_approvals import signin
+    from test_document_answers import ask, reviewed
+
+    from app import document_answers
+
+    h = signin(auth_client)
+    reviewed(auth_client, h)
+    route_profile(monkeypatch, document_answer_think=False)
+    original = document_answers.prepare
+
+    def mutate(*args):
+        outcome, plan = original(*args)
+        monkeypatch.setattr(settings, "document_answer_deadline_seconds", 30)
+        return outcome, plan
+
+    monkeypatch.setattr(document_answers, "prepare", mutate)
+    monkeypatch.setattr(
+        answer_adapter, "select_passages", lambda *args: pytest.fail("Changed options dispatched")
+    )
+    assert ask(auth_client, h).status_code == 409
+
+
+@pytest.mark.parametrize("fault", ["answered", "deadline", "abstained", "malformed"])
+def test_answers_with_options_stay_exact_grounded_and_honest(auth_client, monkeypatch, fault):
+    from test_approvals import signin
+    from test_document_answers import ask, reviewed
+
+    h = signin(auth_client)
+    row = reviewed(auth_client, h)
+    route_profile(
+        monkeypatch,
+        document_answer_url=ANSWER_RELAY_URL,
+        document_answer_think=False,
+        document_answer_deadline_seconds=30,
+    )
+    one = {"source": 1, "start_line": 2, "end_line": 2}
+    reply = {
+        "answered": {"status": "answer", "passages": [one]},
+        "abstained": {"status": "insufficient", "passages": []},
+        "malformed": {"status": "answer", "passages": [{**one, "end_line": 99}]},
+    }.get(fault)
+    record = {}
+
+    class Fake(Child):
+        def communicate(self, input=None, timeout=None):
+            record.update(body=json.loads(input), timeout=timeout)
+            if fault == "deadline":
+                raise answer_adapter.subprocess.TimeoutExpired("fixed transport", timeout)
+            outcome = {"status": "selected", "invoked": True, "selection": reply}
+            return b"D\n" + json.dumps(outcome).encode(), None
+
+    monkeypatch.setattr(answer_adapter.subprocess, "Popen", lambda *a, **k: Fake({}))
+    value = ask(auth_client, h).json()
+    assert record["timeout"] == 30 and record["body"]["trial"] == [False, 0, 30]
+    assert [item["source"] for item in record["body"]["sources"]] == [1]
+    expected = {
+        "answered": "answered",
+        "deadline": "unavailable",
+        "abstained": "insufficient",
+        "malformed": "invalid_answer",
+    }[fault]
+    assert value["status"] == expected and value["execution_allowed"] is False
+    if fault == "answered":
+        assert value["passages"][0]["text"] == "TOTAL 123.45"
+        assert value["passages"][0]["document"]["id"] == row["id"]
+    else:
+        assert value["passages"] == []

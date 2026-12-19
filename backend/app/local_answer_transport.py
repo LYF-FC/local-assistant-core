@@ -9,8 +9,10 @@ from urllib.parse import urlsplit
 import httpx
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
-# The one Compose-internal name of the spec 082 relay. Only the invoice task may address it.
+# The Compose-internal names of the two separate relays. Each is addressable by its own task only.
 INVOICE_RELAY_URL = "http://invoice-model-relay:11434"
+ANSWER_RELAY_URL = "http://answer-model-relay:11434"
+RELAYS = {"invoice": INVOICE_RELAY_URL, "answers": ANSWER_RELAY_URL}
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -91,17 +93,26 @@ def pinned_entry(receipt, model, digest):
 
 
 DEFAULT_DEADLINE = 12
-# Spec 113: the invoice task alone may opt into these bounds; unset keeps the spec 082 behaviour.
+# Spec 113: the invoice task may opt into these bounds; unset keeps the spec 082 behaviour.
 MAX_KEEP_ALIVE = 1800
 MAX_DEADLINE = 45
+# Spec 116: the answers task has its own opt-in options and its own, tighter deadline bound. A reply
+# must be validated and returned inside the 60 second life of a prepared answer.
+MAX_ANSWER_KEEP_ALIVE = 1800
+MAX_ANSWER_DEADLINE = 30
+# (maximum keep-alive seconds, maximum deadline seconds) per task. A task not listed has no options.
+TRIAL_BOUNDS = {
+    "invoice": (MAX_KEEP_ALIVE, MAX_DEADLINE),
+    "answers": (MAX_ANSWER_KEEP_ALIVE, MAX_ANSWER_DEADLINE),
+}
 
 
 def invoice_option(kind, raw):
-    """One opt-in invoice option as given by an environment value or a setting, or refusal.
+    """One opt-in option as given by an environment value or a setting, or refusal.
 
     Blank or missing is unset (Compose passes a blank for an unset variable). `think` is exactly
     `false`; seconds are one to four ASCII digits. This is the only parser: the API settings and
-    the relay both use it, so a value accepted by one is accepted by the other.
+    the relays all use it, so a value accepted by one is accepted by the others.
     """
     if isinstance(raw, str):
         raw = raw.strip()
@@ -120,31 +131,50 @@ def invoice_option(kind, raw):
     raise ValueError("Invalid invoice drafting option")
 
 
-def invoice_trial(think=None, keep_alive=None, deadline=None):
-    """Validated invoice-only options as (think, keep_alive seconds, deadline seconds), or refusal.
+def answer_option(kind, raw):
+    """The same exact parser for the answers task, refusing with its own message."""
+    try:
+        return invoice_option(kind, raw)
+    except ValueError:
+        raise ValueError("Invalid document answer option") from None
+
+
+def task_trial(task, think=None, keep_alive=None, deadline=None):
+    """Validated options as (think, keep_alive seconds, deadline seconds) for one task, or refusal.
 
     `think` is unset (None, nothing is sent) or exactly False. Unset keep-alive is 0 (unload
-    afterwards) and an unset deadline is the shared 12 seconds.
+    afterwards) and an unset deadline is the shared 12 seconds. The maxima belong to the task.
     """
+    if task not in TRIAL_BOUNDS:
+        raise ValueError("This task has no options")
+    most_keep_alive, most_deadline = TRIAL_BOUNDS[task]
     keep_alive = 0 if keep_alive is None else keep_alive
     deadline = DEFAULT_DEADLINE if deadline is None else deadline
     if (
         think not in (None, False)
         or type(think) not in (type(None), bool)
         or type(keep_alive) is not int
-        or not 0 <= keep_alive <= MAX_KEEP_ALIVE
+        or not 0 <= keep_alive <= most_keep_alive
         or type(deadline) is not int
-        or not DEFAULT_DEADLINE <= deadline <= MAX_DEADLINE
+        or not DEFAULT_DEADLINE <= deadline <= most_deadline
     ):
-        raise ValueError("Invalid invoice drafting option")
+        raise ValueError("Invalid local model option")
     return think, keep_alive, deadline
+
+
+def invoice_trial(think=None, keep_alive=None, deadline=None):
+    """The spec 113 invoice options (see `task_trial`)."""
+    return task_trial("invoice", think, keep_alive, deadline)
+
+
+def answer_trial(think=None, keep_alive=None, deadline=None):
+    """The spec 116 document answer options (see `task_trial`)."""
+    return task_trial("answers", think, keep_alive, deadline)
 
 
 def chat_payload(model, task, question, language, sources, trial=None):
     """The only generation request Butler sends: no tools, no stream, unload afterwards."""
-    think, keep_alive, _ = invoice_trial(*(trial or ()))
-    if task != "invoice" and trial is not None:
-        raise ValueError("Options are for the invoice task only")
+    think, keep_alive, _ = task_trial(task, *(trial or ()))
     return {
         "model": model,
         "stream": False,
@@ -178,10 +208,10 @@ def select_passages(
 ):
     """Only explicit configuration can reach this local HTTP boundary."""
     outcome = {"status": "unavailable", "invoked": False, "selection": None}
-    if not model or not digest or task not in SCHEMAS or (trial is not None and task != "invoice"):
+    if not model or not digest or task not in SCHEMAS:
         return outcome
     try:
-        seconds = invoice_trial(*(trial or ()))[2]
+        seconds = task_trial(task, *(trial or ()))[2]
     except (TypeError, ValueError):
         return outcome
     deadline = time.monotonic() + seconds
@@ -190,9 +220,11 @@ def select_passages(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError("Deadline")
-        # An invoice draft is a cold start every time (keep_alive 0) and the reply is not streamed,
-        # so its one generation call may use what is left of the overall deadline.
-        limit = remaining if task == "invoice" and path == "/api/chat" else min(4, remaining)
+        # The reply is not streamed and a cold start can take several seconds. An invoice draft, or
+        # an answer whose operator set options, may use what is left of the overall deadline for its
+        # one generation call. An answer without options keeps the 4 second limit on every call.
+        longer = path == "/api/chat" and (task == "invoice" or trial is not None)
+        limit = remaining if longer else min(4, remaining)
         with client.stream(method, endpoint + path, json=payload, timeout=limit) as response:
             if (
                 response.status_code != 200
@@ -259,7 +291,7 @@ def main():
             raise ValueError("Input limit")
         body = strict_json(raw.decode("utf-8", errors="strict"))
         endpoint = urlsplit(body["endpoint"])
-        relayed = body.get("task") == "invoice" and body["endpoint"] == INVOICE_RELAY_URL
+        relayed = RELAYS.get(body.get("task", "answers")) == body["endpoint"]
         if (
             endpoint.scheme != "http"
             or not (relayed or endpoint.hostname in LOCAL_HOSTS)
@@ -280,9 +312,9 @@ def main():
 
         trial = body.get("trial")
         if trial is not None:
-            if body.get("task") != "invoice" or not isinstance(trial, list) or len(trial) != 3:
-                raise ValueError("Options are for the invoice task only")
-            invoice_trial(*trial)
+            if not isinstance(trial, list) or len(trial) != 3:
+                raise ValueError("Invalid local model option")
+            task_trial(body.get("task", "answers"), *trial)
         outcome = select_passages(
             body["question"],
             body["language"],

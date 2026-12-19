@@ -178,13 +178,17 @@ def test_settings_accept_the_bounded_trial_from_environment_strings():
     ) == TRIAL
 
 
-def test_options_are_for_the_invoice_task_only():
+def test_the_invoice_maxima_do_not_carry_over_to_document_answers():
+    # Spec 116 gave answers their own options and their own tighter bounds; the invoice trial's
+    # 45 second deadline is refused for answers at every hop, and answers cannot gain it.
     with pytest.raises(ValueError):
         chat_payload(MODEL, "answers", "q", "en", SOURCES, TRIAL)
     outcome = local_answer_transport.select_passages(
         "q", "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=TRIAL
     )
     assert outcome == {"status": "unavailable", "invoked": False, "selection": None}
+    with pytest.raises(ValueError):
+        local_answer_transport.task_trial("other", False, 0, 12)
 
 
 # --- request shape ------------------------------------------------------------------------------
@@ -276,7 +280,10 @@ def test_the_child_passes_a_valid_trial_and_refuses_any_other(monkeypatch):
     assert child_main(monkeypatch)[0][-1] is None
     for trial in ([True, 0, 12], [False, 1801, 12], [False, 0, 46], [False, 0], "x", {}):
         assert child_main(monkeypatch, trial=trial) == []
-    assert child_main(monkeypatch, trial=[False, 0, 12], task="answers") == []
+    # The same trial under the answers task is judged by the answers bounds, never the invoice ones.
+    answers = {"endpoint": "http://127.0.0.1:11434", "task": "answers"}
+    assert child_main(monkeypatch, trial=[False, 0, 30], **answers)[0][-1] == (False, 0, 30)
+    assert child_main(monkeypatch, trial=[False, 0, 45], **answers) == []
 
 
 def mock_runtime(monkeypatch, handler):

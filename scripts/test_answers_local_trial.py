@@ -1,0 +1,111 @@
+"""Logic tests for scripts/answers-local-trial.py with a fake API; no network, model, Docker or data.
+
+They prove the driver judges a recording correctly (exact quotation, expected document, denials, no
+leak); they say nothing about the real stack, which only an actual run can show.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("trial", HERE / "answers-local-trial.py")
+trial = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(trial)
+
+
+class FakeApi:
+    """Answers like the route would for the synthetic corpus; `fault` bends one behaviour."""
+
+    fault = None
+
+    def __init__(self, origin, ca):
+        self.slug = None
+
+    def login(self, slug, password):
+        self.slug = slug
+
+    def call(self, path, body):
+        if path == "/api/v1/documents/query":
+            return 200, {"items": [
+                {"title": title, "id": f"id-{key}", "revision": 1}
+                for key, title in trial.TITLES.items()
+            ]}
+        assert path == trial.ROUTE, path
+        if self.slug == trial.PEER:
+            if body["scope"] in (trial.PRIVATE, trial.SHARED):
+                return 403, ({"detail": "SECRET-MARKER-QZ"} if self.fault == "leak" else {})
+            return 200, {"status": "no_sources", "model_invoked": False, "passages": []}
+        question = body["question"]
+        for case, _, wanted, key, needle in trial.CASES:
+            if question == wanted:
+                text = trial.CORPUS[key]
+                lines = text.split("\n")
+                at = next(i for i, line in enumerate(lines, 1) if needle in line)
+                quote = lines[at - 1] if self.fault != "invented" else "invented quotation " + needle
+                document = f"id-{'decoy' if self.fault == 'decoy' and case == 'en' else key}"
+                return 200, {
+                    "status": "answered", "model_invoked": True, "execution_allowed": False,
+                    "sources": [{}],
+                    "passages": [{"document": {"id": document, "sha256": "x"}, "start_line": at, "end_line": at, "text": quote}],
+                }
+        if question == trial.UNANSWERABLE[2]:
+            return 200, {"status": "answered" if self.fault == "overanswer" else "insufficient", "model_invoked": True, "passages": []}
+        return 200, {"status": "no_sources", "model_invoked": self.fault == "nomatch-model", "passages": []}
+
+
+class DriverTests(unittest.TestCase):
+    def run_pass(self, fault=None):
+        FakeApi.fault = fault
+        trial.load_session = lambda: FakeApi
+        trial.residency = lambda model: None
+        os.environ.update(BUTLER_MVP01_OWNER_PASSWORD="x", BUTLER_MVP01_PEER_PASSWORD="y")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "out.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                failures = trial.run("https://localhost:1", "ca", str(path))
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+        return failures, rows
+
+    def test_a_faithful_recording_passes_every_case(self):
+        failures, rows = self.run_pass()
+        self.assertEqual(failures, 0)
+        self.assertEqual(
+            [row["case"] for row in rows],
+            ["en", "fr", "es-unaccented", "fr-late", "unanswerable", "no-match",
+             "cross-account-private", "cross-account-shared", "other-own-scope", "summary"],
+        )
+        self.assertTrue(all(row.get("ok", True) for row in rows))
+
+    def test_each_defect_is_recorded_as_a_failure_not_hidden(self):
+        for fault in ("invented", "decoy", "overanswer", "nomatch-model", "leak"):
+            with self.subTest(fault):
+                failures, rows = self.run_pass(fault)
+                self.assertGreater(failures, 0)
+                self.assertEqual(rows[-1], {"case": "summary", "kind": "summary", "failures": failures})
+
+    def test_grounding_requires_the_exact_stored_lines_of_the_expected_document(self):
+        text = "a\nTOTAL 1\nb"
+        answer = {"status": "answered", "model_invoked": True, "execution_allowed": False,
+                  "passages": [{"document": {"id": "d", "sha256": "x"}, "start_line": 2, "end_line": 2, "text": "TOTAL 1"}]}
+        self.assertEqual(trial.grounding_problems(answer, "d", "TOTAL 1", text), [])
+        self.assertTrue(trial.grounding_problems({**answer, "status": "unavailable"}, "d", "TOTAL 1", text))
+        self.assertTrue(trial.grounding_problems(answer, "other", "TOTAL 1", text))
+        self.assertTrue(trial.grounding_problems(answer, "d", "TOTAL 2", text))
+        bent = {**answer, "passages": [{**answer["passages"][0], "text": "TOTAL 1 and more"}]}
+        self.assertTrue(trial.grounding_problems(bent, "d", "TOTAL 1", text))
+        self.assertTrue(trial.grounding_problems({**answer, "execution_allowed": True}, "d", "TOTAL 1", text))
+
+    def test_the_four_cases_are_the_earlier_probe_questions_and_the_corpus_is_synthetic(self):
+        self.assertEqual([case[0] for case in trial.CASES], ["en", "fr", "es-unaccented", "fr-late"])
+        self.assertTrue(all("synthetic" in text.lower() or "synthétique" in text.lower() or "sintética" in text.lower()
+                            for key, text in trial.CORPUS.items() if key != "decoy"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,6 +26,12 @@ No weights, license, model architecture or hardware profile is selected here. Be
 
 The [chat schema](https://docs.ollama.com/api/chat) and [local manifest interface](https://docs.ollama.com/api/tags) are isolated behind a replaceable adapter. `infra/core/answers-synthetic.override.yml` starts only a simulated service on the disposable API's loopback namespace, with no model weights, database credentials or access to an existing host model. Base configuration never starts it. Do not apply this fixture overlay to a private deployment.
 
+## Opt-in local Qwen4 path in the family Docker stack (spec 116)
+
+Default off. In Compose the API has no route to the host, so [spec 116](../specs/116-local-qwen4-cited-answers-relay/spec.md) adds a separate `answer_model_relay` (`infra/core/answers-local.override.yml`, `--profile answers-local`), a sibling of the invoice relay that shares nothing with it; the API stays internal-only. The relay forwards only `GET /api/tags` and a `POST /api/chat` whose body equals the request the transport builds for the answers task, for one pinned model whose tag must start with `qwen4:` and whose exact digest is checked before and after the call; it refuses everything else, one generation at a time. `BUTLER_DOCUMENT_ANSWER_URL` accepts only that relay address or a local runtime address; blank keeps `BUTLER_OLLAMA_URL`.
+
+Three optional answers-only options exist, each unset by default (unset keeps the behaviour above exactly): `BUTLER_DOCUMENT_ANSWER_THINK` (only `false`: reasoning off, answer only), `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS` (12 to 30) and `BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS` (0 to 1800, host-memory residency; an owner decision). When any is set, the one generation call may use the remaining deadline instead of 4 seconds (the manifest reads keep 4 seconds) and the parent kill deadline follows the setting. A deadline above 30 seconds would not fit the 60-second life of a prepared answer. The owner's measured Qwen4 latency and residency are recorded in the spec; a slow, failed or abandoned generation is `unavailable`, never a partial answer.
+
 ## Recovery and verification
 
 No schema change, content duplication or answer-history migration is introduced. Existing document/original/history/archive export, managed forgetting and DB-plus-separate-archive restoration remain authoritative. New queries recheck restored current grants, review and source state; restored sessions remain subject to the existing quarantine. Old-backup/key/independent-host acceptance is unchanged.
