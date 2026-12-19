@@ -23,9 +23,10 @@ const names = ["issuer", "invoice_number", "issued_on", "due_on", "total", "curr
 const lines = content.split("\n");
 const candidate = (line: number, value: string) => ({ raw: value, value, issue: null, evidence: { line, quote: lines[line - 1], pages: [1] } });
 const candidates = { issuer: [candidate(1, "Synthetic Rehearsal Vendor")], invoice_number: [candidate(2, "INV-0042")], issued_on: [candidate(3, "2026-11-01")], due_on: [], total: [], currency: [] };
+const alphaRoot = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const suggested = `2026-11-01_synthetic-rehearsal-vendor_inv-0042_${docId}.pdf`;
 
-type Server = { drop: Record<string, boolean>; once: Record<string, number | "network">; stall: Record<string, boolean>; candidates: any; calls: string[]; bodies: Record<string, any>; fail: Record<string, number | "network">; revision: number; reviewRevision: number | null; state: "missing" | "draft" | "reviewed"; decisions: any; plan: any; filing: any; pilot: boolean };
+type Server = { drop: Record<string, boolean>; once: Record<string, number | "network">; stall: Record<string, boolean>; candidates: any; calls: string[]; bodies: Record<string, any>; fail: Record<string, number | "network">; revision: number; reviewRevision: number | null; state: "missing" | "draft" | "reviewed"; decisions: any; plan: any; filing: any; pilot: boolean; alpha?: boolean };
 async function serve(page: Page, options: Partial<Server> = {}, reviewed = true): Promise<Server> {
   const s: Server = { drop: {}, once: {}, stall: {}, candidates, calls: [], bodies: {}, fail: {}, revision: 1, reviewRevision: null, state: "missing", decisions: null, plan: null, filing: null, pilot: true, ...options };
   const row = () => doc({ id: docId, revision: s.revision, owner_id: me, title: "Synthetic invoice", filename: "invoice.pdf", reviewed: reviewed || s.revision > 1, sha256: sha, byte_size: bytes.length, content_text: content, line_count: lines.length, text_origin: "pdf_text", text_sha256: textSha, extraction: { engine: "poppler-text-v1", version: "25.03.0", status: "ready", pages: 1, page_spans: [{ page: 1, start_line: 1, end_line: lines.length }], empty_pages: [] } });
@@ -53,7 +54,7 @@ async function serve(page: Page, options: Partial<Server> = {}, reviewed = true)
     if (name === "invoices/review") { s.state = "reviewed"; s.reviewRevision! += 1; s.plan = null; s.decisions = Object.fromEntries(names.map(f => { const d = body.decisions[f]; return [f, { state: d.state, value: d.value, note: d.note, evidence: d.line === null ? null : { line: d.line, quote: lines[d.line - 1], pages: [1] } }]; })); return reply(receipt()); }
     if (name === "invoices/plan") { s.reviewRevision! += 1; const folder = body.folder ?? "invoices/2026/synthetic-rehearsal-vendor", filename = body.filename ?? suggested; s.plan = { schema_version: 1, policy: "invoice-filing-v1", state: "proposed", source_revision: s.revision, source_sha256: sha, based_on_review_revision: s.reviewRevision! - 1, manual: !!body.folder, folder, filename, relative_path: `${folder}/${filename}`, execution_authorized: false, approved_revision: null }; return reply(receipt()); }
     if (name === "invoices/approve_plan") { s.reviewRevision! += 1; s.plan = { ...s.plan, state: "approved", approved_revision: s.reviewRevision }; return reply(receipt()); }
-    if (name === "filing/query") return route.fulfill({ json: { schema_version: 1, checked_at: stamp, owner_id: me, scope: row().scope, state: "all", items: s.filing ? [s.filing] : [], next_cursor: null, notice: "Each record names its destination.", ...(s.pilot ? { local_folder_available: true } : {}) } });
+    if (name === "filing/query") return route.fulfill({ json: { schema_version: 1, checked_at: stamp, owner_id: me, scope: row().scope, state: "all", items: s.filing ? [s.filing] : [], next_cursor: null, notice: "Each record names its destination.", ...(s.pilot ? { local_folder_available: true } : {}), ...(s.pilot && s.alpha ? { local_folder_alpha: { root_id: alphaRoot } } : {}) } });
     if (name === "filing/request") { s.filing = filing(s, body.destination ?? "synthetic", "pending", null, 0); return reply({ schema_version: 1, replayed: false, filing: s.filing }, 201); }
     return route.fulfill({ status: 404, json: { detail: "Unexpected request" } });
   });
@@ -86,6 +87,7 @@ test("the folder request names the file and folder, and each outcome has its own
   const folder = panel.getByRole("group", { name: "Write one synthetic test PDF into the pilot folder" });
   await expect(folder).toContainText("invoice.pdf"); await expect(folder).toContainText(pilotPath);
   await expect(folder).not.toContainText("synthetic metadata simulation");
+  await expect(panel.getByRole("group", { name: "File this exact reviewed PDF (family alpha)" })).toHaveCount(0); // no alpha root named: no consent offered
   await folder.getByRole("checkbox").nth(0).check(); await folder.getByRole("checkbox").nth(1).check();
   expect(count(s, "filing/request")).toBe(0);
   await folder.getByRole("button", { name: "Write synthetic PDF to pilot folder", exact: true }).click();
@@ -112,6 +114,42 @@ test("the folder request names the file and folder, and each outcome has its own
   await expect(receipt).toContainText("Filed in the synthetic metadata destination");
   await expect(receipt).toContainText("No file was written");
   await expect(receipt).not.toContainText(/pilot folder/i);
+});
+
+// Spec 114: the separate exact consent for an unlisted hash, offered only when the server names the family-alpha root.
+// The mocked API shows what the page sends; the real filing of an unlisted PDF is proved by backend tests, not here.
+test("family alpha offers a separate exact consent that sends the reviewed record and leaves the pilot request alone", async ({ page }) => {
+  const s = await serve(page, { ...approvedState(), alpha: true });
+  await open(page);
+  await page.getByRole("button", { name: "Load invoice review", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Synthetic filing execution", exact: true });
+  const alpha = panel.getByRole("group", { name: "File this exact reviewed PDF (family alpha)" });
+  await expect(alpha).toContainText(alphaRoot); await expect(alpha).toContainText(sha);
+  await expect(alpha).toContainText(`${bytes.length} bytes`); await expect(alpha).toContainText(`invoices/2026/synthetic-rehearsal-vendor/${suggested}`);
+  const send = alpha.getByRole("button", { name: "File this exact reviewed PDF", exact: true });
+  await expect(send).toBeDisabled();
+  await alpha.getByRole("checkbox").nth(0).check(); await expect(send).toBeDisabled();
+  await alpha.getByRole("checkbox").nth(1).check();
+  // The pilot offer is its own action and its checkboxes do not consent for the alpha.
+  await expect(folderGroup(page)).toBeVisible();
+  expect(count(s, "filing/request")).toBe(0);
+  await send.click();
+  await expect(panel.getByRole("status", { name: /^Filing receipt/ })).toBeFocused();
+  expect(count(s, "filing/request")).toBe(1);
+  expect(s.bodies["filing/request"]).toEqual({ scope: "member_a_private", document_id: docId, expected_document_revision: 1, expected_review_revision: 4,
+    destination: "local_folder", acknowledge_local_folder: true, acknowledge_exact_plan: true,
+    alpha_consent: { acknowledge_exact_pdf: true, source_sha256: sha, source_byte_size: bytes.length, relative_path: `invoices/2026/synthetic-rehearsal-vendor/${suggested}`, folder_root_id: alphaRoot } });
+});
+
+test("the pilot request carries no alpha consent", async ({ page }) => {
+  const s = await serve(page, { ...approvedState(), alpha: true });
+  await open(page);
+  await page.getByRole("button", { name: "Load invoice review", exact: true }).click();
+  const folder = folderGroup(page);
+  await folder.getByRole("checkbox").nth(0).check(); await folder.getByRole("checkbox").nth(1).check();
+  await folder.getByRole("button", { name: "Write synthetic PDF to pilot folder", exact: true }).click();
+  await expect(page.getByRole("status", { name: /^Filing receipt/ })).toBeFocused();
+  expect(s.bodies["filing/request"].alpha_consent).toBeUndefined();
 });
 
 test("without an advertised pilot folder only the simulation is offered", async ({ page }) => {

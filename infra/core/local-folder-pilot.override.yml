@@ -24,6 +24,8 @@ services:
     environment:
       BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:-}
       BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:-}
+      # Spec 114: empty or `pilot` (default) or `family_alpha`; any other value closes the folder.
+      BUTLER_FILING_FOLDER_MODE: ${BUTLER_FILING_FOLDER_MODE:-}
   filing_folder_init:
     profiles: [folder-init]
     build:
@@ -103,7 +105,9 @@ services:
       BUTLER_AUTH_ORIGIN: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}
       BUTLER_FILING_FOLDER_ROOT: /var/lib/butler-filing-folder
       BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:?BUTLER_FILING_FOLDER_ROOT_ID is required}
-      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:?BUTLER_FILING_FOLDER_ALLOWED_SHA256 is required}
+      # May be empty in `family_alpha` mode (spec 114); a pilot install still lists its fixture hashes.
+      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:-}
+      BUTLER_FILING_FOLDER_MODE: ${BUTLER_FILING_FOLDER_MODE:-}
     volumes:
       # Long syntax on purpose: a missing host directory is refused, never created by Docker.
       - type: bind

@@ -153,10 +153,43 @@ the attachments; the stored original of an imported document is the attachment i
 | `invoice-pdf-offline.eml` | `invoice-MVP01-2026-005.pdf` | 812 | `f533d64f5346aa38fbc05e0e261f38372342539328699bec2258ff48de92eefc` |
 | `invoice-scan.eml` | `scan-MVP01-2026-004.pdf` | 15955 | `fe045a9680bcf21a46d3fed64f5cea95d399c21112c22f89194a14c3e6bb735d` |
 
+## Family-alpha mode (spec 114): an exact reviewed PDF without a listed hash
+
+Default **off**. `BUTLER_FILING_FOLDER_MODE` is empty or `pilot` (everything above, unchanged) or `family_alpha`. Any other
+value (a typo, `true`, a different case) is ambiguous: the folder is not offered, no folder request is taken and queued
+folder work is withdrawn before any write. It is still development and test only, on the same dedicated marked root, with
+synthetic documents only. Setting it needs migration `0054_filing_alpha_consent`, which the owner approved on 18 December 2026
+(`DECISIONS.md`, `specs/114-family-alpha-filing-without-prelisted-hashes/spec.md`). The approval covers the migration only: it
+does not activate the mode, a private deployment or acceptance, and nothing here activates it.
+
+In `family_alpha` mode a request may carry a separate, one-time consent next to the two acknowledgements:
+
+```json
+{"alpha_consent": {"acknowledge_exact_pdf": true, "source_sha256": "<64 hex>", "source_byte_size": 204800,
+                    "relative_path": "<the approved plan's path>", "folder_root_id": "<the activated root's id>"}}
+```
+
+Together with the exact document revision and approved plan revision the request already names, the session's owner and
+scope, it binds one reviewed PDF revision, its original bytes and digest, one plan and path and one root. Every value
+must equal the current record (`filing.consent_mismatch`, 409, otherwise); without it an unlisted hash is refused
+(`filing.alpha_consent_required`), and in `pilot` mode the consent is refused (`filing.alpha_not_enabled`). The request
+stores a digest of the consent. The worker recomputes it at the claim and again at the publication, under the same locks
+as every other check, together with the digest and size of the stored bytes.
+
+- A request made without a consent stays a pilot request: it needs its hash on the allowlist in either mode, so a mode
+  change never widens queued work. A queued alpha request is withdrawn (`plan_changed`) when the mode goes back to
+  `pilot` or becomes ambiguous, even if its hash is later listed.
+- Revocation, a later activation and a database restore behave as before: a request is bound to the activation current
+  when it was made and is never revived (`authority_expired`). Asking again needs a re-approved plan and a new consent.
+- The bounds are unchanged: 8 MiB, 64 MiB retained per owner, 12 digital pages. No overwrite, no adoption of a foreign
+  identical file. Forgetting the source scrubs the stored consent digest and keeps the filed copy.
+- To switch the mode off, set it back to `pilot` (or empty) and restart the API and the folder worker.
+
 ## Guarantees and limits
 
 - The exact original bytes of the reviewed source revision are written, only if they are a PDF of at most 8 MiB (128 KiB before spec 112)
-  whose SHA-256 is on the allowlist. Anything else is refused at request time and again at claim time.
+  whose SHA-256 is on the allowlist, or (family-alpha mode only) the request carries its own matching consent.
+  Anything else is refused at request time and again at claim time.
 - A name is created by `link(2)` from an evidence file (`.evidence/<proof>`), never by replace. A taken name is a
   `collision` and is never overwritten. Identical bytes under the name are **not** adopted.
 - Filed is reported only when the exact approved pathname is the same file as the intact evidence, with the exact
@@ -250,3 +283,7 @@ guide, not a result: nothing here is verified or accepted, and owner acceptance 
    the same filing and Finder still contains one export. The exact request control disappears once the receipt is
    known. Automated replay tests exercise the API path. If the receipt is Unknown or unavailable, leave the files in
    place and follow the safe next action shown. Withdraw writes and stop only the disposable project as in Setup step 5.
+
+### Browser consent (family-alpha mode)
+
+When the mode is `family_alpha` and the folder is configured, the filing panel adds a separate fieldset, "File this exact reviewed PDF (family alpha)", next to the pilot one. It shows the destination path and marked root, the reviewed source (name, revision, size, SHA-256) and the approved plan, has its own two checkboxes and sends the `alpha_consent` described above, built from that record. The pilot button never sends it. The page proves nothing about the server: every value is compared again under lock. The query answer carries `local_folder_alpha.root_id` only in this mode. Still synthetic, development/test only, and the browser wording is the engineer's, not the owner's. Migration `0054` is owner-approved; activation of the mode, a private deployment and acceptance are still pending.

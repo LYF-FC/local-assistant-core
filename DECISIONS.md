@@ -549,3 +549,9 @@ The candidate retains the existing 12-page digital PDF and two-page OCR bounds. 
 The owner approved the 45-second invoice drafting deadline and 30-minute model keep-alive for the opt-in family-alpha invoice trial in [PR #156](https://github.com/LYF-FC/local-assistant-core/pull/156). The trial uses explicit thinking-off and the local, digest-pinned Qwen4 model. The default configuration remains disabled and retains its previous behavior when the optional settings are unset. For invoice review, prefer grounded and complete suggestions within the bound, with manual review available on an unavailable, incomplete or timed-out result.
 
 The approval is limited to the family-alpha invoice trial. It does not activate the profile on a real stack or approve broader model deployment, cited-answer wiring, model selection, or family-alpha acceptance.
+
+## Family alpha filing consent migration — Spec 114, migration 0054 approved
+
+The owner explicitly approved migration `0054_filing_alpha_consent` for the Spec 114 branch (18 December 2026). It adds the nullable `folder_consent` column to `filing_executions`, the CHECK `ck_filing_consent` and a replacement of the `butler_filing_folder_binding` trigger function, and its downgrade refuses, changing nothing, while any consent value is set. No new grant is made; the runtime role's existing table-level privileges apply.
+
+This decision covers the migration only. It does not activate `family_alpha` (the default stays `pilot`), accept the browser wording, lift the folder destination's development/test guard, authorize any rollout or real destination, or record owner acceptance of the feature. Disposable PostgreSQL evidence and independent review are still required before merge.

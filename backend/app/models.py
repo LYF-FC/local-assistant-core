@@ -645,6 +645,10 @@ class FilingExecution(Base):
             name="ck_filing_epoch",
         ),
         CheckConstraint(
+            "folder_consent IS NULL OR (destination='local_folder' AND length(folder_consent)=64)",
+            name="ck_filing_consent",
+        ),
+        CheckConstraint(
             "(attempts=0 AND authorization_consumed_at IS NULL) OR (attempts>0 AND authorization_consumed_at IS NOT NULL)",
             name="ck_filing_consumed",
         ),
@@ -677,6 +681,8 @@ class FilingExecution(Base):
     destination: Mapped[str] = mapped_column(String(16), nullable=False)
     folder_root_id: Mapped[str | None] = mapped_column(String(36))
     folder_epoch: Mapped[str | None] = mapped_column(String(64))
+    # Spec 114: digest of the family-alpha consent this request was made under; NULL means the pilot guard.
+    folder_consent: Mapped[str | None] = mapped_column(String(64))
     folder_proof: Mapped[str | None] = mapped_column(String(64))
     folder_target: Mapped[str | None] = mapped_column(String(384))
     folder_sha256: Mapped[str | None] = mapped_column(String(64))

@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     filing_folder_root: Path | None = None
     filing_folder_root_id: str | None = None
     filing_folder_allowed_sha256: str = ""
+    # Spec 114: "pilot" (default, the allow-list only) or "family_alpha" (adds the separate consent).
+    # Any other value is ambiguous and closes the folder.
+    filing_folder_mode: str = "pilot"
     filing_folder_label: str = ""
     pdf_socket_directory: Path | None = None
     document_answers_enabled: bool = False
