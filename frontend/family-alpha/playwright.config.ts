@@ -8,7 +8,7 @@ for (const name of ["S117_RUN", "S117_SPKI_LIST", "S117_HOST_ALIAS", "BUTLER_E2E
 if (process.env.BUTLER_BROWSER_TESTS !== "1" || process.env.S117_ENV !== "family_alpha") throw new Error("This case runs only against the disposable family_alpha stack of run.sh");
 const { use, outputDir } = recording("family-alpha-spec117");
 export default defineConfig({
-  testDir: __dirname, testMatch: "family-filing.spec.ts",
+  testDir: ".", testMatch: "family-filing.spec.ts",
   workers: 1, retries: 0, timeout: 420_000, forbidOnly: true, failOnFlakyTests: true, outputDir,
   expect: { timeout: 30_000 },
   reporter: [["line"], ["json", { outputFile: `${process.env.S117_RUN}/report.json` }]],
