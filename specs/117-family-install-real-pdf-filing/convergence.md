@@ -65,6 +65,28 @@ Base and expected head `256b9bad21c04c64b7a34641622b094b8c2eabf1`. Spec section,
 
 **First-run risks.** `--host-resolver-rules=MAP localhost host.docker.internal` and the SPKI pin are untried together in this repository; Docker Desktop file ownership on the bind mount (the folder is chowned to uid 10001; the browser container reads it with `DAC_OVERRIDE`) may need a small fix; the candidate-button names and the "Filed: one synthetic test PDF published in the pilot folder" wording come from the recorded passing Spec 114 case and the unchanged frontend, not from a run at this head; the filing panel still renders the simulation fieldset on `family_alpha` (spec open question 2). Report the exact failing step rather than working around it.
 
+## Follow-up `t_4e7b0ad4`: empty-root bootstrap and portable fixture
+
+Base and expected head `1bb6567220adfb49eab9d183c99d8930f6351796`. Spec section, plan section and tasks T15-T17 were written before the code and checked against each other.
+
+**Implemented.**
+
+- `family_profile.folder_init_environment_ok()` and `folder_destination.initialize()` using it: on `family_alpha` the empty-root init needs exactly mode `family_alpha` and an empty hash list, and no root id; `development`/`test` as before; any other environment refused. `FolderDestination`, API, worker and authority still use the runtime predicate (real, canonical, non-nil root id), so they stay closed until the printed id is in place; the PostgreSQL-bound activation and exact consent are untouched.
+- `run.sh`: `--pdf` required (regular non-symlink `%PDF-` file, 128 KiB to 5 MiB); hash and size measured; no `/Users/...` path, receipt path, hash or size remains; the init workaround is gone; the supported `filing_folder_init` service runs with the documented nil placeholder, which is replaced by the printed id and checked absent before the stack starts. `docs/LOCAL_FOLDER_PILOT.md` step 2 gained a sentence on the family-mode init.
+
+**Tested.**
+
+| Level | What | Result |
+|---|---|---|
+| In-process unit | `backend/tests/test_family_profile.py` (new init cases: predicate truth table with root id absent/empty/nil/real; marking with absent/empty/nil root id; non-empty and missing directory; wrong/empty/mixed-case mode; listed hash; staging; production; nothing written when refused; marked root still unusable at runtime with absent/empty/nil/malformed id, opens with the real id, not recognised under another id; CLI exit 2 when closed) plus `test_folder_destination.py` | 128 passed |
+| Backend suite | `make check`, backend step | 3,389 passed (+26), 51 failed, 652 errors: the failures and errors are the same macOS ones recorded above (`os.O_PATH` and one calendar assertion); ruff lint and format passed. I did not diff the failing test names against the earlier run, only the counts |
+| Policy | `make policy` | passed |
+| Shell syntax | `bash -n run.sh` | **not run** (needed an approval that was not available) |
+| Docker, Compose, browser image, Playwright, PostgreSQL | the whole harness case and the fix through the real `filing_folder_init` container | **not run** here |
+| Hosted CI | `scripts/test-containers.sh` | **not switched on**, same reasons as above; no new browser test was added, the existing disposable case only changed its inputs |
+
+**Remains.** Run T14 on the Mini with `--pdf <synthetic PDF>`; the supported init has not been exercised end to end (the planner's earlier run failed there, this fix has not been re-run). I did not read the planner's console log (outside this worktree, not accessible here). Master, register and generated views, and DECISIONS.md, are updated in the A6 step.
+
 ## What remains
 
 Master, register and generated views, and DECISIONS.md, are updated in the A6 step. A5 or A1 runs `bash scripts/family-alpha-browser/run.sh --destination <fresh empty dir> --expect-head <sha>` on the Mini (task T14, open) and keeps the Movies run folder. A1 runs the real-stack synthetic validation (disposable PostgreSQL under the restricted role, dedicated marked bind mount, binary upload to filing, negative cases); A5 and the independent A4 may add cases. Nothing is published, merged or deployed from this worktree.

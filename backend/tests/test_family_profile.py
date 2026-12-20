@@ -368,3 +368,131 @@ def test_the_other_development_test_features_stay_closed_on_the_family_environme
     monkeypatch.setattr(settings, "document_archive_directory", "/tmp/synthetic-archive")
     with pytest.raises(Exception, match="archive configuration"):
         document_archiving.root()
+
+
+# ------------------------------------------------------------------------- empty-root bootstrap (init)
+NIL = "00000000-0000-0000-0000-000000000000"
+
+
+def family_init_settings(monkeypatch, root=None, mode="family_alpha", listed=""):
+    monkeypatch.setattr(settings, "env", FAMILY)
+    monkeypatch.setattr(settings, "filing_folder_mode", mode)
+    monkeypatch.setattr(settings, "filing_folder_root_id", root)
+    monkeypatch.setattr(settings, "filing_folder_allowed_sha256", listed)
+
+
+@pytest.mark.parametrize(
+    ("env", "mode", "listed", "expected"),
+    [
+        ("development", "pilot", "", True),
+        ("test", "", "", True),
+        ("family_alpha", "family_alpha", "", True),
+        ("family_alpha", "family_alpha", " , ", True),
+        ("family_alpha", "pilot", "", False),
+        ("family_alpha", "", "", False),
+        ("family_alpha", " family_alpha ", "", False),
+        ("family_alpha", "Family_Alpha", "", False),
+        ("family_alpha", "family_alpha", "a" * 64, False),
+        ("staging", "family_alpha", "", False),
+        ("production", "family_alpha", "", False),
+    ],
+)
+def test_the_init_predicate_needs_mode_and_empty_list_but_no_root_id(
+    monkeypatch, env, mode, listed, expected
+):
+    monkeypatch.setattr(settings, "env", env)
+    monkeypatch.setattr(settings, "filing_folder_mode", mode)
+    monkeypatch.setattr(settings, "filing_folder_allowed_sha256", listed)
+    for root in (None, "", NIL, str(uuid4())):  # the root id never changes the init decision
+        monkeypatch.setattr(settings, "filing_folder_root_id", root)
+        assert family_profile.folder_init_environment_ok() is expected
+
+
+@pytest.mark.parametrize("root", [None, "", NIL])
+def test_an_empty_root_can_be_marked_on_family_alpha_without_a_real_root_id(
+    monkeypatch, tmp_path, root
+):
+    family_init_settings(monkeypatch, root)
+    folder = tmp_path / "root"
+    folder.mkdir()
+    root_id = folder_destination.initialize(folder)
+    assert len(root_id) == 36 and root_id != NIL
+    assert (folder / ".evidence").is_dir()
+
+
+def test_marking_still_needs_an_empty_directory_on_family_alpha(monkeypatch, tmp_path):
+    family_init_settings(monkeypatch)
+    busy = tmp_path / "busy"
+    busy.mkdir()
+    (busy / "something").write_text("x")
+    with pytest.raises(folder_destination.FolderError, match="empty"):
+        folder_destination.initialize(busy)
+    assert [p.name for p in busy.iterdir()] == ["something"]
+    with pytest.raises(folder_destination.FolderError):
+        folder_destination.initialize(tmp_path / "missing")
+
+
+@pytest.mark.parametrize(
+    ("mode", "listed"),
+    [("", ""), ("pilot", ""), ("Family_Alpha", ""), ("family_alpha", "a" * 64)],
+)
+def test_init_stays_closed_on_family_alpha_without_the_exact_mode_and_an_empty_list(
+    monkeypatch, tmp_path, mode, listed
+):
+    family_init_settings(monkeypatch, None, mode, listed)
+    folder = tmp_path / "root"
+    folder.mkdir()
+    with pytest.raises(folder_destination.FolderError, match="family installation"):
+        folder_destination.initialize(folder)
+    assert list(folder.iterdir()) == []  # nothing was marked
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+def test_init_stays_closed_outside_development_test_and_family_alpha(monkeypatch, tmp_path, env):
+    family_init_settings(monkeypatch)
+    monkeypatch.setattr(settings, "env", env)
+    folder = tmp_path / "root"
+    folder.mkdir()
+    with pytest.raises(folder_destination.FolderError):
+        folder_destination.initialize(folder)
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.parametrize("root", [None, "", NIL, "not-a-uuid"])
+def test_a_marked_root_is_still_unusable_at_runtime_without_the_real_root_id(
+    monkeypatch, tmp_path, root
+):
+    family_init_settings(monkeypatch)
+    folder = tmp_path / "root"
+    folder.mkdir()
+    real = folder_destination.initialize(folder)
+    family_init_settings(monkeypatch, root)
+    assert not family_profile.folder_environment_ok()
+    assert filing.folder_advertised() is False
+    with pytest.raises(folder_destination.FolderError):
+        folder_destination.FolderDestination(
+            root=folder, root_id=real
+        )  # the guard refuses, not the id
+    with pytest.raises(folder_destination.FolderError):
+        folder_destination.FolderDestination(root=folder)
+    family_init_settings(monkeypatch, real)  # the real id opens it; another well-formed id does not
+    assert folder_destination.FolderDestination(root=folder).root_id == real
+    family_init_settings(monkeypatch, str(uuid4()))
+    with pytest.raises(folder_destination.Unavailable):
+        folder_destination.FolderDestination(root=folder).open_root()
+
+
+def test_the_init_command_marks_on_family_alpha_and_refuses_when_closed(
+    monkeypatch, tmp_path, capsys
+):
+    family_init_settings(monkeypatch)
+    folder = tmp_path / "root"
+    folder.mkdir()
+    folder_destination.main(["init", "--root", str(folder)])
+    assert '"root_id"' in capsys.readouterr().out
+    family_init_settings(monkeypatch, None, "pilot")
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(SystemExit) as stopped:
+        folder_destination.main(["init", "--root", str(other)])
+    assert stopped.value.code == 2 and list(other.iterdir()) == []

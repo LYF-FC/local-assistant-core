@@ -594,8 +594,15 @@ class FolderDestination:
 
 
 def initialize(root):
-    """Mark an empty directory as the pilot root. Returns the new root id; refuses anything else."""
-    guard_environment()
+    """Mark an empty directory as the pilot root. Returns the new root id; refuses anything else.
+
+    On ``family_alpha`` the root id does not exist yet, so only the mode and the empty hash list are required here
+    (``folder_init_environment_ok``); every runtime use of the root still requires its real id.
+    """
+    if not family_profile.folder_init_environment_ok():
+        raise FolderError(
+            "The local-folder pilot exists only in development, test or a configured family installation"
+        )
     root = Path(root)
     if not root.is_absolute() or root.is_symlink() or not root.is_dir():
         raise FolderError("An existing absolute directory is required")

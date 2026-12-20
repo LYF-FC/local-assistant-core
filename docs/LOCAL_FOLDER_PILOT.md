@@ -83,7 +83,9 @@ pilot run --rm --no-deps filing_folder_init
 ```
 
 It marks the empty directory as the pilot root and prints `{"root_id": "..."}` once. Only an empty directory is
-accepted. **Stop here.** Do not run `up`, start the API or a worker, or activate while the temporary value is in place. Edit `.local/folder-pilot/pilot.env` and replace the all-zero
+accepted. On a dedicated family installation (`BUTLER_ENV=family_alpha`) this command needs
+`BUTLER_FILING_FOLDER_MODE=family_alpha` and an empty `BUTLER_FILING_FOLDER_ALLOWED_SHA256`, but not the real root id,
+which it generates; the API, the worker and the authority stay closed until that real id is in the env file. **Stop here.** Do not run `up`, start the API or a worker, or activate while the temporary value is in place. Edit `.local/folder-pilot/pilot.env` and replace the all-zero
 `BUTLER_FILING_FOLDER_ROOT_ID` with the printed id. Continue only when this prints `ready`:
 
 ```bash

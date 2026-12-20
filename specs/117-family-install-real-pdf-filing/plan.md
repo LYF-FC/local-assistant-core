@@ -44,7 +44,14 @@ Decisions:
 - **CA pinned, not installed.** `--ignore-certificate-errors-spki-list` with this run's CA and leaf public keys; verification stays on.
 - **Whole stack is `family_alpha`.** `check_stack.py config` refuses any other environment value, a prelisted hash, a non-runtime role, a forbidden service or an API-side folder mount before anything starts.
 - **Seed through the privileged `migrate` container.** `app.manage.provision` has no environment guard, so no development/test value is needed.
-- **Init workaround stays in the harness.** See the spec finding: the one-off `filing_folder_init` container gets `-e BUTLER_FILING_FOLDER_ROOT_ID=<random non-nil uuid>`; no application or Compose file is edited.
+- **Init workaround (first delivery; removed by `t_4e7b0ad4`).** The one-off `filing_folder_init` container used to get `-e BUTLER_FILING_FOLDER_ROOT_ID=<random non-nil uuid>`. Now the harness runs the supported service unchanged.
+
+## Follow-up `t_4e7b0ad4`: plan
+
+- `family_profile.folder_init_environment_ok()`: development/test true; `family_alpha` true only for mode `family_alpha` and an empty list; else false. `initialize()` calls it instead of `guard_environment()`. `FolderDestination`, API, worker and authority keep `folder_environment_ok()` (real non-nil root id).
+- Tests in `backend/tests/test_family_profile.py`: init predicate truth table (root id irrelevant); marking works with root id absent, empty or nil; still refuses a non-empty or missing directory, wrong/empty/mixed-case mode, a listed hash, staging, production, and writes nothing when refused; a marked root is still unusable at runtime (guard refuses) with absent, empty, nil or malformed id, opens with the real id and is not recognised under another well-formed id; the CLI `init` exits 2 when closed.
+- `run.sh`: required `--pdf`, measured hash and size, no built-in path; nil placeholder; supported init service; no workaround.
+- No Compose, migration, grant or frontend `src` change. Hosted CI is still not wired (see above): this harness needs Docker Desktop, a bind mount and a caller-supplied PDF.
 - **Not wired into `scripts/test-containers.sh`.** That script is `BUTLER_ENV=test` throughout and its browser phases run on the hosted Linux runner; a `family_alpha` phase with a bind mount and a browser container could not be tried here, and an untried phase could break hosted CI. Left as an open question in the spec.
 - **Checks outside the browser.** Host `shasum` and `cmp`, an audit-row check through `psql`, and `verify_report.py` (exactly one test, no skip or retry, video and trace on disk).
 

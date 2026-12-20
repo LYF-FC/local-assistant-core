@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-// Spec 117 browser case: the recorded Spec 114 synthetic case (one 263,032-byte synthetic PDF, hash not listed anywhere),
+// Spec 117 browser case: the Spec 114 synthetic case (one synthetic PDF over 128 KiB given by run.sh --pdf, hash not listed anywhere),
 // replayed against a disposable stack that runs as BUTLER_ENV=family_alpha on the restricted runtime role:
 // Home -> binary upload -> review and plan -> refusals before consent -> separate exact consent -> the actual folder
 // worker files it -> the copy in the marked bind mount equals the upload -> the same request again replays.

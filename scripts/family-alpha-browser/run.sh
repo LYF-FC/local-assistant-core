@@ -4,7 +4,11 @@
 # container, checks the copy on the host independently, and tears the project down again. Writes nothing into the
 # repository; the destination directory is never deleted (it keeps the filed copy as evidence).
 #
-#   bash scripts/family-alpha-browser/run.sh --destination <empty dir> [--pdf <synthetic PDF>] [--expect-head <sha>]
+#   bash scripts/family-alpha-browser/run.sh --destination <empty dir> --pdf <synthetic PDF> [--expect-head <sha>]
+#
+# --pdf is required: a synthetic invoice PDF over 128 KiB that the document review turns into the invoice candidates the
+# case approves (for example the Spec 114 recorded synthetic case). No path, hash or size is built into this repository;
+# the script measures the file you name, and the browser case and the host check both compare against those values.
 #
 # Needs Docker Desktop (macOS: the browser container reaches the stack's loopback port through host.docker.internal),
 # Docker Compose >= 2.24, python3, openssl, shasum and curl. Not a hosted-CI step: see specs/117-*/convergence.md.
@@ -15,10 +19,7 @@ set -euo pipefail
 umask 077
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd "$HERE/../.." && pwd -P)"
-# The recorded Spec 114 synthetic case (263,032 bytes, above the 128 KiB text path, 1 page); its hash is listed nowhere.
-PDF=/Users/lyf/Developer/butler-muse-handoff/durable/receipts/planner/spec113/synthetic-alpha-invoice.pdf
-PDF_SHA=086ea6636ad210be34104cbc793e0cf38d9f50ab93df1b199bd2169d92ce0a99
-PDF_BYTES=263032
+PDF=""
 PROJECT=local-assistant-core-s117-family
 DATABASE=butler_family_s117
 HTTP_PORT=29785
@@ -30,12 +31,13 @@ while [ "$#" -gt 0 ]; do
     --destination) DEST="${2:-}"; shift 2 ;;
     --pdf) PDF="${2:-}"; shift 2 ;;
     --expect-head) EXPECT_HEAD="${2:-}"; shift 2 ;;
-    *) echo "usage: $0 --destination <empty dir> [--pdf <file>] [--expect-head <sha>]" >&2; exit 64 ;;
+    *) echo "usage: $0 --destination <empty dir> --pdf <file> [--expect-head <sha>]" >&2; exit 64 ;;
   esac
 done
 say() { printf '[family-117] %s\n' "$*"; }
 die() { printf '\n[family-117] REFUSED: %s\n' "$*" >&2; exit 1; }
 [ -n "$DEST" ] || die "--destination is required"
+[ -n "$PDF" ] || die "--pdf is required (a synthetic PDF; nothing is built in)"
 [ -d "$DEST" ] && [ ! -L "$DEST" ] || die "destination must be an existing directory (not a symlink)"
 DEST="$(cd "$DEST" && pwd -P)"
 
@@ -50,8 +52,11 @@ PY
 HEAD_SHA="$(git -C "$REPO" rev-parse HEAD)"
 [ -z "$EXPECT_HEAD" ] || [ "$HEAD_SHA" = "$EXPECT_HEAD" ] || die "checkout is at $HEAD_SHA, not $EXPECT_HEAD"
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || die "tracked files in the checkout are modified"
-[ -f "$PDF" ] || die "synthetic PDF is missing"
-[ "$(shasum -a 256 "$PDF" | cut -d' ' -f1)" = "$PDF_SHA" ] && [ "$(wc -c < "$PDF" | tr -d ' ')" = "$PDF_BYTES" ] || die "synthetic PDF is not the expected bytes"
+[ -f "$PDF" ] && [ ! -L "$PDF" ] || die "--pdf must be an existing regular file (not a symlink)"
+PDF="$(cd "$(dirname "$PDF")" && pwd -P)/$(basename "$PDF")"
+PDF_SHA="$(shasum -a 256 "$PDF" | cut -d' ' -f1)"; PDF_BYTES="$(wc -c < "$PDF" | tr -d ' ')"
+[ "$PDF_BYTES" -gt 131072 ] && [ "$PDF_BYTES" -le 5242880 ] || die "synthetic PDF must be larger than 128 KiB (the binary upload path) and at most 5 MiB"
+[ "$(head -c 5 "$PDF")" = "%PDF-" ] || die "--pdf is not a PDF"
 [ -z "$(ls -A "$DEST")" ] || die "destination is not empty (the init step only accepts an empty directory; use a fresh one)"
 case "$DEST" in "$HOME/Library/Mobile Documents"*|"$HOME/Dropbox"*|"$HOME/Library/CloudStorage"*) die "destination looks cloud-synced" ;; esac
 case "$DEST" in "$REPO"|"$REPO"/*) die "destination must be outside the repository" ;; esac
@@ -70,9 +75,8 @@ for v in $(env | sed -n 's/^\(BUTLER_[A-Z0-9_]*\)=.*/\1/p' | sed '/^BUTLER_RECOR
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES
 
 rand() { openssl rand -hex 32; }
-uuid4() { python3 -I -c 'import uuid; print(uuid.uuid4())'; }
 OWNER_PASSWORD="$(rand)"; OPERATOR_PASSWORD="$(rand)"
-TEMP_ROOT_ID="$(uuid4)"   # family_alpha refuses a nil or empty root id even for `init` (see convergence.md, finding 1)
+TEMP_ROOT_ID=00000000-0000-0000-0000-000000000000   # the documented placeholder: Compose needs a value before init prints the real id
 {
   echo "BUTLER_ENV=family_alpha"
   echo "BUTLER_POSTGRES_DB=$DATABASE"
@@ -133,9 +137,7 @@ trap teardown EXIT
 STARTED=1   # from here on a failure also removes this project's networks and volumes
 say "marking the destination (docs/LOCAL_FOLDER_PILOT.md step 2)"
 pilot run --rm -T --no-deps --build --user 0:0 --cap-add CHOWN --entrypoint sh filing_folder_init -c 'chown 10001:10001 /var/lib/butler-filing-folder' > "$RUN/logs/init-chown.log" 2>&1 || { cat "$RUN/logs/init-chown.log" >&2; die "could not prepare the destination owner"; }
-# `filing_folder_init` does not pass BUTLER_FILING_FOLDER_ROOT_ID into its container, and family_alpha closes `init` without a
-# non-nil root id: give this one-off container the placeholder explicitly (test harness only; the compose file is unchanged).
-pilot run --rm -T --no-deps -e "BUTLER_FILING_FOLDER_ROOT_ID=$TEMP_ROOT_ID" filing_folder_init > "$RUN/logs/init.log" 2>&1 || { cat "$RUN/logs/init.log" >&2; die "folder init failed; do not reuse this directory"; }
+pilot run --rm -T --no-deps filing_folder_init > "$RUN/logs/init.log" 2>&1 || { cat "$RUN/logs/init.log" >&2; die "folder init failed; do not reuse this directory"; }
 ROOT_ID="$(sed -n 's/.*"root_id": *"\([0-9a-f-]\{36\}\)".*/\1/p' "$RUN/logs/init.log" | head -n 1)"
 [ -n "$ROOT_ID" ] && [ "$ROOT_ID" != "$TEMP_ROOT_ID" ] || die "init printed no usable root id"
 sed -i.bak "s/^BUTLER_FILING_FOLDER_ROOT_ID=.*/BUTLER_FILING_FOLDER_ROOT_ID=$ROOT_ID/" "$STATE/pilot.env" && rm -f "$STATE/pilot.env.bak"

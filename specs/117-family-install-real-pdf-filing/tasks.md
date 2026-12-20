@@ -21,4 +21,8 @@ Each task names the spec row it covers. `[x]` means the work was done; the test 
 - [x] T12 (follow-up) `frontend/family-alpha/`: Playwright config and one case. **Not run, not type-checked** (no browser, Node 22 here, `tsc` needed an approval that was not available).
 - [x] T13 (follow-up) Spec, plan and this list amended before the files they describe were considered done; the finding on `filing_folder_init` recorded in spec.md.
 - [ ] T14 (follow-up) Run on the Mini by A5/A1: `bash scripts/family-alpha-browser/run.sh --destination <fresh empty dir> --expect-head <sha>`. **Open.**
+- [x] T15 (follow-up `t_4e7b0ad4`) Spec, plan and tasks written before the code: `folder_init_environment_ok`, `initialize()` uses it.
+- [x] T16 (follow-up) Focused negative tests in `backend/tests/test_family_profile.py` (init predicate, empty-root marking, refusals, runtime still closed without the real id, CLI). Run in-process.
+- [x] T17 (follow-up) `run.sh`: required `--pdf`, measured hash/size, no private path, workaround removed. **Not run** (no Docker here).
+- [ ] T14 is still open: the Mini run now uses `--pdf <synthetic PDF>`.
 - [x] T10 `make check` (backend step fails only on failures that predate this slice, see convergence), `make policy`, `make frontend`, convergence record.

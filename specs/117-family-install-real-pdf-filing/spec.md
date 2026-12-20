@@ -77,7 +77,7 @@ Source: the follow-up slice brief (base and expected head `256b9bad21c04c64b7a34
 
 | Requirement of the brief | How the harness meets it |
 |---|---|
-| Recorded synthetic case | The 263,032-byte synthetic PDF (SHA-256 `086ea663…ce0a99`) and the same UI steps as the passing recorded Spec 114 run (12.3 s, 1 passed): Home, Documents upload, review, five invoice candidates, plan approval |
+| Recorded synthetic case | A synthetic PDF named by `--pdf` (the recorded Spec 114 case is a 263,032-byte one; no file, path or hash is stored in the repository) and the same UI steps as the passing recorded Spec 114 run (12.3 s, 1 passed): Home, Documents upload, review, five invoice candidates, plan approval |
 | Exact `family_alpha` profile | `BUTLER_ENV=family_alpha` for every service (api, migrate, role_setup, init, authority, worker), mode `family_alpha`, empty hash list, real root id. `check_stack.py config` judges the rendered Compose file before anything starts and refuses `test` or `development` anywhere |
 | Synthetic bind mount | One empty host directory given by `--destination`, marked by `filing_folder_init`, mounted only into the init, authority and worker services (`create_host_path: false`); the check refuses any API-side mount |
 | Runtime role | API and worker run as `butler_runtime`; the runner asserts it is neither superuser nor `BYPASSRLS` |
@@ -89,7 +89,16 @@ Source: the follow-up slice brief (base and expected head `256b9bad21c04c64b7a34
 
 **What it is not.** It is not a pull-request check and is not started by `scripts/test-containers.sh` or any hosted-CI script: the existing hosted browser path requires `BUTLER_ENV=test` and a Linux runner with a shared CA store, and this case needs a bind mount, Docker access from a browser container and `BUTLER_ENV=family_alpha`. The case never skips (a missing prerequisite throws), but hosted CI does not run it. Whether the owner wants a hosted-CI phase is an open question below.
 
-**Finding reported separately (not fixed here).** `docker compose … run filing_folder_init` cannot mark a root on `family_alpha` as documented. `folder_destination.initialize()` calls `guard_environment()`, which on `family_alpha` needs a canonical non-nil `BUTLER_FILING_FOLDER_ROOT_ID` (`family_profile._root_id_configured`), but the `filing_folder_init` service in `local-folder-pilot.override.yml` does not pass that variable into its container, and the documented temporary id is the nil UUID, which the profile also refuses. Found by reading the code at `256b9ba`; the failing command was **not run** (no Docker here, and the in-process probe needed approval that was not available). The harness works around it for its one-off container only (`docker compose run -e BUTLER_FILING_FOLDER_ROOT_ID=<random non-nil uuid>`); no application file is changed. The owner or planner decides whether the Compose file and `docs/LOCAL_FOLDER_PILOT.md` should change.
+**Finding (fixed by the follow-up `t_4e7b0ad4` below).** `docker compose … run filing_folder_init` could not mark a root on `family_alpha` as documented. `folder_destination.initialize()` called `guard_environment()`, which on `family_alpha` needs a canonical non-nil `BUTLER_FILING_FOLDER_ROOT_ID` (`family_profile._root_id_configured`), but the `filing_folder_init` service does not pass that variable into its container, and the documented temporary id is the nil UUID, which the profile also refuses. Found by reading the code at `256b9ba`; the first direct isolated run is reported by the planner to have confirmed it.
+
+## Follow-up `t_4e7b0ad4`: empty-root bootstrap and portable fixture
+
+Source: the slice brief (base and expected head `1bb6567220adfb49eab9d183c99d8930f6351796`). Two changes; nothing else.
+
+1. **Empty-root initialization under explicit family mode.** `folder_destination.initialize()` now asks `family_profile.folder_init_environment_ok()` instead of the runtime predicate. That predicate is true in `development`/`test` as before; on `family_alpha` it needs exactly `BUTLER_FILING_FOLDER_MODE=family_alpha` and an empty hash list, and **no** root id (the command generates it); every other environment value is refused. Unchanged and still required for everything at runtime (`FolderDestination`, the API's offer and request path, the folder worker, the folder authority): the real, canonical, non-nil root id, the explicit PostgreSQL-bound activation, the exact separate consent and all other gates. `initialize()` still accepts only an existing, absolute, non-symlink, empty directory, and marking grants nothing. No Compose file, migration or database grant changes, so nothing here awaits owner approval beyond the open questions below.
+2. **Portable harness.** `scripts/family-alpha-browser/run.sh` no longer names a private path, hash or size: `--pdf <file>` is required, must be a regular non-symlink `%PDF-` file between 128 KiB and 5 MiB, and its SHA-256 and size are measured and passed to the browser case and the host check. The `-e BUTLER_FILING_FOLDER_ROOT_ID` init workaround is removed: the harness runs the supported `filing_folder_init` service with the documented nil placeholder in its env file, replaces it with the printed id, and checks the placeholder is gone before the stack starts.
+
+The PDF must be synthetic and must yield the invoice candidates the case approves (the recorded Spec 114 case does); the repository does not carry such a file, so the caller supplies it. This is a limit of the slice, not a claim that a generated fixture exists.
 
 ## Not in this slice
 
@@ -112,5 +121,5 @@ Deployment, the live database, the real filing root, connectors, any real docume
 4. Whether `family_alpha` may ever be used for more than the folder filing; nothing here allows it.
 5. Whether the pilot allow-list should be retired (Spec 114 question 4).
 6. Acceptance of the family alpha gate: only the owner, after A1 verifies.
-7. Whether the family-install bootstrap should change so `filing_folder_init` works on `family_alpha` (Compose file and documented steps), see the finding above.
+7. Answered by the slice brief for `t_4e7b0ad4` (fix the empty-root init in code, keep the documented nil placeholder). Still open: whether the owner wants the Compose file to pass the root id to the init service at all (not needed now).
 8. Whether the disposable browser case should also run in hosted CI (it would need its own phase in `scripts/test-containers.sh`, a family stack and a bind mount on the runner), or stays a manual A1/A5 run.
