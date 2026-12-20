@@ -56,7 +56,7 @@ def events(ws, user_id):
             db.scalars(
                 select(AuditEvent)
                 .where(AuditEvent.entity_id == str(user_id))
-                .order_by(AuditEvent.created_at, AuditEvent.id)
+                .order_by(AuditEvent.occurred_at, AuditEvent.id)
             )
         )
 
