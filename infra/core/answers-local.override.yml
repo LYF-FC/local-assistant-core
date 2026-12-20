@@ -1,0 +1,55 @@
+# Optional Spec 116 profile. Local Qwen4 cited answers need the API switch and exact model pin; the
+# route to the host model additionally needs `--profile answers-local`. Without both, answers stay
+# disabled or unavailable. Independent of the invoice drafting profile: it shares no relay, network,
+# switch, pin, option or generation slot with it.
+services:
+  api:
+    environment:
+      BUTLER_DOCUMENT_ANSWERS_ENABLED: "${BUTLER_DOCUMENT_ANSWERS_ENABLED:-false}"
+      BUTLER_DOCUMENT_ANSWER_URL: http://answer-model-relay:11434
+      BUTLER_DOCUMENT_ANSWER_MODEL: "${BUTLER_DOCUMENT_ANSWER_MODEL:-}"
+      BUTLER_DOCUMENT_ANSWER_DIGEST: "${BUTLER_DOCUMENT_ANSWER_DIGEST:-}"
+      BUTLER_DOCUMENT_ANSWER_THINK: "${BUTLER_DOCUMENT_ANSWER_THINK:-}"
+      BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS: "${BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS:-}"
+      BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS: "${BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS:-}"
+      BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS: "${BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS:-}"
+    # Internal only: this adds a path to the relay, not egress.
+    networks:
+      - answer_model
+  # The relay alone also joins a host-facing network. It forwards only the pinned Qwen4 model's
+  # manifest read and Butler's own answer generation request, to a fixed host address. It publishes no port.
+  answer_model_relay:
+    profiles:
+      - answers-local
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: [python, -m, app.answer_model_relay]
+    environment:
+      BUTLER_DOCUMENT_ANSWERS_ENABLED: "${BUTLER_DOCUMENT_ANSWERS_ENABLED:-false}"
+      BUTLER_DOCUMENT_ANSWER_MODEL: "${BUTLER_DOCUMENT_ANSWER_MODEL:-}"
+      BUTLER_DOCUMENT_ANSWER_DIGEST: "${BUTLER_DOCUMENT_ANSWER_DIGEST:-}"
+      BUTLER_DOCUMENT_ANSWER_THINK: "${BUTLER_DOCUMENT_ANSWER_THINK:-}"
+      BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS: "${BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS:-}"
+      BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS: "${BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS:-}"
+      BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS: "${BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      answer_model:
+        aliases:
+          - answer-model-relay
+      answer_model_host: {}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 128m
+networks:
+  answer_model:
+    internal: true
+  answer_model_host:
+    internal: false

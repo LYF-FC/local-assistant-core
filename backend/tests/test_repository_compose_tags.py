@@ -13,15 +13,19 @@ spec = importlib.util.spec_from_file_location(
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 DRAFTING = (ROOT / "infra/core/invoice-drafts.override.yml").read_text()
+ANSWERS = (ROOT / "infra/core/answers-local.override.yml").read_text()
 
 
 def test_the_committed_files_pass():
     assert policy.drafting_errors(yaml.safe_load(DRAFTING)) == []
+    assert policy.answers_errors(yaml.safe_load(ANSWERS)) == []
     for path in sorted((ROOT / "infra/core").glob("*.y*ml")):
         assert policy.scan_errors(path.name, policy.load_compose(path.read_text())) == []
 
 
-@pytest.mark.parametrize("name", ["compose.yml", "invoice-drafts.override.yml"])
+@pytest.mark.parametrize(
+    "name", ["compose.yml", "invoice-drafts.override.yml", "answers-local.override.yml"]
+)
 def test_the_files_with_security_rules_carry_no_tag(name):
     policy.load_rules((ROOT / "infra/core" / name).read_text())
 
@@ -120,3 +124,102 @@ def test_the_drafting_profile_cannot_gain_a_section(extra):
 )
 def test_other_files_cannot_reach_the_relay_or_its_network(document):
     assert policy.scan_errors("other.override.yml", document)
+
+
+# --- spec 116: the local answers profile is pinned the same way and is a separate sibling --------
+
+
+@pytest.mark.parametrize(
+    "service,key,value",
+    [
+        ("answer_model_relay", "read_only", False),
+        ("answer_model_relay", "read_only", "true"),
+        ("answer_model_relay", "cap_drop", []),
+        ("answer_model_relay", "cap_add", ["ALL"]),
+        ("answer_model_relay", "privileged", True),
+        ("answer_model_relay", "volumes", ["/:/host"]),
+        ("answer_model_relay", "volumes_from", ["api"]),
+        ("answer_model_relay", "devices", ["/dev/mem"]),
+        ("answer_model_relay", "network_mode", "host"),
+        ("answer_model_relay", "pid", "host"),
+        ("answer_model_relay", "ports", ["11434:11434"]),
+        ("answer_model_relay", "extends", {"service": "api"}),
+        ("answer_model_relay", "security_opt", ["seccomp:unconfined"]),
+        ("answer_model_relay", "command", ["sh"]),
+        ("answer_model_relay", "profiles", []),
+        ("answer_model_relay", "networks", {"default": {}}),
+        ("answer_model_relay", "pids_limit", -1),
+        ("answer_model_relay", "mem_limit", "64g"),
+        ("answer_model_relay", "restart", "no"),
+        ("answer_model_relay", "environment", {}),
+        ("answer_model_relay", "extra_hosts", ["host.docker.internal:host-gateway", "x:1.2.3.4"]),
+        ("api", "networks", ["answer_model", "answer_model_host"]),
+        ("api", "networks", ["answer_model", "invoice_model"]),
+        ("api", "ports", ["8000:8000"]),
+        ("api", "privileged", True),
+        ("api", "environment", {"BUTLER_DOCUMENT_ANSWERS_ENABLED": "true"}),
+        ("api", "environment", {"BUTLER_DOCUMENT_ANSWER_URL": "http://host.docker.internal:11434"}),
+        ("web", "ports", ["80:80"]),
+    ],
+)
+def test_the_answers_profile_cannot_gain_a_setting(service, key, value):
+    answers = yaml.safe_load(ANSWERS)
+    answers["services"].setdefault(service, {})[key] = value
+    assert policy.answers_errors(answers)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"include": ["x.yml"]},
+        {"volumes": {}},
+        {"networks": {"answer_model": {"internal": False}}},
+        {"networks": {"answer_model": {"internal": True}, "answer_model_host": {"internal": True}}},
+    ],
+)
+def test_the_answers_profile_cannot_gain_a_section(extra):
+    assert policy.answers_errors({**yaml.safe_load(ANSWERS), **extra})
+
+
+def test_each_profile_file_is_pinned_to_its_own_reviewed_profile_only():
+    drafting, answers = yaml.safe_load(DRAFTING), yaml.safe_load(ANSWERS)
+    assert policy.drafting_errors(answers) and policy.answers_errors(drafting)
+    assert set(drafting["networks"]).isdisjoint(answers["networks"])
+    assert set(drafting["services"]) & {"invoice_model_relay"} == {"invoice_model_relay"}
+    assert set(answers["services"]) & {"invoice_model_relay"} == set()
+    # No environment name, alias or profile is shared between the two relays.
+    relay_a, relay_i = (
+        answers["services"]["answer_model_relay"],
+        drafting["services"]["invoice_model_relay"],
+    )
+    assert set(relay_a["environment"]).isdisjoint(relay_i["environment"])
+    assert relay_a["profiles"] != relay_i["profiles"]
+    assert (
+        relay_a["networks"]["answer_model"]["aliases"]
+        != relay_i["networks"]["invoice_model"]["aliases"]
+    )
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"services": {"other": {"extends": {"service": "answer_model_relay"}}}},
+        {"services": {"other": {"networks": ["answer_model_host"]}}},
+        {"services": {"other": {"networks": {"answer_model_host": {}}}}},
+        {"services": {"other": {"networks": ["answer_model"]}}},
+        {"services": {"answer_model_relay": {"privileged": True}}},
+        {"services": {"other": {"network_mode": "service:answer_model_relay"}}},
+        {"networks": {"answer_model": {"internal": False}}},
+        {"networks": {"answer_model_host": {}}},
+    ],
+)
+def test_other_files_cannot_reach_the_answer_relay_or_its_network(document):
+    assert policy.scan_errors("other.override.yml", document)
+
+
+def test_the_synthetic_answers_fixture_and_default_stack_still_pass_unchanged():
+    for name in ("compose.yml", "answers-synthetic.override.yml"):
+        assert (
+            policy.scan_errors(name, policy.load_compose((ROOT / "infra/core" / name).read_text()))
+            == []
+        )

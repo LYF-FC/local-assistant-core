@@ -32,7 +32,8 @@ class Session:
         )
         self.csrf = None
 
-    def call(self, path, body):
+    def call(self, path, body, timeout=20):
+        self.last_error = None
         request = urllib.request.Request(
             self.origin + path,
             data=json.dumps(body).encode(),
@@ -40,9 +41,11 @@ class Session:
             headers={"Content-Type": "application/json", "Origin": self.origin, **({"X-CSRF-Token": self.csrf} if self.csrf else {})},
         )
         try:
-            with self.opener.open(request, timeout=20) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 return response.status, json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
+            # The body is still not returned; a short bounded text is kept only for a diagnostic.
+            self.last_error = error.read(300).decode("utf-8", "replace")
             return error.code, {}
 
     def get(self, path):

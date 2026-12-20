@@ -7,17 +7,34 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from app.config import settings
-from app.local_answer_transport import DEFAULT_DEADLINE, invoice_trial, strict_json
+from app.local_answer_transport import DEFAULT_DEADLINE, answer_trial, invoice_trial, strict_json
 
 _slots = BoundedSemaphore(1)
 
 
+def answer_options():
+    """The validated spec 116 answer options, or None when the operator set none of them.
+
+    None keeps the answers task exactly as it was: nothing is added to the request or to what the
+    child receives, and every call keeps its 4 second limit.
+    """
+    values = (
+        settings.document_answer_think,
+        settings.document_answer_keep_alive_seconds,
+        settings.document_answer_deadline_seconds,
+        settings.document_answer_context_tokens,
+    )
+    return None if all(value is None for value in values) else answer_trial(*values)
+
+
 def configuration():
+    """Enabled, endpoint, model, digest and the validated answer options (None when unset)."""
     return (
         settings.document_answers_enabled,
-        settings.ollama_url,
+        settings.document_answer_url or settings.ollama_url,
         settings.document_answer_model,
         settings.document_answer_digest,
+        answer_options(),
     )
 
 
@@ -66,7 +83,7 @@ def _select(profile, task, question, language, sources):
                 "language": language,
                 "sources": references,
                 "task": task,
-                **({"trial": list(trial)} if trial and task == "invoice" else {}),
+                **({"trial": list(trial)} if trial else {}),
             },
             ensure_ascii=False,
             separators=(",", ":"),

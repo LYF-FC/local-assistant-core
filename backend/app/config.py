@@ -9,8 +9,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 from app.local_answer_transport import (
+    ANSWER_RELAY_URL,
     INVOICE_RELAY_URL,
     LOCAL_HOSTS,
+    answer_option,
+    answer_trial,
     invoice_option,
     invoice_trial,
 )
@@ -74,6 +77,14 @@ class Settings(BaseSettings):
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
+    # Spec 116: the answers task has its own relay address and its own opt-in options. Unset keeps
+    # the spec 115 behaviour (BUTLER_OLLAMA_URL, no options, 4 second limit on every call).
+    document_answer_url: str = ""
+    document_answer_think: bool | None = None
+    document_answer_keep_alive_seconds: int | None = None
+    document_answer_deadline_seconds: int | None = None
+    # Exactly 16384 or 65536 (checked in `answer_trial`); unset keeps 16384.
+    document_answer_context_tokens: int | None = None
     # Spec 082 invoice drafting has its own switch and pin; enabling answers never enables it.
     invoice_draft_url: str = "http://host.docker.internal:11434"
     invoice_drafts_enabled: bool = False
@@ -113,6 +124,33 @@ class Settings(BaseSettings):
                 raise ValueError("A local model profile requires explicit model configuration")
         return self
 
+    @field_validator("document_answer_think", mode="before")
+    @classmethod
+    def strict_answer_think(cls, value):
+        return answer_option("think", value)
+
+    @field_validator(
+        "document_answer_keep_alive_seconds", "document_answer_deadline_seconds", mode="before"
+    )
+    @classmethod
+    def strict_answer_seconds(cls, value):
+        return answer_option("seconds", value)
+
+    @field_validator("document_answer_context_tokens", mode="before")
+    @classmethod
+    def strict_answer_context(cls, value):
+        return answer_option("context", value)
+
+    @model_validator(mode="after")
+    def answer_trial_options(self):
+        answer_trial(
+            self.document_answer_think,
+            self.document_answer_keep_alive_seconds,
+            self.document_answer_deadline_seconds,
+            self.document_answer_context_tokens,
+        )
+        return self
+
     @field_validator("invoice_draft_think", mode="before")
     @classmethod
     def strict_think(cls, value):
@@ -149,6 +187,14 @@ class Settings(BaseSettings):
     @classmethod
     def local_runtime_only(cls, value: str) -> str:
         return local_runtime_address(value)
+
+    @field_validator("document_answer_url")
+    @classmethod
+    def answer_runtime_only(cls, value: str) -> str:
+        # Blank means BUTLER_OLLAMA_URL. The exact spec 116 relay address is accepted here and nowhere else.
+        if not value:
+            return value
+        return value if value == ANSWER_RELAY_URL else local_runtime_address(value)
 
     @field_validator("invoice_draft_url")
     @classmethod

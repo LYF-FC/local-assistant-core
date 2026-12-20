@@ -14,6 +14,10 @@ from app import answer_adapter, document_retrieval, documents, identity
 from app.manual_tasks import Scoped, authority, stamp
 from app.models import DocumentRecord
 
+# Life of a prepared answer. The one model call of an opted-in trial may use at most
+# `MAX_ANSWER_DEADLINE` of it; the rest covers validation, session re-checks and the release audit.
+PREPARATION_SECONDS = 60
+
 
 class Question(Scoped):
     question: str = Field(min_length=2, max_length=500)
@@ -192,7 +196,7 @@ def prepare(db, token, csrf, body):
         return identity.denied(db, 413, "answers.context_limit", user=user, scope=body.scope), None
     if identity.resolve(db, token, refresh_session=True) is None:
         return identity.denied(db, 401, "answers.session_denied", user=user), None
-    expiry = min(now + timedelta(seconds=60), identity.aware(session.expires_at))
+    expiry = min(now + timedelta(seconds=PREPARATION_SECONDS), identity.aware(session.expires_at))
     identifier = str(uuid4())
     configured = answer_adapter.configuration()
     enabled = configured[0]
