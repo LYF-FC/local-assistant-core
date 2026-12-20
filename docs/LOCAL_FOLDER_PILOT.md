@@ -83,7 +83,9 @@ pilot run --rm --no-deps filing_folder_init
 ```
 
 It marks the empty directory as the pilot root and prints `{"root_id": "..."}` once. Only an empty directory is
-accepted. **Stop here.** Do not run `up`, start the API or a worker, or activate while the temporary value is in place. Edit `.local/folder-pilot/pilot.env` and replace the all-zero
+accepted. On a dedicated family installation (`BUTLER_ENV=family_alpha`) this command needs
+`BUTLER_FILING_FOLDER_MODE=family_alpha` and an empty `BUTLER_FILING_FOLDER_ALLOWED_SHA256`, but not the real root id,
+which it generates; the API, the worker and the authority stay closed until that real id is in the env file. **Stop here.** Do not run `up`, start the API or a worker, or activate while the temporary value is in place. Edit `.local/folder-pilot/pilot.env` and replace the all-zero
 `BUTLER_FILING_FOLDER_ROOT_ID` with the printed id. Continue only when this prints `ready`:
 
 ```bash
@@ -184,6 +186,26 @@ as every other check, together with the digest and size of the stored bytes.
 - The bounds are unchanged: 8 MiB, 64 MiB retained per owner, 12 digital pages. No overwrite, no adoption of a foreign
   identical file. Forgetting the source scrubs the stored consent digest and keeps the filed copy.
 - To switch the mode off, set it back to `pilot` (or empty) and restart the API and the folder worker.
+
+### One dedicated family installation (spec 117): `BUTLER_ENV=family_alpha`
+
+Source engineering only; nothing here deploys, activates or accepts anything. Real filing for the one family installation
+runs under its own closed environment value, not as `development` or `test`. Every key below must be set, otherwise the
+folder is closed (not advertised, no request taken, no claim or publication, the init and authority commands refuse):
+
+- `BUTLER_ENV=family_alpha` (for every service of the stack, including `role_setup`, `migrate` and the authority command);
+- `BUTLER_FILING_FOLDER_MODE=family_alpha` (exactly this text; `pilot`, empty and any other value close it);
+- `BUTLER_FILING_FOLDER_ROOT_ID` is the id printed once by `filing_folder_init` for the one marked, dedicated root;
+- `BUTLER_FILING_FOLDER_ALLOWED_SHA256` empty (a family installation has no fixture list);
+- the API and the filing worker run as `butler_runtime`; the worker runs `--destination folder` only. Memory and durable
+  destinations are refused there, a `synthetic` filing request is refused (`filing.destination_closed`), and
+  `mvp01-owner.override.yml` (the synthetic ledger worker) is not part of this stack;
+- the usual separate database step still applies: `folder_authority activate` with a technical-admin operator, per root
+  and epoch. A restored or older database is not activated and never revives older requests.
+
+Staging and production stay refused: the API will not start under them. All other development/test-only features
+(calendar, reminders, notifications, routines, the generic worker, work adapters, the archive, restore commands) stay
+closed on `family_alpha`. The databases of this environment have no `butler_test` name rule: use a dedicated database.
 
 ## Guarantees and limits
 

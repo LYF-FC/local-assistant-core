@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 
-from app import filing
+from app import family_profile, filing
 from app.config import settings
 from app.upload_limits import MAX_PDF_BYTES
 
@@ -86,8 +86,10 @@ def no_hook(point):
 
 
 def guard_environment():
-    if settings.env not in {"development", "test"}:
-        raise FolderError("The local-folder pilot exists only in development or test")
+    if not family_profile.folder_environment_ok():
+        raise FolderError(
+            "The local-folder pilot exists only in development, test or a configured family installation"
+        )
 
 
 def parts_of(path):
@@ -124,8 +126,9 @@ def acceptable_original(data, sha256, size, consented=False):
     The hash must be a published fixture, unless the request carries its own family-alpha consent and the
     mode is ``family_alpha`` (spec 114). The consent itself is judged by ``filing.consent_authorizes``.
     """
-    permitted = (consented and filing.folder_mode() == filing.MODE_ALPHA) or (
-        sha256 in filing.folder_allowed_hashes()
+    permitted = family_profile.folder_environment_ok() and (
+        (consented and filing.folder_mode() == filing.MODE_ALPHA)
+        or (sha256 in filing.folder_allowed_hashes())
     )
     return (
         isinstance(data, bytes)
@@ -591,8 +594,15 @@ class FolderDestination:
 
 
 def initialize(root):
-    """Mark an empty directory as the pilot root. Returns the new root id; refuses anything else."""
-    guard_environment()
+    """Mark an empty directory as the pilot root. Returns the new root id; refuses anything else.
+
+    On ``family_alpha`` the root id does not exist yet, so only the mode and the empty hash list are required here
+    (``folder_init_environment_ok``); every runtime use of the root still requires its real id.
+    """
+    if not family_profile.folder_init_environment_ok():
+        raise FolderError(
+            "The local-folder pilot exists only in development, test or a configured family installation"
+        )
     root = Path(root)
     if not root.is_absolute() or root.is_symlink() or not root.is_dir():
         raise FolderError("An existing absolute directory is required")

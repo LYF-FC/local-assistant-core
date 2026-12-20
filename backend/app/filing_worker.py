@@ -501,8 +501,15 @@ def main():
     )
     parser.add_argument("--interval", type=int, default=30, choices=range(1, 301))
     args = parser.parse_args()
-    if settings.env not in {"development", "test"} or settings.postgres_user != "butler_runtime":
-        raise RuntimeError("Filing worker requires development/test restricted runtime credentials")
+    if (
+        settings.env not in {"development", "test", "family_alpha"}
+        or settings.postgres_user != "butler_runtime"
+    ):
+        raise RuntimeError(
+            "Filing worker requires development/test or family restricted runtime credentials"
+        )
+    if settings.env == "family_alpha" and args.destination != "folder":
+        raise RuntimeError("The family installation files only to the marked local folder")
     if settings.env == "test" and not settings.postgres_db.startswith("butler_test"):
         raise RuntimeError("Disposable test database required")
     if args.reconcile_only and args.destination != "folder":

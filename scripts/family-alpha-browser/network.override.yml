@@ -1,0 +1,17 @@
+# Spec 117 disposable browser harness: pins the Compose networks that compose.yml leaves to Docker's address pool.
+# Used LAST, after mvp01-isolated.override.yml (which pins `app`, the one trusted proxy address and its range).
+# Same reserved block 172.29.249.0/26 as the recorded Spec 114 Mini case. run.sh refuses to start if any existing
+# Docker network overlaps it (check_stack.py inventory).
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.249.16/28
+  data:
+    ipam:
+      config:
+        - subnet: 172.29.249.32/28
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.29.249.48/28

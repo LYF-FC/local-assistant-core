@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "snapshot": {
-    "date": "2026-12-04",
-    "main_sha": "6d8a567c5c5aa716a11f6b897538be5b09d245e8",
-    "merged_through_pr": 93,
-    "register_rows_sha256": "31168fbd618ad083dd101badf46914b96b65ea15de60dcf53b513169415559aa",
+    "date": "2026-12-19",
+    "main_sha": "74df659841a608bf00cf13ce63b0ac4c1704e7f1",
+    "merged_through_pr": 158,
+    "register_rows_sha256": "8495049aaf9eb7b7c6943c2bb001a25d60ba762820a5bde4103f3c32dfdcbb60",
     "ci_evidence": {
-      "run_id": 47281305172,
+      "run_id": 50426012837,
       "event": "push",
       "branch": "main",
-      "head_sha": "6d8a567c5c5aa716a11f6b897538be5b09d245e8",
+      "head_sha": "74df659841a608bf00cf13ce63b0ac4c1704e7f1",
       "conclusion": "success",
-      "note": "Exact-main push CI passed all six jobs. This refresh reconciles the recorded MVP-01 delivery and its outstanding work; broad feature completion and owner acceptance counts are unchanged."
+      "note": "Exact-main Foundation CI passed all six jobs. This snapshot records the merged base only. Spec 117 candidate evidence does not promote release or acceptance status."
     }
   },
   "stages": {

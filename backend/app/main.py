@@ -41,7 +41,10 @@ def create_app() -> FastAPI:
         raise RuntimeError(
             "This foundation is development/test only; production gates are incomplete"
         )
-    if settings.env == "development" and settings.postgres_user != "butler_runtime":
+    if (
+        settings.env in {"development", "family_alpha"}
+        and settings.postgres_user != "butler_runtime"
+    ):
         raise RuntimeError("The API requires the restricted butler_runtime database role")
     application = FastAPI(
         title="Butler API",

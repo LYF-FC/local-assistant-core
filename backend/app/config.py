@@ -39,7 +39,7 @@ class Settings(BaseSettings):
         env_prefix="BUTLER_", extra="ignore", hide_input_in_errors=True
     )
 
-    env: Literal["development", "test", "staging", "production"] = "development"
+    env: Literal["development", "test", "family_alpha", "staging", "production"] = "development"
     postgres_db: str = "butler"
     postgres_user: str = "butler"
     postgres_password: SecretStr

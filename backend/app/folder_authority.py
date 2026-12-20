@@ -161,7 +161,7 @@ def status(maker, destination):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Synthetic local-folder write authority; development/test only"
+        description="Local-folder write authority; development, test or the configured family installation only"
     )
     parser.add_argument("action", choices=["status", "activate", "revoke"])
     parser.add_argument("--database", help="the exact configured database name, repeated")
