@@ -1,17 +1,24 @@
-"""Trusted local administration. No public endpoint and no password CLI argument."""
+"""Trusted local administration. No public endpoint and no password CLI argument.
+
+`family_alpha` (spec 118) additionally needs the exact `--database` and the connection that owns `public.users`.
+"""
 
 import argparse
 import re
 import sys
 from getpass import getpass
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 
 from app import identity
 from app.config import settings
 from app.db import SessionLocal
 from app.models import AuditEvent, AuthSession, Credential, Scope, User, UserScope
+from app.runtime_role import ROLE as RUNTIME_ROLE
+
+# Spec 118: the dedicated family installation may be given exactly these scopes by this command.
+FAMILY_SCOPES = frozenset({"household_shared", "technical_admin"})
 
 
 def record(db: Session, event: str, user: User, before=None, after=None) -> None:
@@ -111,6 +118,25 @@ def set_scope(db: Session, user: User, key: str, grant: bool) -> None:
     )
 
 
+def require_owner_connection(db: Session, database: str) -> None:
+    """Family installation only: the exact dedicated database, on the reviewed table-owning connection.
+
+    The restricted runtime role (or any other non-owner) can neither reach this nor be mistaken for it.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        raise ValueError("The family installation requires PostgreSQL")
+    user, name, owner = db.execute(
+        text(
+            "SELECT current_user, current_database(), "
+            "(SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.users'::regclass)"
+        )
+    ).one()
+    if name != database or settings.postgres_db != database:
+        raise ValueError("The connected database is not the named dedicated database")
+    if user == RUNTIME_ROLE or user != owner:
+        raise ValueError("Provisioning requires the reviewed privileged table-owning connection")
+
+
 def read_password() -> str:
     if not sys.stdin.isatty():
         raise ValueError("Password administration requires an interactive local terminal")
@@ -122,7 +148,9 @@ def read_password() -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--environment", required=True, choices=["development", "test"])
+    parser.add_argument(
+        "--environment", required=True, choices=["development", "test", "family_alpha"]
+    )
     parser.add_argument(
         "action",
         choices=[
@@ -135,6 +163,7 @@ def main() -> None:
         ],
     )
     parser.add_argument("--slug", required=True)
+    parser.add_argument("--database", help="family_alpha only: the exact dedicated database name")
     parser.add_argument("--display-name")
     parser.add_argument("--scope", action="append", default=[])
     args = parser.parse_args()
@@ -144,8 +173,22 @@ def main() -> None:
         parser.error("--display-name is required")
     if args.action in {"grant-scope", "revoke-scope"} and len(args.scope) != 1:
         parser.error("Exactly one --scope is required")
+    family = args.environment == "family_alpha"
+    if family:
+        if args.database != settings.postgres_db:
+            parser.error("family_alpha requires --database equal to the configured database")
+        if args.action in {"create-user", "grant-scope"} and (
+            not args.scope or not set(args.scope) <= FAMILY_SCOPES
+        ):
+            parser.error("family_alpha accepts only the scopes " + ", ".join(sorted(FAMILY_SCOPES)))
+        with SessionLocal() as db:  # refuse before any password is requested
+            require_owner_connection(db, args.database)
+    elif args.database is not None:
+        parser.error("--database applies to family_alpha only")
     password = read_password() if args.action in {"create-user", "set-password"} else None
     with SessionLocal.begin() as db:
+        if family:
+            require_owner_connection(db, args.database)
         if args.action == "create-user":
             provision(db, args.slug, args.display_name, password, set(args.scope))
         else:
