@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import null, select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import documents, identity
+from app import documents, family_profile, identity
 from app import invoice_review as review
 from app.config import settings
 from app.manual_tasks import Scoped, authority, stamp
@@ -158,7 +158,7 @@ def folder_advertised():
 
     It grants nothing. Request, claim and worker checks (source, name, activation, root) still decide.
     """
-    if settings.env not in {"development", "test"}:
+    if not family_profile.folder_environment_ok():
         return False
     mode = folder_mode()
     if mode is None:
@@ -216,10 +216,16 @@ def consent_authorizes(row, source):
     digest that still equals the consented record. Anything else, including an unknown mode, is refused.
     """
     mode = folder_mode()
-    if mode is None or not source.sha256 or not source.byte_size:
+    if (
+        mode is None
+        or not family_profile.folder_environment_ok()
+        or not source.sha256
+        or not source.byte_size
+    ):
         return False
     if row.folder_consent is None:
-        return source.sha256 in folder_allowed_hashes()
+        # The family installation has no fixture list: only a consented request can ever be written there.
+        return not family_profile.is_family() and source.sha256 in folder_allowed_hashes()
     if mode != MODE_ALPHA:
         return False
     return hmac.compare_digest(row.folder_consent, row_consent_digest(row, source))
@@ -415,6 +421,8 @@ def folder_refusal(source, plan, consented=False):
     """Why this approved plan can never be written to the pilot folder, or None (fail closed)."""
     from app import folder_destination as folder  # imported here: it imports this module
 
+    if not family_profile.folder_environment_ok():
+        return "filing.folder_environment_closed"
     mode = folder_mode()
     if mode is None:
         return "filing.folder_mode_invalid"
@@ -517,6 +525,8 @@ def request(db, token, csrf, body):
         key = destination_key(body.scope, plan["relative_path"])
     except ValueError:
         return identity.denied(db, 422, "filing.invalid_destination", user=user)
+    if body.destination != LOCAL_FOLDER and family_profile.is_family():
+        return identity.denied(db, 422, "filing.destination_closed", user=user)
     consent = None
     if body.destination == LOCAL_FOLDER:
         consented = body.alpha_consent is not None

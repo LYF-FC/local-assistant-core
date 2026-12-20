@@ -1,4 +1,8 @@
 # Synthetic local-folder filing pilot (spec 081). Development/test only; synthetic fixture PDFs only.
+# Spec 117: the same services also serve ONE dedicated family installation with BUTLER_ENV=family_alpha. That profile
+# is closed unless BUTLER_FILING_FOLDER_MODE=family_alpha, BUTLER_FILING_FOLDER_ROOT_ID is the marked root's real id and
+# BUTLER_FILING_FOLDER_ALLOWED_SHA256 is empty; it needs the same explicit database activation as the pilot, never
+# combines with mvp01-owner.override.yml (no synthetic ledger worker) and has no synthetic destination.
 # Used together with compose.yml, answers-synthetic.override.yml and mvp01-owner.override.yml of a FRESH,
 # disposable project. The destination is one dedicated, unsynced, empty host directory that only the folder
 # worker mounts (read-write). The API never mounts it and only knows the root id and the fixture allowlist.
@@ -35,6 +39,8 @@ services:
     command: [python, -m, app.folder_destination, init, --root, /var/lib/butler-filing-folder]
     environment:
       BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_FILING_FOLDER_MODE: ${BUTLER_FILING_FOLDER_MODE:-}
+      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:-}
       BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
       BUTLER_POSTGRES_USER: butler_runtime
       BUTLER_POSTGRES_PASSWORD: ${BUTLER_RUNTIME_PASSWORD:?BUTLER_RUNTIME_PASSWORD is required}
@@ -72,6 +78,8 @@ services:
       BUTLER_POSTGRES_PORT: '5432'
       BUTLER_FILING_FOLDER_ROOT: /var/lib/butler-filing-folder
       BUTLER_FILING_FOLDER_ROOT_ID: ${BUTLER_FILING_FOLDER_ROOT_ID:?BUTLER_FILING_FOLDER_ROOT_ID is required}
+      BUTLER_FILING_FOLDER_MODE: ${BUTLER_FILING_FOLDER_MODE:-}
+      BUTLER_FILING_FOLDER_ALLOWED_SHA256: ${BUTLER_FILING_FOLDER_ALLOWED_SHA256:-}
     volumes:
       - type: bind
         source: ${BUTLER_FILING_FOLDER_HOST_PATH:?BUTLER_FILING_FOLDER_HOST_PATH is required}
