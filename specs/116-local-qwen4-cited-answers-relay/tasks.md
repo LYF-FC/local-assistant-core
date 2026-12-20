@@ -45,3 +45,7 @@
 - [x] T37 Tests and docs.
 - [ ] T38 A5 runs the one-pass synthetic browser validation in spec.md with the observer. Not done by the author.
 - [ ] T39 Owner decision on open questions 11 and 12.
+
+- [x] T40 Read the failing test and handler; write the clarification, spec and plan before the code.
+- [x] T41 Release the slot before the failure reply; three deterministic tests (ordering on success and timeout with next request, slot held during generation, abandoned caller releases once). The ordering test failed with the old ordering (temporarily restored) and passes with the fix.
+- [ ] T42 A4/A5 fresh hosted CI at the final head.

@@ -319,3 +319,27 @@ Exclusive lane agreed with A4. Same head, `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS
 1. `python3 -B scripts/answers-host-observe.py <dir outside the worktree> --keep-alive 600 --context 65536 --seconds 300`; wait for `READY`.
 2. `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS=65536 BUTLER_ANSWERS_TRIAL_STEP=browser ... bash scripts/answers-local-trial.sh <head> <out>` once.
 3. Stable means: `ps.jsonl` shows one `context_length` (65536) throughout, no heartbeat load above 5 s after the first, and the browser case answers inside the deadline with a validated citation. Anything else is reported as it is, including a stall that is not a reload.
+
+## Follow-up: relay slot is released before the caller is answered (task t_8f00e0c8)
+
+The slice brief is task `t_8f00e0c8`, released by A1 under standing delegation at base `7217a88`. It is not an owner decision. This section was written after reading the failing test and the handler, before the code.
+
+### Clarifications
+
+- Failing test on exact main (A1 verified Foundation CI 50616758632): `test_a_generation_past_the_deadline_is_refused_and_frees_the_slot` sees a 502 and checks the slot at once.
+- Observed in `Handler.do_POST`: the failure branch did `return self.reply("chat", 502, ...)` inside the `except`, so the reply was written before the `finally` that releases the slot had run. A caller could read the 502 and find the slot still held. The success path already released before replying. This is a real ordering race, not only test timing; the test was right to expect a free slot.
+- Ordering under this spec: the slot is held from acquisition until the upstream call has ended (its client and stream are closed by the `with` block in `Relay.call` before any exception reaches the handler), and is released exactly once, before any chat reply (success, 502 or abandoned caller). Refusals before acquisition (403, 503) never held the slot.
+- Unchanged: limits, auth, local pinning, deadline, status codes, the one slot, the exact-rebuild gate, no global Ollama change.
+
+### What changes
+
+1. `answer_model_relay.py`: the failure branch records its log note, the `finally` releases, then the 502 is sent. No other behaviour changes.
+2. `test_answer_model_relay.py`: three deterministic tests: slot free at reply time on success and on timeout, and the next request after a timeout is served; the slot stays held (503 to a second call) while the host is still generating; an abandoned caller still releases once (a second release raises on the bounded semaphore).
+
+### Migrations and grants
+
+None. Nothing awaits owner approval.
+
+### Open questions
+
+Every earlier open question stays open and unanswered by the owner; this slice adds none.
