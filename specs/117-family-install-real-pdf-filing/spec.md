@@ -69,6 +69,28 @@ Separate consent object; exact source and plan revision, hash, size, path and ro
 - The family profile never reaches the synthetic destination, the synthetic ledger, the test-only SQLite epoch fallback or any other worker.
 - No path, hash, name or byte is added to a response or audit event; the new refusals are fixed event names.
 
+## Disposable browser harness (follow-up task `t_11a413c6`, test-only)
+
+Source: the follow-up slice brief (base and expected head `256b9bad21c04c64b7a34641622b094b8c2eabf1`). It asks for the smallest runnable disposable Playwright case that replays the recorded synthetic Spec 114 case (`durable/receipts/spec114/mini-network249`) on the exact `family_alpha` profile. It changes no application code, no environment guard, no migration, no grant and touches no live data.
+
+**What it is.** `scripts/family-alpha-browser/run.sh` builds one throwaway Compose project (`local-assistant-core-s117-family`, database `butler_family_s117`, pinned networks `172.29.249.0/26`, loopback ports 29785/29788) from `compose.yml`, `pdf-ingestion.override.yml`, `local-folder-pilot.override.yml` and `mvp01-isolated.override.yml`, plus `network.override.yml`. It never uses `mvp01-owner.override.yml` or `answers-synthetic.override.yml`.
+
+| Requirement of the brief | How the harness meets it |
+|---|---|
+| Recorded synthetic case | The 263,032-byte synthetic PDF (SHA-256 `086ea663…ce0a99`) and the same UI steps as the passing recorded Spec 114 run (12.3 s, 1 passed): Home, Documents upload, review, five invoice candidates, plan approval |
+| Exact `family_alpha` profile | `BUTLER_ENV=family_alpha` for every service (api, migrate, role_setup, init, authority, worker), mode `family_alpha`, empty hash list, real root id. `check_stack.py config` judges the rendered Compose file before anything starts and refuses `test` or `development` anywhere |
+| Synthetic bind mount | One empty host directory given by `--destination`, marked by `filing_folder_init`, mounted only into the init, authority and worker services (`create_host_path: false`); the check refuses any API-side mount |
+| Runtime role | API and worker run as `butler_runtime`; the runner asserts it is neither superuser nor `BYPASSRLS` |
+| Explicit seed/bootstrap | `seed.py` through the privileged `migrate` container (two synthetic users), `folder_authority activate` with the technical-admin operator, then the folder worker started |
+| Separate consent | The case first proves refusals (no consent 422, wrong hash 409, wrong root 409, synthetic destination 422, consent button disabled until both boxes), then gives the separate exact consent |
+| Actual worker filing, equality, replay | The page shows "Filed"; the destination holds exactly one file with the upload's size and SHA-256, byte-identical, hard-linked from `.evidence/`; the same request replays (200, `replayed: true`) and writes nothing. The runner repeats the equality with `shasum` and `cmp` on the host, and reads the audit rows (`family_alpha` environment only, `filing.destination_closed` and `filing.replayed` present) |
+| Node 26 browser image, pinned synthetic CA | `scripts/family-alpha-browser/Dockerfile` (`node:26-bookworm-slim`, locked Playwright 1.65.2, Chromium). The run's public Caddy CA is exported, the system and Node trust stores are not changed, and Chromium accepts only that CA's and its leaf's public key (`--ignore-certificate-errors-spki-list`); `ignoreHTTPSErrors` stays false |
+| Movies video and trace | The shared `frontend/recording.config.ts` and `scripts/recording-env.sh` put one run folder under `~/Movies/Butler Playwright/local/<sha>/…` (mounted at `/recordings`); `verify_report.py` fails unless the report shows exactly the one test, no skip, no retry, and a non-empty `.webm` and `.zip` |
+
+**What it is not.** It is not a pull-request check and is not started by `scripts/test-containers.sh` or any hosted-CI script: the existing hosted browser path requires `BUTLER_ENV=test` and a Linux runner with a shared CA store, and this case needs a bind mount, Docker access from a browser container and `BUTLER_ENV=family_alpha`. The case never skips (a missing prerequisite throws), but hosted CI does not run it. Whether the owner wants a hosted-CI phase is an open question below.
+
+**Finding reported separately (not fixed here).** `docker compose … run filing_folder_init` cannot mark a root on `family_alpha` as documented. `folder_destination.initialize()` calls `guard_environment()`, which on `family_alpha` needs a canonical non-nil `BUTLER_FILING_FOLDER_ROOT_ID` (`family_profile._root_id_configured`), but the `filing_folder_init` service in `local-folder-pilot.override.yml` does not pass that variable into its container, and the documented temporary id is the nil UUID, which the profile also refuses. Found by reading the code at `256b9ba`; the failing command was **not run** (no Docker here, and the in-process probe needed approval that was not available). The harness works around it for its one-off container only (`docker compose run -e BUTLER_FILING_FOLDER_ROOT_ID=<random non-nil uuid>`); no application file is changed. The owner or planner decides whether the Compose file and `docs/LOCAL_FOLDER_PILOT.md` should change.
+
 ## Not in this slice
 
 Deployment, the live database, the real filing root, connectors, any real document, generic staging/production enablement, automatic filing, a frontend change, recovery-set changes, wider limits.
@@ -80,7 +102,7 @@ Deployment, the live database, the real filing root, connectors, any real docume
 3. **Simulation fieldset.** The query answer has no flag telling the browser to hide the simulated destination. The server refusal (row 6) is the guard; hiding it is a frontend change outside the brief (open question 2).
 4. **Spec number.** `117` avoids `116`, in use on `codex/alpha-cited-answers`; the planner may renumber.
 5. **A1/A5 evidence.** Disposable PostgreSQL, the marked bind mount and the binary-upload Home flow need Docker and PostgreSQL, which this worktree lacks. `convergence.md` records what was and was not run.
-6. **No browser test is added.** The browser path (upload, Home, review, consent) is Spec 112 and 114's and is unchanged; the new behaviour is server-side. There is therefore no `scripts/test-containers.sh` change.
+6. **Browser case: first none, then a disposable harness (follow-up task `t_11a413c6`).** The first delivery (head `256b9ba`) added no browser test because the browser path (upload, Home, review, consent) is Spec 112's and 114's and unchanged. A5 then closed without browser artifacts, and the recorded Spec 114 harness (outside the repository, pinned to Spec 114's head and to `BUTLER_ENV=test`) cannot show the family profile. The section "Disposable browser harness" below adds a harness that does; it is test-only.
 
 ## Open questions (not answered by the owner)
 
@@ -90,3 +112,5 @@ Deployment, the live database, the real filing root, connectors, any real docume
 4. Whether `family_alpha` may ever be used for more than the folder filing; nothing here allows it.
 5. Whether the pilot allow-list should be retired (Spec 114 question 4).
 6. Acceptance of the family alpha gate: only the owner, after A1 verifies.
+7. Whether the family-install bootstrap should change so `filing_folder_init` works on `family_alpha` (Compose file and documented steps), see the finding above.
+8. Whether the disposable browser case should also run in hosted CI (it would need its own phase in `scripts/test-containers.sh`, a family stack and a bind mount on the runner), or stays a manual A1/A5 run.

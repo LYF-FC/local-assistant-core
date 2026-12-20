@@ -31,6 +31,23 @@ One new closed environment value, one small predicate module, and each existing 
 - Unrelated features are closed on this value; a future need to enable one must be a separate decision.
 - The API start-up does not refuse a `family_alpha` install that is not folder-configured; it just exposes nothing new (kept so the same image can start for the pre-activation steps, such as the init command).
 
+## Disposable browser harness (follow-up task `t_11a413c6`)
+
+Written after the spec section of the same name and before the files it describes.
+
+Files, all test-only: `scripts/family-alpha-browser/{run.sh, Dockerfile, network.override.yml, check_stack.py, seed.py, verify_report.py}` and `frontend/family-alpha/{playwright.config.ts, family-filing.spec.ts}`. The browser files sit outside `frontend/e2e` so the default e2e run and `test-ci-browser.sh` never pick them up; `tsc -b` only covers `frontend/src`.
+
+Decisions:
+
+- **Reuse, don't invent.** UI steps are those of the recorded, passing Spec 114 case; the compose files are the repository's; recording uses `recording.config.ts`, `recording-env.sh` and `recording.py docker-args`. The recorded harness lives outside the repository, is pinned to Spec 114's head and `BUTLER_ENV=test`, and runs host Chromium, so it cannot show this profile or use a Node 26 image.
+- **Browser in a container, stack on the host loopback.** The container resolves `localhost` to `host.docker.internal` (`--host-resolver-rules`), so the page origin stays `https://localhost:29788`, which the API and the certificate require. This works on Docker Desktop for macOS; a Linux engine would need the stack's ports reachable from the container and is not supported here.
+- **CA pinned, not installed.** `--ignore-certificate-errors-spki-list` with this run's CA and leaf public keys; verification stays on.
+- **Whole stack is `family_alpha`.** `check_stack.py config` refuses any other environment value, a prelisted hash, a non-runtime role, a forbidden service or an API-side folder mount before anything starts.
+- **Seed through the privileged `migrate` container.** `app.manage.provision` has no environment guard, so no development/test value is needed.
+- **Init workaround stays in the harness.** See the spec finding: the one-off `filing_folder_init` container gets `-e BUTLER_FILING_FOLDER_ROOT_ID=<random non-nil uuid>`; no application or Compose file is edited.
+- **Not wired into `scripts/test-containers.sh`.** That script is `BUTLER_ENV=test` throughout and its browser phases run on the hosted Linux runner; a `family_alpha` phase with a bind mount and a browser container could not be tried here, and an untried phase could break hosted CI. Left as an open question in the spec.
+- **Checks outside the browser.** Host `shasum` and `cmp`, an audit-row check through `psql`, and `verify_report.py` (exactly one test, no skip or retry, video and trace on disk).
+
 ## Checks against the contract
 
 Spec table rows 1-16 each map to a task below; the rows that are "unchanged" are covered by existing suites, which are rerun (see convergence).

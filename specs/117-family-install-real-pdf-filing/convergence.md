@@ -26,7 +26,7 @@ Written after the implementation. It records what exists, what was tested at whi
 | Frontend | `make frontend` (tests and build; no frontend file changed) | passed locally |
 | PostgreSQL | `integration/test_family_profile_postgres.py` (8 cases, fresh-database `ws` fixture, restricted runtime role, family environment: unlisted PDF filed once with byte equality and replay, refusals leave no row, five closed profiles withdraw queued work and write nothing, revocation and an older epoch cannot publish, synthetic destination refused) | **written, not run** (8 skipped locally for lack of PostgreSQL). It reuses `ws`, so it creates no sealed row in the shared migrated database |
 | Compose configuration | `docker compose config` of the family file set | **not run** (no Docker here) |
-| Browser | none added | **none**: the new behaviour is server-side; the upload, Home, review and consent browser path is Spec 112's and 114's and unchanged; `scripts/test-containers.sh` is not changed. Real-stack browser filing on the Mini remains A1's evidence |
+| Browser (first delivery, head `256b9ba`) | none added | **none**: the new behaviour is server-side; the upload, Home, review and consent browser path is Spec 112's and 114's and unchanged. Superseded for the browser case by the follow-up section below |
 | Real stack, disposable bind mount, Mini | upload through Home to worker filing under `BUTLER_ENV=family_alpha` | **not run** |
 
 ## Not covered, and open risks
@@ -39,6 +39,32 @@ Written after the implementation. It records what exists, what was tested at whi
 - **Spec number 117** is a guess to avoid `116` on another branch.
 - **Owner questions unanswered**: spec.md, "Open questions". Nothing here activates a family install, picks the Mini root or accepts the gate.
 
+## Follow-up `t_11a413c6`: disposable browser harness (test-only)
+
+Base and expected head `256b9bad21c04c64b7a34641622b094b8c2eabf1`. Spec section, plan section and tasks T11-T14 were written before the harness was considered finished and were checked against each other: every row of the spec's requirement table maps to a file below.
+
+**Implemented** (no application, Compose, migration, grant, documentation-of-behaviour or frontend `src` file changed):
+
+- `scripts/family-alpha-browser/run.sh`: preflight (head, clean tracked tree, PDF bytes, empty non-synced destination outside the repository, pinned networks and loopback ports free, rendered Compose judged), mark the folder, start the stack, seed, activate, start the folder worker, export this run's public CA, build the Node 26 browser image, run the case, then host `shasum`/`cmp`, audit-row and report checks, and always revoke and remove only its own project.
+- `check_stack.py` (inventory and rendered-config judgements), `seed.py`, `verify_report.py`, `Dockerfile`, `network.override.yml`.
+- `frontend/family-alpha/playwright.config.ts` and `family-filing.spec.ts`: one case, the recorded Spec 114 UI steps plus the synthetic-destination refusal (spec row 6).
+
+**Tested.** Nothing of this harness was executed.
+
+| Level | What | Result |
+|---|---|---|
+| Static | `ast.parse` of the three Python files | passed |
+| Repository policy | `make policy` | passed |
+| Frontend | `make frontend` (52 files, 1,432 tests, build; the new files are outside `src` so they are not covered) | passed on Node 22 with an engine warning |
+| Backend | `make check` backend step | 3,363 passed, 51 failed, 652 errors: identical to the figures recorded above for the first delivery (macOS `os.O_PATH` and one calendar assertion); no backend file changed, so `make check` stops there and the other steps were run separately |
+| Shell syntax, TypeScript type check | `bash -n run.sh`, `tsc` on the spec and config | **not run** (the commands needed an approval that was not available) |
+| Docker, Compose rendering, browser image build, Playwright, PostgreSQL | the whole case | **not run** (no Docker, browser or PostgreSQL here; Node here is 22, the case needs 26) |
+| Hosted CI | `scripts/test-containers.sh` | **not switched on**, deliberately: see the plan. A new browser test that hosted CI does not run is stated here as a gap, not hidden |
+
+**Finding for the owner/planner (not fixed).** `filing_folder_init` cannot mark a root on `family_alpha` as documented (spec.md, "Finding reported separately"). Established by reading `folder_destination.initialize` → `guard_environment` → `family_profile.folder_environment_ok` and the service's environment list; the failing command was not run. The harness passes a placeholder non-nil root id to that one container. If the first real run disagrees with this reading, report the exact output.
+
+**First-run risks.** `--host-resolver-rules=MAP localhost host.docker.internal` and the SPKI pin are untried together in this repository; Docker Desktop file ownership on the bind mount (the folder is chowned to uid 10001; the browser container reads it with `DAC_OVERRIDE`) may need a small fix; the candidate-button names and the "Filed: one synthetic test PDF published in the pilot folder" wording come from the recorded passing Spec 114 case and the unchanged frontend, not from a run at this head; the filing panel still renders the simulation fieldset on `family_alpha` (spec open question 2). Report the exact failing step rather than working around it.
+
 ## What remains
 
-Master, register and generated views, and DECISIONS.md, are updated in the A6 step. A1 runs the real-stack synthetic validation (disposable PostgreSQL under the restricted role, dedicated marked bind mount, binary upload to filing, negative cases); A5 and the independent A4 may add cases. Nothing is published, merged or deployed from this worktree.
+Master, register and generated views, and DECISIONS.md, are updated in the A6 step. A5 or A1 runs `bash scripts/family-alpha-browser/run.sh --destination <fresh empty dir> --expect-head <sha>` on the Mini (task T14, open) and keeps the Movies run folder. A1 runs the real-stack synthetic validation (disposable PostgreSQL under the restricted role, dedicated marked bind mount, binary upload to filing, negative cases); A5 and the independent A4 may add cases. Nothing is published, merged or deployed from this worktree.
