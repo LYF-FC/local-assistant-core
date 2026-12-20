@@ -67,3 +67,9 @@ Each item of spec.md "What changes" maps to a numbered design item above; tests 
 - Rejected: changing defaults, a free context number, touching the invoice profile, editing host or Hermes settings, unloading another model, a retry or warm-up, and building an isolated lane (proposed in spec.md; needs an owner decision and memory).
 - Reconcile: merge rather than rebase, so recorded commit ids stay valid; `origin/main` 21563ab merged cleanly.
 - Check against the spec: items 1 to 5 of "What changes" map to tests in `test_answer_trial_options.py`, `test_answer_model_relay.py`, `test_invoice_trial_options.py`, `test_repository_compose_tags.py` and `scripts/test_answers_host_observe.py` (tasks.md). Status records are updated in the A6 step.
+
+## Follow-up: slot release ordering (t_8f00e0c8)
+
+- Evidence: the handler returned from the `except` through `reply` before the `finally` released; the success path released first.
+- Smallest change: set a failure note in the `except`, release in the `finally`, then reply. Rejected: a test-only sleep or retry (hides a real caller-visible race); releasing earlier than the end of the upstream call (the `with` in `Relay.call` has already closed the client when the exception reaches the handler, so release never precedes the end of upstream work).
+- Check against the spec: both "What changes" items map to tasks T40 and T41.

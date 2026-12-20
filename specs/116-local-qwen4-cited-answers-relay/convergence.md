@@ -197,3 +197,24 @@ Unchanged: defaults (16384, nothing set), input and output caps, model and endpo
 1. A5 runs the one-pass synthetic browser validation in spec.md with the observer (`--context 65536`) and reports honestly, including a stall that is not a reload.
 2. Owner answers to open questions 11 and 12 (and the earlier ones) before any enablement.
 3. Fresh hosted CI at the final head (A4/A5).
+
+## Follow-up: slot release ordering (t_8f00e0c8)
+
+### Implemented
+
+- `backend/app/answer_model_relay.py`: the slot is released once, after the upstream call ended and before any chat reply, including the 502 (before, the 502 was sent first). Limits, auth, pinning, deadline and status codes unchanged.
+- `backend/tests/test_answer_model_relay.py`: three new tests (see spec.md).
+
+### Tested
+
+- `pytest tests/test_answer_model_relay.py tests/test_answer_trial_options.py --allow-unix-socket`: 160 passed (macOS, in-process loopback fixtures).
+- The new ordering test failed with the old ordering temporarily restored and passes with the fix. The original test passes locally under either ordering (timing), so it is not the proof; the new test is.
+
+### Not run
+
+Linux (none here; hosted CI is the Linux evidence), PostgreSQL, browser, Docker, live host and model. No browser test added.
+
+### Remains
+
+1. Fresh hosted CI at the final head (A4/A5).
+2. Earlier open owner questions are unchanged.

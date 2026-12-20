@@ -280,6 +280,82 @@ def test_a_generation_past_the_deadline_is_refused_and_frees_the_slot(monkeypatc
     assert [entry[0] for entry in seen] == ["GET", "POST"]
 
 
+def slot_at_reply(monkeypatch, relay):
+    """Record, for each chat reply, whether the slot was already free when the caller was answered."""
+    free, real_reply = [], answer_model_relay.Handler.reply
+
+    def reply(self, route, status, *args, **kwargs):
+        if route == "chat":
+            got = relay.generation.acquire(blocking=False)
+            if got:
+                relay.generation.release()
+            free.append((status, got))
+        return real_reply(self, route, status, *args, **kwargs)
+
+    monkeypatch.setattr(answer_model_relay.Handler, "reply", reply)
+    return free
+
+
+def test_the_slot_is_free_before_the_caller_is_answered_on_success_and_timeout(monkeypatch):
+    # Ordering rule: the slot is released once, after the upstream call has ended and before any
+    # reply, so a caller that has seen the answer or the 502 can always ask again at once.
+    real = answer_model_relay.permitted_chat
+    monkeypatch.setattr(
+        answer_model_relay, "permitted_chat", lambda raw, model, trial=None: real(raw, model)
+    )
+    with relayed(delay=1.5) as (url, relay, seen):
+        free = slot_at_reply(monkeypatch, relay)
+        relay.trial = (None, 0, 1)
+        assert send(url, "POST", "/api/chat", json=allowed(), timeout=8).status_code == 502
+        relay.trial = (None, 0, 5)
+        # Next request after the timeout is served, not refused with 503.
+        assert send(url, "POST", "/api/chat", json=allowed(), timeout=8).status_code == 200
+        assert relay.generation.acquire(blocking=False)
+        relay.generation.release()
+    assert free == [(502, True), (200, True)]
+    assert [entry[0] for entry in seen] == ["GET", "POST", "GET", "POST"]
+
+
+def test_the_slot_stays_held_while_the_host_is_still_generating(monkeypatch):
+    with relayed(delay=1.0) as (url, relay, seen):
+        free = slot_at_reply(monkeypatch, relay)
+        first = []
+        caller = Thread(
+            target=lambda: first.append(send(url, "POST", "/api/chat", json=allowed(), timeout=8))
+        )
+        caller.start()
+        deadline = time.monotonic() + 5
+        while not any(entry[0] == "POST" for entry in seen) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # The host holds the request: a second generation is refused, and the slot is not released.
+        assert send(url, "POST", "/api/chat", json=allowed()).status_code == 503
+        caller.join()
+        assert first[0].status_code == 200
+    assert free == [(503, False), (200, True)]
+
+
+def test_an_abandoned_caller_still_releases_the_slot_exactly_once(monkeypatch):
+    real_reply = answer_model_relay.Handler.reply
+
+    def gone(self, route, status, *args, **kwargs):
+        self.wfile = io.BytesIO()
+        self.wfile.write = lambda body: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe"))
+        return real_reply(self, route, status, *args, **kwargs)
+
+    with relayed() as (url, relay, _):
+        monkeypatch.setattr(answer_model_relay.Handler, "reply", gone)
+        try:
+            send(url, "POST", "/api/chat", json=allowed(), timeout=5)
+        except httpx.HTTPError:
+            pass  # the caller saw a dropped connection, which is the abandoned case
+        monkeypatch.undo()
+        assert relay.generation.acquire(blocking=False), "the slot must be free"
+        # A second release would raise ValueError on a bounded semaphore: it was released once.
+        relay.generation.release()
+        with pytest.raises(ValueError):
+            relay.generation.release()
+
+
 def test_a_host_that_does_not_answer_in_time_is_logged_as_a_timeout_with_its_elapsed_time(
     monkeypatch, capsys
 ):
