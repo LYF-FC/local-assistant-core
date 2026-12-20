@@ -342,6 +342,7 @@ NAMES = (
     "BUTLER_DOCUMENT_ANSWER_THINK",
     "BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS",
     "BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS",
+    "BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS",
 )
 
 
@@ -391,6 +392,11 @@ def start(monkeypatch, **environment):
         {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "46"},
         {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "11"},
         {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "1e1"},
+        {"BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS": "32768"},
+        {"BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS": "131072"},
+        {"BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS": "6553"},
+        {"BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS": "65536.0"},
+        {"BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS": "+65536"},
     ],
 )
 def test_the_relay_will_not_start_without_enabled_pinned_qwen4_answers(monkeypatch, environment):
@@ -487,3 +493,54 @@ def test_the_answer_options_have_their_own_bounds():
             answer_trial(*trial)
         with pytest.raises(ValueError):
             answer_model_relay.Relay(("127.0.0.1", 0), MODEL, DIGEST, trial=trial)
+
+
+# --- spec 116 t_98880518: the explicit, bounded context --------------------------------------------
+
+
+def test_the_relay_starts_with_the_exact_context_and_without_it_keeps_the_default(monkeypatch):
+    seen = start(monkeypatch, **FULL, BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS="65536")
+    assert seen[0]["trial"] == (None, 0, 12, 65536)
+    seen = start(
+        monkeypatch,
+        **FULL,
+        BUTLER_DOCUMENT_ANSWER_THINK="false",
+        BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS="45",
+        BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS="16384",
+    )
+    assert seen[0]["trial"] == (False, 0, 45, 16384)
+    # Blank (an unset Compose variable) is unset: three elements, 16384.
+    assert start(monkeypatch, **FULL, BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS="")[0]["trial"] == (
+        None,
+        0,
+        12,
+    )
+
+
+def test_the_relay_forwards_the_selected_context_and_refuses_every_other():
+    trial = (False, 0, 45, 65536)
+    with relayed(trial=trial) as (url, relay, seen):
+        assert relay.trial == trial
+        assert send(url, "POST", "/api/chat", json=allowed(trial)).status_code == 200
+        # A request at the default context, at another size, or with extra options is refused.
+        assert send(url, "POST", "/api/chat", json=allowed((False, 0, 45))).status_code == 403
+        wrong = allowed(trial)
+        wrong["options"] = {**wrong["options"], "num_ctx": 32768}
+        assert send(url, "POST", "/api/chat", json=wrong).status_code == 403
+        wrong["options"] = {**allowed(trial)["options"], "num_predict": 4096}
+        assert send(url, "POST", "/api/chat", json=wrong).status_code == 403
+    posts = [entry for entry in seen if entry[0] == "POST"]
+    assert len(posts) == 1 and posts[0][2]["options"] == {
+        "temperature": 0,
+        "num_predict": 256,
+        "num_ctx": 65536,
+    }
+    assert posts[0][2]["model"] == MODEL
+
+
+def test_a_relay_at_the_default_refuses_a_wider_context_request():
+    with relayed(trial=(False, 0, 45)) as (url, _, seen):
+        assert (
+            send(url, "POST", "/api/chat", json=allowed((False, 0, 45, 65536))).status_code == 403
+        )
+    assert seen == []

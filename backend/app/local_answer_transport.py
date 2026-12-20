@@ -102,6 +102,11 @@ MAX_DEADLINE = 45
 # became 45 in the follow-up for task t_cc25169d; the default stays 12 and nothing is set by default.
 MAX_ANSWER_KEEP_ALIVE = 1800
 MAX_ANSWER_DEADLINE = 45
+# Spec 116: the default context of every request, and the only other one an answers operator may
+# select: the size the host was observed to hold resident for the pinned model, so a request does
+# not make the host reload it. No other size is selectable.
+DEFAULT_CONTEXT = 16384
+ANSWER_CONTEXTS = (16384, 65536)
 # (maximum keep-alive seconds, maximum deadline seconds) per task. A task not listed has no options.
 TRIAL_BOUNDS = {
     "invoice": (MAX_KEEP_ALIVE, MAX_DEADLINE),
@@ -128,7 +133,10 @@ def invoice_option(kind, raw):
         raise ValueError("Invalid invoice drafting option")
     if type(raw) is int:
         return raw
-    if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,4}", raw):
+    # A context size is exactly five digits (the allowed values are checked by `task_trial`).
+    if isinstance(raw, str) and re.fullmatch(
+        r"[0-9]{5}" if kind == "context" else r"[0-9]{1,4}", raw
+    ):
         return int(raw)
     raise ValueError("Invalid invoice drafting option")
 
@@ -141,11 +149,13 @@ def answer_option(kind, raw):
         raise ValueError("Invalid document answer option") from None
 
 
-def task_trial(task, think=None, keep_alive=None, deadline=None):
+def task_trial(task, think=None, keep_alive=None, deadline=None, context=None):
     """Validated options as (think, keep_alive seconds, deadline seconds) for one task, or refusal.
 
     `think` is unset (None, nothing is sent) or exactly False. Unset keep-alive is 0 (unload
     afterwards) and an unset deadline is the shared 12 seconds. The maxima belong to the task.
+    Only the answers task may set a context (16384 or 65536); then and only then a fourth element,
+    the context, is appended. Unset keeps the three-element value and a 16384 context.
     """
     if task not in TRIAL_BOUNDS:
         raise ValueError("This task has no options")
@@ -161,7 +171,11 @@ def task_trial(task, think=None, keep_alive=None, deadline=None):
         or not DEFAULT_DEADLINE <= deadline <= most_deadline
     ):
         raise ValueError("Invalid local model option")
-    return think, keep_alive, deadline
+    if context is None:
+        return think, keep_alive, deadline
+    if task != "answers" or type(context) is not int or context not in ANSWER_CONTEXTS:
+        raise ValueError("Invalid local model option")
+    return think, keep_alive, deadline, context
 
 
 def invoice_trial(think=None, keep_alive=None, deadline=None):
@@ -169,21 +183,25 @@ def invoice_trial(think=None, keep_alive=None, deadline=None):
     return task_trial("invoice", think, keep_alive, deadline)
 
 
-def answer_trial(think=None, keep_alive=None, deadline=None):
+def answer_trial(think=None, keep_alive=None, deadline=None, context=None):
     """The spec 116 document answer options (see `task_trial`)."""
-    return task_trial("answers", think, keep_alive, deadline)
+    return task_trial("answers", think, keep_alive, deadline, context)
 
 
 def chat_payload(model, task, question, language, sources, trial=None):
     """The only generation request Butler sends: no tools, no stream, unload afterwards."""
-    think, keep_alive, _ = task_trial(task, *(trial or ()))
+    think, keep_alive, _, *context = task_trial(task, *(trial or ()))
     return {
         "model": model,
         "stream": False,
         "keep_alive": keep_alive,
         **({} if think is None else {"think": think}),
         "format": SCHEMAS[task],
-        "options": {"temperature": 0, "num_predict": 256, "num_ctx": 16384},
+        "options": {
+            "temperature": 0,
+            "num_predict": 256,
+            "num_ctx": (context or [DEFAULT_CONTEXT])[0],
+        },
         "messages": [
             {"role": "system", "content": SYSTEM},
             {
@@ -314,7 +332,7 @@ def main():
 
         trial = body.get("trial")
         if trial is not None:
-            if not isinstance(trial, list) or len(trial) != 3:
+            if not isinstance(trial, list) or len(trial) not in (3, 4):
                 raise ValueError("Invalid local model option")
             task_trial(body.get("task", "answers"), *trial)
         outcome = select_passages(

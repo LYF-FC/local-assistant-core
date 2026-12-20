@@ -164,3 +164,36 @@ The observer against a real host (its reading of the host's duration fields, and
 1. A5 runs the one-pass observation in spec.md with A4 agreed off the pinned model for the window, and reports the recording honestly.
 2. Owner answers to open questions 9 and 10 (and 3, 4, 6, 8 if the host proves slow) before any enablement.
 3. Risks: heartbeats add a small request to the run; with keep-alive 0 the observer can only watch the resident list; the thresholds are judgements.
+
+## Follow-up t_98880518: opt-in answer context aligned to the resident one; reconciled onto main
+
+Branch engineering only; nothing merged, accepted, enabled or run against a model. Base was `1097313f`; `origin/main` `21563ab` (PR #159) is merged in by merge commit (clean, no conflict, no Spec 116 file touched), so earlier commit ids stay valid. Status records are updated in the A6 step. This repairs Muse's routing; no model selection and no owner acceptance. The spec, plan and tasks sections were written before the code.
+
+### Implemented
+
+| Item | Where |
+|---|---|
+| `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS`: unset (default, 16384) or exactly 16384 or 65536; fourth trial element only when set; the invoice task refuses it | `backend/app/local_answer_transport.py` |
+| Settings field and strict parser, adapter option set, relay start option | `backend/app/config.py`, `answer_adapter.py`, `answer_model_relay.py` |
+| Compose pass-through to API and relay, policy pin | `infra/core/answers-local.override.yml`, `scripts/check_repository.py` |
+| Trial shell validates, passes and records the context in `run.txt` | `scripts/answers-local-trial.sh` |
+| Observer `--context` (heartbeat and churn reading, recorded in `summary.json`) | `scripts/answers-host-observe.py` |
+| Docs | `docs/DOCUMENT_ANSWERS.md`; spec.md follow-up (memory and operating limits, open questions 11 and 12) |
+
+Unchanged: defaults (16384, nothing set), input and output caps, model and endpoint pin, 45 s maximum, `think` rule, invoice profile, single generation slot, fail closed, relay container limits, migrations and grants (none; nothing awaits owner approval on a database account). Global host and Hermes contexts untouched; no isolated lane built (proposed only).
+
+### Tested, and at which level
+
+- Ruff check and format: clean. New tests cover settings, parser, trial shape, payload, invoice refusal, adapter and child, transport and relay start, forward and refuse (`test_answer_trial_options.py`, `test_answer_model_relay.py`) and the observer (`scripts/test_answers_host_observe.py`, 9 tests). Loopback fixtures and a fake API only.
+- With `--allow-unix-socket`: the answer trial options, relay, invoice trial options, compose tags, adapter and document answers suites passed except one test I then fixed (`invoice_trial` rejects a fourth argument with `TypeError`); `test_answer_trial_options.py` then 66 passed.
+- `make check`: the backend step ran to its end: 3589 passed, 51 failed, 652 errors (526 s). The failures and errors are the recovery-set, recovery-staging and one calendar-fetch test (macOS) recorded in earlier entries; the only non-recovery failure is that calendar test; the base was not re-run. As before `make check` stopped at the backend step. `make policy` passed separately. Frontend untouched and not re-run.
+
+### Not run
+
+`bash -n` and the trial shell (not permitted here), Docker, Compose rendering, the stack, any real model, the browser specification (stays off in `scripts/test-containers.sh`: hosted CI has no host model), PostgreSQL (no database code changed), hosted CI. That 65536 removes the reload, and the memory figure (about 66.6 MB more resident than at 16384, from the receipt), are not confirmed by any run of this slice.
+
+### Remains
+
+1. A5 runs the one-pass synthetic browser validation in spec.md with the observer (`--context 65536`) and reports honestly, including a stall that is not a reload.
+2. Owner answers to open questions 11 and 12 (and the earlier ones) before any enablement.
+3. Fresh hosted CI at the final head (A4/A5).

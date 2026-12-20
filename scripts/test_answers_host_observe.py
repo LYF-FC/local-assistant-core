@@ -106,6 +106,20 @@ class ObserveTests(unittest.TestCase):
         samples = [{"ok": True, "took": 0.01, "models": [{"name": "m", "context_length": 8192, "expires_at": "t"}]}]
         self.assertTrue(any("may reload" in n for n in observe.reading([observe.heartbeat(observe.MODEL, 1)], samples)))
 
+    def test_the_heartbeat_follows_the_selected_context_and_the_reading_agrees(self):
+        observe.heartbeat(observe.MODEL, 600, context=65536)
+        self.assertEqual(FakeHost.seen[-1]["options"]["num_ctx"], 65536)
+        samples = [{"ok": True, "took": 0.01, "models": [{"name": "m", "context_length": 65536, "expires_at": "t"}]}]
+        beat = observe.heartbeat(observe.MODEL, 600, context=65536)
+        self.assertFalse(any("may reload" in n for n in observe.reading([beat], samples, 65536)))
+        self.assertTrue(any("may reload" in n for n in observe.reading([beat], samples)))
+
+    def test_only_the_two_relay_contexts_are_accepted_and_the_choice_is_recorded(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(observe.main(["x", out, "--keep-alive", "600", "--context", "32768"]), 2)
+            self.assertEqual(observe.main(["x", out, "--keep-alive", "600", "--context", "65536", "--seconds", "1", "--every", "0"]), 0)
+            self.assertEqual(json.loads((Path(out) / "summary.json").read_text())["context"], 65536)
+
     def test_a_run_writes_its_three_files_and_refuses_the_worktree(self):
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(observe.main(["x", out, "--keep-alive", "600", "--seconds", "1", "--every", "0"]), 0)

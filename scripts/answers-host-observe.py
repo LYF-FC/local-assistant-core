@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Spec 116 host observer: read what the host runtime does while ONE trial step runs; never touches the stack.
 
-  python3 -B scripts/answers-host-observe.py <absolute-output-directory> --keep-alive <seconds> [--seconds 240] [--every 10]
+  python3 -B scripts/answers-host-observe.py <absolute-output-directory> --keep-alive <seconds> [--context 16384|65536] [--seconds 240] [--every 10]
 
 Run it in a second terminal, wait for its READY line, then start the one trial step (for the recorded
 timeout that is the browser step) and let this finish. Loopback only (127.0.0.1:11434), synthetic prompt only,
@@ -9,7 +9,7 @@ no stack, database, document or caller content. It records, with wall-clock time
 
 - `ps.jsonl`: the host's resident-model list once a second (name, context_length, size, size_vram, expires_at)
   and how long the list took to come back (read-only; a host that is starved answers slowly);
-- `heartbeat.jsonl`: a tiny fixed generation (8 tokens, the relay's temperature 0, num_ctx 16384, think false,
+- `heartbeat.jsonl`: a tiny fixed generation (8 tokens, the relay's temperature 0, num_ctx (--context, default 16384), think false,
   the SAME keep-alive as the stack) every `--every` seconds, with the host's own timings. The host reports
   total, load, prompt and generation durations, so time spent waiting behind another request, time spent
   loading, and generation speed are separate numbers;
@@ -33,7 +33,8 @@ from pathlib import Path
 
 HOST = "http://127.0.0.1:11434"
 MODEL = "qwen4:35b-a3b-q4_K_M"
-OPTIONS = {"temperature": 0, "num_predict": 8, "num_ctx": 16384}  # num_ctx as the relay sends it
+CONTEXTS = (16384, 65536)  # the only contexts the relay can send (BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS)
+OPTIONS = {"temperature": 0, "num_predict": 8, "num_ctx": 16384}  # num_ctx as the relay sends it by default
 PROMPT = "Reply with the single word: ok."  # synthetic and fixed
 SLOW = 5.0  # seconds a heartbeat part may take before it is called out
 MIN_RATE = 5.0  # generated tokens per second under which generation itself is called slow
@@ -50,14 +51,14 @@ def get(path, timeout=5):
     return body, time.monotonic() - started
 
 
-def heartbeat(model, keep_alive, timeout=60):
+def heartbeat(model, keep_alive, timeout=60, context=OPTIONS["num_ctx"]):
     """One tiny generation; the host's own durations (nanoseconds) become seconds."""
     payload = {
         "model": model,
         "stream": False,
         "think": False,
         "keep_alive": keep_alive,
-        "options": OPTIONS,
+        "options": {**OPTIONS, "num_ctx": context},
         "messages": [{"role": "user", "content": PROMPT}],
     }
     request = urllib.request.Request(
@@ -103,7 +104,7 @@ def read_ps():
     return {"at": now(), "kind": "ps", "ok": True, "took": round(took, 3), "models": resident(body)}
 
 
-def reading(beats, samples):
+def reading(beats, samples, context=OPTIONS["num_ctx"]):
     """The plain-language reading of one recording; thresholds are judgements."""
     notes = []
     good = [b for b in beats if b.get("ok")]
@@ -121,8 +122,8 @@ def reading(beats, samples):
         if b.get("ok") and b["outside_host"] >= 2.0:
             notes.append(f"{b['at']}: {b['outside_host']} s between this process and the host's own total (HTTP or scheduling outside the model)")
     contexts = {m["context_length"] for s in samples if s.get("ok") for m in s["models"] if m["context_length"]}
-    if contexts - {OPTIONS["num_ctx"]}:
-        notes.append(f"a resident instance has context_length {sorted(contexts)} and the relay sends {OPTIONS['num_ctx']}: each request may reload the model")
+    if contexts - {context}:
+        notes.append(f"a resident instance has context_length {sorted(contexts)} and the relay sends {context}: each request may reload the model")
     slow_ps = [s for s in samples if not s.get("ok") or s["took"] >= SLOW]
     if slow_ps:
         notes.append(f"{len(slow_ps)} resident-list reads failed or took {SLOW} s or more: the host's HTTP service itself was starved")
@@ -144,7 +145,7 @@ def main(argv):
     rest = list(argv[1:])
     while rest:
         item = rest.pop(0)
-        if item in ("--keep-alive", "--seconds", "--every"):
+        if item in ("--keep-alive", "--seconds", "--every", "--context"):
             args[item[2:]] = int(rest.pop(0))
         elif out is None and not item.startswith("--"):
             out = Path(item)
@@ -158,6 +159,10 @@ def main(argv):
         print("REFUSED: the output directory must be outside the worktree", file=sys.stderr)
         return 2
     keep_alive, seconds, every = args["keep-alive"], args.get("seconds", 240), args.get("every", 10)
+    context = args.get("context", OPTIONS["num_ctx"])
+    if context not in CONTEXTS:
+        print(f"REFUSED: --context must be one of {CONTEXTS}", file=sys.stderr)
+        return 2
     out.mkdir(parents=True, exist_ok=True)
     tags, _ = get("/api/tags")
     if MODEL not in {m.get("name") for m in tags["models"]}:
@@ -167,7 +172,7 @@ def main(argv):
 
     def beat_loop():
         while not stop.is_set():
-            beats.append(heartbeat(MODEL, keep_alive))
+            beats.append(heartbeat(MODEL, keep_alive, context=context))
             stop.wait(every)
 
     ps_file = out / "ps.jsonl"
@@ -186,8 +191,8 @@ def main(argv):
         if thread:
             thread.join(70)
     (out / "heartbeat.jsonl").write_text("".join(json.dumps(b) + "\n" for b in beats))
-    notes = reading(beats, samples)
-    (out / "summary.json").write_text(json.dumps({"keep_alive": keep_alive, "seconds": seconds, "every": every, "reading": notes}, indent=1) + "\n")
+    notes = reading(beats, samples, context)
+    (out / "summary.json").write_text(json.dumps({"keep_alive": keep_alive, "context": context, "seconds": seconds, "every": every, "reading": notes}, indent=1) + "\n")
     print("\n".join(notes))
     return 0
 

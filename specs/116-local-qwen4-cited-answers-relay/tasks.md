@@ -37,3 +37,11 @@
 - [x] T30 Relay timeout line names its phase; test updated; `--timestamps` on the relay log capture.
 - [ ] T31 A5 runs the one-pass observation in spec.md with A4 agreed off the pinned model for the window. Not done by the author.
 - [ ] T32 Owner decision on open questions 9 and 10 (and 3 and 6 if the observation shows a slow host).
+
+- [x] T33 Read the host-observed receipt (summary, relay log, resident sizes) and write the follow-up in spec.md and plan.md before the code.
+- [x] T34 Merge `origin/main` (21563ab, PR #159) into the branch; clean, no Spec 116 file touched.
+- [x] T35 Transport, settings, adapter, relay start and exact rebuild: optional answers-only context (16384 or 65536), fourth trial element only when set.
+- [x] T36 Compose, policy pin, trial shell, observer `--context`.
+- [x] T37 Tests and docs.
+- [ ] T38 A5 runs the one-pass synthetic browser validation in spec.md with the observer. Not done by the author.
+- [ ] T39 Owner decision on open questions 11 and 12.

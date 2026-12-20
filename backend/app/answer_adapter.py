@@ -22,6 +22,7 @@ def answer_options():
         settings.document_answer_think,
         settings.document_answer_keep_alive_seconds,
         settings.document_answer_deadline_seconds,
+        settings.document_answer_context_tokens,
     )
     return None if all(value is None for value in values) else answer_trial(*values)
 

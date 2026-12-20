@@ -58,3 +58,12 @@ Each item of spec.md "What changes" maps to a numbered design item above; tests 
 - Smallest change that can separate the causes: a read-only sidecar observer (resident list each second, a fixed 8-token heartbeat at the relay's options and the stack's keep-alive, with the host's own load, prompt, generation and waiting durations), a relay log line that names the timeout phase, and relay log timestamps. Nothing in the product path changes.
 - Rejected: raising the ceiling again, repeating the browser run without timing, changing the lane check to infer another client (the host offers no such list), any alternate model or profile (no evidence supports one), a retry or warm-up, and sending any caller or source content to the observer.
 - Check against the spec: items 1 to 4 of "What changes" map to `scripts/test_answers_host_observe.py` (observer, in `make policy`) and `test_answer_model_relay.py` (timeout phase); the timestamp flag is unproven.
+
+
+## Follow-up t_98880518 (context alignment, reconcile onto main)
+
+- Evidence first (spec.md): the receipt shows 16384/65536 alternation, 9 to 42 s reloads, and that the observer's own heartbeat sent 16384. Not a proven explanation for every stall.
+- Smallest change: one answers-only opt-in option limited to the two contexts (16384, 65536), carried in the existing trial value as an optional fourth element so every unset path and existing assertion keeps its shape; relay rebuild, transport, settings, Compose, policy pin, shell harness and observer take the same value.
+- Rejected: changing defaults, a free context number, touching the invoice profile, editing host or Hermes settings, unloading another model, a retry or warm-up, and building an isolated lane (proposed in spec.md; needs an owner decision and memory).
+- Reconcile: merge rather than rebase, so recorded commit ids stay valid; `origin/main` 21563ab merged cleanly.
+- Check against the spec: items 1 to 5 of "What changes" map to tests in `test_answer_trial_options.py`, `test_answer_model_relay.py`, `test_invoice_trial_options.py`, `test_repository_compose_tags.py` and `scripts/test_answers_host_observe.py` (tasks.md). Status records are updated in the A6 step.

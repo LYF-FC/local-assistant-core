@@ -18,7 +18,8 @@
 #
 # Optional overrides (all non-secret): BUTLER_DOCUMENT_ANSWER_MODEL, BUTLER_DOCUMENT_ANSWER_DIGEST,
 # BUTLER_DOCUMENT_ANSWER_THINK (default false; empty = unset), BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS
-# (default 30; empty = unset), BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS (default unset = cold every call).
+# (default 30; empty = unset), BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS (default unset = cold every call),
+# BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS (default unset = 16384; only 16384 or 65536).
 set -euo pipefail
 umask 077
 head_expected="${1:?expected head commit sha}"
@@ -34,6 +35,8 @@ digest="${BUTLER_DOCUMENT_ANSWER_DIGEST:-5675c05de1b7803300002198bf7410fd1a31bc9
 think="${BUTLER_DOCUMENT_ANSWER_THINK-false}"
 deadline="${BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS-30}"
 keep_alive="${BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS-}"
+context="${BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS-}"
+[[ -z "$context" || "$context" = 16384 || "$context" = 65536 ]] || { echo "REFUSED: BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS must be empty, 16384 or 65536" >&2; exit 2; }
 step="${BUTLER_ANSWERS_TRIAL_STEP-ask}"
 [[ "$step" = ask || "$step" = probe || "$step" = browser ]] || { echo "REFUSED: BUTLER_ANSWERS_TRIAL_STEP must be ask, probe or browser" >&2; exit 2; }
 [[ "$step" != browser || -n "${BUTLER_ALPHA_BROWSER_HOOK-}" && -n "${BUTLER_ALPHA_BROWSER_MOVIES-}" ]] || { echo "REFUSED: the browser step needs BUTLER_ALPHA_BROWSER_HOOK and BUTLER_ALPHA_BROWSER_MOVIES" >&2; exit 2; }
@@ -89,6 +92,7 @@ BUTLER_DOCUMENT_ANSWER_DIGEST=$digest
 BUTLER_DOCUMENT_ANSWER_THINK=$think
 BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS=$deadline
 BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS=$keep_alive
+BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS=$context
 BUTLER_POSTGRES_DB=$database
 BUTLER_POSTGRES_PASSWORD=$(openssl rand -hex 24)
 BUTLER_RUNTIME_PASSWORD=$(openssl rand -hex 24)
@@ -135,7 +139,7 @@ env = services["api"]["environment"]
 assert env["BUTLER_DOCUMENT_ANSWER_URL"] == "http://answer-model-relay:11434"
 print("PASS: the reviewed answers relay is the only service with the added host-facing model network")
 PY
-echo "START: isolated Spec 116 stack, think='$think' deadline='$deadline' keep_alive='$keep_alive'"
+echo "START: isolated Spec 116 stack, think='$think' deadline='$deadline' keep_alive='$keep_alive' context='$context'"
 "${answers[@]}" up -d --wait --wait-timeout 160 --build caddy answer_model_relay
 "${answers[@]}" cp caddy:/data/caddy/pki/authorities/local/root.crt "$tmp/ca.crt"
 curl --fail --silent --show-error --max-time 10 --cacert "$tmp/ca.crt" "https://localhost:$https_port/api/v1/health" > /dev/null
@@ -166,6 +170,6 @@ fi
 lane "after:" || true
 "${answers[@]}" logs --no-color --no-log-prefix --timestamps answer_model_relay > "$out/relay.log" 2>&1 || true
 python3 -B scripts/answers-local-trial.py clean "$origin" "$tmp/ca.crt" || true
-printf 'head=%s model=%s digest=%s think=%s deadline=%s keep_alive=%s step=%s exit=%s\n' "$head_expected" "$model" "$digest" "$think" "$deadline" "$keep_alive" "$step" "$status" > "$out/run.txt"
+printf 'head=%s model=%s digest=%s think=%s deadline=%s keep_alive=%s context=%s step=%s exit=%s\n' "$head_expected" "$model" "$digest" "$think" "$deadline" "$keep_alive" "$context" "$step" "$status" > "$out/run.txt"
 echo "DONE: exit $status; recorded in $out (report.jsonl or probe.jsonl, residency.txt, relay.log, run.txt)"
 exit "$status"

@@ -266,3 +266,56 @@ Exclusive lane, agreed with A4 that nothing else uses the pinned model for the w
 | `context_length` other than 16384 resident | each request reloads | align the context or keep the lane exclusive |
 | Everything fast and the stack still times out | not the host: look at the relay and API transport with the timestamped relay log | to be decided from that log |
 4. Failure reading: a case at about 45 s with `unavailable` means the host needs more than the ceiling (an owner decision, not a bug); a case ending in `409 answers.preparation_expired` means the margin is too small and the preparation life must be reconsidered; any `refused 403` in the relay log is a request defect.
+
+## Follow-up t_98880518: align the opt-in answer context with the resident one (and reconcile onto main)
+
+Branch engineering only; nothing merged, accepted or enabled, and no model was run by the author. This repairs Muse's routing; it is not a new model selection and not an owner acceptance. The brief is the slice brief for this task; every question the owner has not answered stays open below.
+
+### What the receipt shows (read, not re-run)
+
+A1 verified the observer receipt `durable/receipts/spec116/host-observed.QwVrJW`:
+
+- The host's resident list for the pinned model alternated between `context_length` 65536 and 16384. The relay (and the observer's own heartbeat) send `num_ctx` 16384, so whenever another client held the model at 65536 the next 16384 request made the host reload it.
+- Measured load or reload: 42.294 s and 8.933 s. Three 8-token heartbeats got no answer within 60 s. The relay logged `chat 502 timeout ReadTimeout 45.1s` while the pin lookup (`tags 200`) succeeded.
+- When calls succeeded: generation 44 to 49 tokens/s and low observed queueing.
+- Resident size from `ps.jsonl`: 22,052,517,968 bytes at 65536 and 21,985,901,935 bytes at 16384 (both fully in VRAM), a difference of about 66.6 MB. That is this model on this host, as measured.
+
+### What can and cannot be concluded
+
+Context churn is the strongest concrete lead: a 9 to 42 s reload on a 45 s ceiling fits the failure, and the observer's own heartbeat added 16384 requests to the churn. It is **not** a proven explanation for every stall: heartbeats unanswered for 60 s are not explained by a reload alone, and nothing shows who held the host. The change below removes one named cause; it does not claim the timeout is fixed. Stability is to be shown by one recorded synthetic browser run in A5 with the observer.
+
+### What changes (default off; bounds and authorization unchanged)
+
+1. A fourth answers-only option, `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS`, unset by default. Unset keeps `num_ctx` 16384 and everything above exactly (the trial stays a 3-element value and nothing new reaches the child). Set, it must be exactly `16384` or `65536` (five ASCII digits; anything else is refused at settings, relay start, the transport child and the relay's exact-request check). `65536` is the context the host already holds resident; no other size is selectable, so this cannot enlarge the context beyond what the host already runs.
+2. When set, the validated value is sent as `options.num_ctx` by the API transport and rebuilt by the relay; the relay still refuses any body that is not identical to the rebuilt request. Setting only the context counts as setting an option (the one generation may use the remaining deadline, as for the other options).
+3. The invoice profile is independent: its tuple, bounds and `num_ctx` 16384 are unchanged, and the invoice path refuses a context option.
+4. Kept: input caps (16,384 byte child input, 8,192 byte source budget, 32 KiB request), output caps (`num_predict` 256, 32 KiB response), model and endpoint pin, the 45 s maximum deadline, the `think` rule, one generation slot, no retry or fallback, fail closed.
+5. Compose passes the variable to the API and relay; `scripts/check_repository.py` pins it; the trial shell validates, passes and records it in `run.txt`; the host observer takes `--context` (default 16384) for its heartbeat and its churn reading, so it no longer pushes 16384 onto a host holding 65536.
+6. `origin/main` at `21563ab` (PR #159) is merged into this branch as a merge commit, so earlier commits and the evidence naming them keep their identities. The merge was clean and changes no Spec 116 file.
+
+### Memory and operating limits
+
+- The receipt measures about 66.6 MB more resident memory at 65536 than at 16384 for this model on this host. Aligning therefore adds about that much to a model the host already holds at 65536; this is a measurement, not a guarantee for another model or host. The observer records `size` and `size_vram` for A5 to confirm.
+- The relay container limits (128 MiB, 32 pids, read-only root, all capabilities dropped) are unchanged: the context is a number in a request, and the relay holds no KV cache.
+- Operating rule, not enforced by code: 65536 is meant to match a host whose resident instance is already 65536. If another client later holds the model at a different context, the churn returns. An isolated inference lane (a separate model instance or runtime for Butler) would avoid sharing; it needs a second resident model or runtime, which the brief does not authorise and host memory may not allow, so it is **proposed, not built** (question 11).
+- The global host settings, other workers' models and Hermes contexts are not touched; nothing is unloaded; no live access is enabled.
+
+### Clarifications
+
+1. *Why not make 65536 the default?* The brief keeps the short-context defaults and aligns only an explicit bounded profile.
+2. *Why only two values?* A free number could cause the very reload this avoids, and larger contexts cost memory nobody agreed to.
+3. *Does a matching context guarantee no reload?* No. It removes the mismatch the receipt shows; a keep-alive expiry, an eviction by another model or another client's different context can still reload.
+4. *Migration or grants?* None; nothing awaits owner approval on a database account.
+
+### Open questions added (the owner has not answered any)
+
+11. Should Butler's answers get an isolated inference lane (separate model instance or runtime) instead of sharing the host's resident instance, accepting the extra memory? Nothing here builds one.
+12. Is 65536 the context the owner wants kept resident for this model, or was it incidental to another worker's settings?
+
+### One-pass synthetic validation (for A5; not run)
+
+Exclusive lane agreed with A4. Same head, `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS=65536`, `think=false`, deadline 45, keep-alive 600:
+
+1. `python3 -B scripts/answers-host-observe.py <dir outside the worktree> --keep-alive 600 --context 65536 --seconds 300`; wait for `READY`.
+2. `BUTLER_DOCUMENT_ANSWER_CONTEXT_TOKENS=65536 BUTLER_ANSWERS_TRIAL_STEP=browser ... bash scripts/answers-local-trial.sh <head> <out>` once.
+3. Stable means: `ps.jsonl` shows one `context_length` (65536) throughout, no heartbeat load above 5 s after the first, and the browser case answers inside the deadline with a validated citation. Anything else is reported as it is, including a stall that is not a reload.

@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     document_answer_think: bool | None = None
     document_answer_keep_alive_seconds: int | None = None
     document_answer_deadline_seconds: int | None = None
+    # Exactly 16384 or 65536 (checked in `answer_trial`); unset keeps 16384.
+    document_answer_context_tokens: int | None = None
     # Spec 082 invoice drafting has its own switch and pin; enabling answers never enables it.
     invoice_draft_url: str = "http://host.docker.internal:11434"
     invoice_drafts_enabled: bool = False
@@ -134,12 +136,18 @@ class Settings(BaseSettings):
     def strict_answer_seconds(cls, value):
         return answer_option("seconds", value)
 
+    @field_validator("document_answer_context_tokens", mode="before")
+    @classmethod
+    def strict_answer_context(cls, value):
+        return answer_option("context", value)
+
     @model_validator(mode="after")
     def answer_trial_options(self):
         answer_trial(
             self.document_answer_think,
             self.document_answer_keep_alive_seconds,
             self.document_answer_deadline_seconds,
+            self.document_answer_context_tokens,
         )
         return self
 

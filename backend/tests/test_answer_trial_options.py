@@ -40,6 +40,7 @@ def profile(monkeypatch, **values):
         "document_answer_think",
         "document_answer_keep_alive_seconds",
         "document_answer_deadline_seconds",
+        "document_answer_context_tokens",
     ):
         monkeypatch.setattr(settings, name, values.get(name, "" if name.endswith("url") else None))
 
@@ -407,3 +408,116 @@ def test_answers_with_options_stay_exact_grounded_and_honest(auth_client, monkey
         assert value["passages"][0]["document"]["id"] == row["id"]
     else:
         assert value["passages"] == []
+
+
+# --- spec 116 t_98880518: an explicit, bounded answer context --------------------------------------
+
+
+def test_the_context_is_unset_by_default_and_a_blank_compose_value_is_unset():
+    assert Settings(postgres_password=PASSWORD).document_answer_context_tokens is None
+    blank = Settings(postgres_password=PASSWORD, document_answer_context_tokens="")
+    assert blank.document_answer_context_tokens is None
+    assert (
+        Settings(
+            postgres_password=PASSWORD, document_answer_context_tokens="65536"
+        ).document_answer_context_tokens
+        == 65536
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0,
+        1,
+        8192,
+        32768,
+        65535,
+        65537,
+        131072,
+        "032768",
+        "6553",
+        "655360",
+        "65536.0",
+        "6.5e4",
+        "+65536",
+        "-65536",
+        " 65537",
+        "65_536",
+        True,
+        False,
+        65536.0,
+        "sixty-five-thousand",
+    ],
+)
+def test_no_context_but_the_two_known_ones_is_accepted(value):
+    with pytest.raises(ValueError):
+        Settings(postgres_password=PASSWORD, document_answer_context_tokens=value)
+    with pytest.raises(ValueError):
+        answer_trial(None, None, None, value)
+
+
+def test_the_context_changes_only_num_ctx_and_unset_stays_16384():
+    default = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES)
+    wide = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, (None, 0, 12, 65536))
+    narrow = chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, (None, 0, 12, 16384))
+    assert wide["options"] == {"temperature": 0, "num_predict": 256, "num_ctx": 65536}
+    assert narrow["options"]["num_ctx"] == 16384 and narrow == default
+    assert {k: v for k, v in wide.items() if k != "options"} == {
+        k: v for k, v in default.items() if k != "options"
+    }
+    # Output and input caps are not part of the option.
+    assert wide["options"]["num_predict"] == 256
+
+
+def test_the_unset_trial_keeps_three_elements_and_the_set_one_appends_the_context():
+    assert answer_trial() == (None, 0, 12)
+    assert answer_trial(False, 600, 45) == (False, 600, 45)
+    assert answer_trial(None, None, None, 65536) == (None, 0, 12, 65536)
+    assert answer_trial(False, 1800, 45, 65536) == (False, 1800, 45, 65536)
+    # The 45 second maximum and every other bound are unchanged with a context.
+    for bad in [(None, 0, 46, 65536), (True, 0, 12, 65536), (None, 1801, 12, 65536)]:
+        with pytest.raises(ValueError):
+            answer_trial(*bad)
+
+
+def test_the_invoice_task_refuses_any_context():
+    with pytest.raises(TypeError):  # the invoice function has no such parameter at all
+        local_answer_transport.invoice_trial(None, None, None, 65536)
+    with pytest.raises(ValueError):
+        local_answer_transport.task_trial("invoice", None, None, None, 65536)
+    with pytest.raises(ValueError):
+        chat_payload(MODEL, "invoice", QUESTION, "en", SOURCES, (None, 0, 12, 65536))
+    assert chat_payload(MODEL, "invoice", QUESTION, "en", SOURCES)["options"]["num_ctx"] == 16384
+
+
+def test_the_context_alone_turns_the_validated_trial_on_and_reaches_the_child(monkeypatch):
+    profile(monkeypatch, document_answer_context_tokens=65536)
+    assert answer_adapter.configuration()[4] == (None, 0, 12, 65536)
+    record, _, _ = run_adapter(monkeypatch)
+    assert record["timeout"] == 12 and record["body"]["trial"] == [None, 0, 12, 65536]
+    profile(monkeypatch, document_answer_context_tokens=65536, document_answer_deadline_seconds=45)
+    record, _, _ = run_adapter(monkeypatch)
+    assert record["timeout"] == 45 and record["body"]["trial"] == [None, 0, 45, 65536]
+    # Without it nothing new is sent, exactly as before.
+    profile(monkeypatch)
+    record, _, _ = run_adapter(monkeypatch)
+    assert "trial" not in record["body"]
+
+
+def test_the_transport_sends_the_selected_context_to_the_relay_and_refuses_another(monkeypatch):
+    trial = (False, 0, 45, 65536)
+    seen = recording_runtime(monkeypatch)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=trial
+    )
+    assert outcome["status"] == "selected"
+    assert seen["payload"]["options"]["num_ctx"] == 65536
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, trial)
+    for bad in [(False, 0, 45, 32768), (False, 0, 45, 65536, 1)]:
+        unreached = recording_runtime(monkeypatch)
+        refused = local_answer_transport.select_passages(
+            QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=bad
+        )
+        assert refused == {"status": "unavailable", "invoked": False, "selection": None}
+        assert unreached["reads"] == {}
