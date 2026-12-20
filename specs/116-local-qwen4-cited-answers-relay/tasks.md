@@ -25,3 +25,9 @@
 - [x] T20 Browser spec annotations and shell steps (`probe`, `browser`, residency record).
 - [ ] T21 A5 runs the controlled follow-up in spec.md (two cold runs, exclusive lane). Not done by the author.
 - [ ] T22 Owner decision on open questions 6 and 7.
+
+- [x] T23 Read the nested deadlines (settings, adapter, child, relay, preparation life, locks, driver, browser spec) and compare the browser and API French fixtures; write the follow-up in spec.md and plan.md before the code.
+- [x] T24 `MAX_ANSWER_DEADLINE` 45; `PREPARATION_SECONDS`; driver cap; docs.
+- [x] T25 Tests: bounds 45 accepted and 46 refused at settings, transport, child and relay start; the one generation may wait past 30 s up to 45 s; the 10 s margin under the preparation life; defaults unchanged; invoice bounds unchanged; driver timeout 60 s at 45.
+- [ ] T26 A5 runs the one-pass validation in spec.md with the real stack and model. Not done by the author.
+- [ ] T27 Owner decision on open questions 4 and 8.

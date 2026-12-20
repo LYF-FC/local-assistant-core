@@ -42,3 +42,11 @@ Each item of spec.md "What changes" maps to a numbered design item above; tests 
 - Code change kept to what the evidence shows is broken or missing: the relay's unhandled broken-pipe traceback and its cause-free `chat 502` line; the lack of a comparable evidence digest, an exclusive-lane guard and a residency record in the harness.
 - Rejected: raising the deadline or the 30 s maximum, any retry, any warm-up call made by Butler, a second endpoint or model, logging caller content or a hash of it in the relay (its rule is that nothing a caller sent is logged), and making the relay's deadline shorter than the API's (a behaviour change the evidence does not require).
 - Check against the spec: each change above traces to a numbered item in spec.md "What changes"; the controlled comparison is a procedure for A5, not something this slice ran.
+
+
+## Follow-up t_cc25169d (opt-in 45 s ceiling)
+
+- Review first (spec.md table): every layer already follows the one validated trial; the only things that did not were the ceiling constant itself and the driver's client-timeout cap. The preparation life and the source locks are the two costs of a longer wait.
+- Smallest change: `MAX_ANSWER_DEADLINE` 45, `PREPARATION_SECONDS` named, driver cap 45, docs, and tests that fix the new bounds, the 10 s margin and the unchanged defaults.
+- Rejected: lengthening the preparation life, a retry or warm-up, a fallback endpoint or model, a keep-alive default, a change to the relay's start of its own deadline, changing the harness default away from 30, and any claim about why the French call exceeded 30 s.
+- Check against the spec: items 1 to 4 of "What changes" map to the tests in `test_answer_trial_options.py`, `test_answer_model_relay.py`, `test_invoice_trial_options.py` and `test_answers_local_trial.py` listed in tasks.md. The status records are updated in the A6 step.

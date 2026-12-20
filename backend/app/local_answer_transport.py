@@ -96,10 +96,12 @@ DEFAULT_DEADLINE = 12
 # Spec 113: the invoice task may opt into these bounds; unset keeps the spec 082 behaviour.
 MAX_KEEP_ALIVE = 1800
 MAX_DEADLINE = 45
-# Spec 116: the answers task has its own opt-in options and its own, tighter deadline bound. A reply
-# must be validated and returned inside the 60 second life of a prepared answer.
+# Spec 116: the answers task has its own opt-in options and its own deadline bound. A reply must be
+# validated and returned inside the 60 second life of a prepared answer (`document_answers.
+# PREPARATION_SECONDS`; a test keeps this ceiling at least 10 seconds under it). It was 30 and
+# became 45 in the follow-up for task t_cc25169d; the default stays 12 and nothing is set by default.
 MAX_ANSWER_KEEP_ALIVE = 1800
-MAX_ANSWER_DEADLINE = 30
+MAX_ANSWER_DEADLINE = 45
 # (maximum keep-alive seconds, maximum deadline seconds) per task. A task not listed has no options.
 TRIAL_BOUNDS = {
     "invoice": (MAX_KEEP_ALIVE, MAX_DEADLINE),

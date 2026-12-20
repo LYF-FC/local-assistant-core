@@ -179,12 +179,18 @@ def test_settings_accept_the_bounded_trial_from_environment_strings():
 
 
 def test_the_invoice_maxima_do_not_carry_over_to_document_answers():
-    # Spec 116 gave answers their own options and their own tighter bounds; the invoice trial's
-    # 45 second deadline is refused for answers at every hop, and answers cannot gain it.
-    with pytest.raises(ValueError):
-        chat_payload(MODEL, "answers", "q", "en", SOURCES, TRIAL)
+    # Spec 116 gave answers their own options and their own bounds. They were 30 seconds for answers
+    # and 45 for invoices; the follow-up for t_cc25169d raised the answers ceiling to 45 as an
+    # opt-in, so the two tables now hold equal values. They remain separate entries: neither task
+    # can exceed 45 and an unknown task has no options.
+    assert local_answer_transport.TRIAL_BOUNDS["invoice"] == (1800, 45)
+    assert local_answer_transport.TRIAL_BOUNDS["answers"] == (1800, 45)
+    beyond = (False, 1800, 46)
+    for task in ("invoice", "answers"):
+        with pytest.raises(ValueError):
+            chat_payload(MODEL, task, "q", "en", SOURCES, beyond)
     outcome = local_answer_transport.select_passages(
-        "q", "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=TRIAL
+        "q", "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=beyond
     )
     assert outcome == {"status": "unavailable", "invoked": False, "selection": None}
     with pytest.raises(ValueError):
@@ -283,7 +289,8 @@ def test_the_child_passes_a_valid_trial_and_refuses_any_other(monkeypatch):
     # The same trial under the answers task is judged by the answers bounds, never the invoice ones.
     answers = {"endpoint": "http://127.0.0.1:11434", "task": "answers"}
     assert child_main(monkeypatch, trial=[False, 0, 30], **answers)[0][-1] == (False, 0, 30)
-    assert child_main(monkeypatch, trial=[False, 0, 45], **answers) == []
+    assert child_main(monkeypatch, trial=[False, 0, 45], **answers)[0][-1] == (False, 0, 45)
+    assert child_main(monkeypatch, trial=[False, 0, 46], **answers) == []
 
 
 def mock_runtime(monkeypatch, handler):

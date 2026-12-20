@@ -133,10 +133,12 @@ class DriverTests(unittest.TestCase):
 
     def test_answer_requests_wait_longer_than_the_app_deadline(self):
         os.environ.pop("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", None)
-        self.assertEqual(trial.answer_timeout(), 45)
-        os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"] = "99"
+        self.assertEqual(trial.answer_timeout(), 45)  # the harness default deadline is 30
+        os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"] = "45"
         try:
-            self.assertEqual(trial.answer_timeout(), 45)
+            self.assertEqual(trial.answer_timeout(), 60)
+            os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"] = "99"
+            self.assertEqual(trial.answer_timeout(), 60)  # never above the product ceiling plus overhead
         finally:
             del os.environ["BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS"]
 

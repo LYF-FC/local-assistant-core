@@ -386,7 +386,7 @@ def start(monkeypatch, **environment):
         {"BUTLER_DOCUMENT_ANSWER_MODEL": "qwen4:1b-cloud\n"},
         {"BUTLER_DOCUMENT_ANSWER_THINK": "true"},
         {"BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS": "1801"},
-        {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "31"},
+        {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "46"},
         {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "11"},
         {"BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS": "1e1"},
     ],
@@ -414,6 +414,11 @@ def test_the_relay_starts_on_the_internal_name_with_the_exact_pin_and_options(mo
         }
     ]
     assert start(monkeypatch, **FULL)[0]["trial"] == (None, 0, 12)
+    assert start(monkeypatch, **FULL, BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS="45")[0]["trial"] == (
+        None,
+        0,
+        45,
+    )
 
 
 # --- who may address the relay ------------------------------------------------------------------
@@ -474,8 +479,8 @@ def test_each_relay_is_addressable_by_its_own_task_only(monkeypatch, task, endpo
 
 def test_the_answer_options_have_their_own_bounds():
     assert answer_trial() == (None, 0, 12)
-    assert answer_trial(False, 1800, 30) == (False, 1800, 30)
-    for trial in ((True, 0, 12), (None, 1801, 12), (None, 0, 31), (None, 0, 11), (0, 0, 12)):
+    assert answer_trial(False, 1800, 45) == (False, 1800, 45)
+    for trial in ((True, 0, 12), (None, 1801, 12), (None, 0, 46), (None, 0, 11), (0, 0, 12)):
         with pytest.raises(ValueError):
             answer_trial(*trial)
         with pytest.raises(ValueError):

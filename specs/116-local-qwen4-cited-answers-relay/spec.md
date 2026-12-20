@@ -143,3 +143,62 @@ Reading: both cold calls near or past 30 s means the cold load itself does not f
 
 6. If a cold first question does not fit 30 s on the family Mini, which does the owner prefer: a longer deadline (the 60 s preparation life caps it below 60), a keep-alive so the model stays resident (host memory of about 22 GB), a warm-up the operator triggers, or accepting `unavailable` with source excerpts for the first question after idle? Nothing here chooses.
 7. May the trial lane ever unload the host model itself (a host-runtime change), or does that stay a manual operator step? This slice makes A5 do it.
+
+
+## Follow-up t_cc25169d: an opt-in 45 second answer ceiling (synthetic-only candidate)
+
+The slice brief is task `t_cc25169d`, released by A1 under standing delegation at head `1fd033d1`. It is not an owner decision, and the 45 second figure is a candidate for the owner's quality preference, not an accepted setting. A1 authorised a synthetic-only test of a finite 45 second opt-in ceiling; defaults stay unchanged and enabling the family stack is separate. The review and the first draft of this section came before the code change; the clarifications, validation plan and test list were completed after it.
+
+### What the brief reports (taken from the brief, not re-read)
+
+The receipt `durable/receipts/spec116/controlled-cold.nZVHVW` is outside this worktree and was **not opened** by the author. The brief says: cold API question `en` succeeded in 2.746 s; the browser `en` question succeeded in 7.584 s with the same exact source digest; the browser `fr` question that followed timed out at 30.091 s; the relay tags were healthy and the pinned model was the sole resident model before and after. No cause is claimed here: a cold-start diagnosis is not supported by these numbers (the cold API call was fast), and a 30 s ceiling cannot be shown to be the cause of a call that did not finish in 30 s, only to have cut it.
+
+### Review of the nested deadlines (read from the code)
+
+| Layer | Bound today | Follows the ceiling? |
+|---|---|---|
+| Settings, transport, relay start | all use `task_trial("answers", ...)`, whose maximum is `MAX_ANSWER_DEADLINE` (30) | yes: one constant |
+| API parent process | kills the child at `seconds` after `Popen` (`answer_adapter._select`) | yes, from the validated trial |
+| Child transport | one `/api/chat` read may use what is left of `seconds` after the manifest check | yes |
+| Relay | deadline is `seconds` after it receives the generation request, so it ends after the API's own | yes, same trial; the API still gives up first |
+| Preparation life | 60 s from `prepare`, rechecked after the model call (`409 answers.preparation_expired`) | **margin shrinks from 30 s to 15 s at a 45 s deadline** |
+| Source row locks | share-locked through dispatch, which includes the model wait | held up to 45 s instead of 30 s (writers to those rows wait) |
+| Browser screen | no client timeout; cancel aborts the browser request only | unchanged |
+| Browser test | answer wait 60 s, test limit 300 s | 15 s margin; unchanged |
+| Driver client | `answer_timeout()` capped the app deadline at 30 s, plus 15 s | **would abort first at 45 s: must follow** |
+| Proxy and server | no read timeout is configured in `infra/` or the API start | unchanged (checked by search, not run) |
+
+### Direct comparison of the browser and API French fixtures
+
+The browser case `fr` and the driver case `fr` use the same question (`Quel est le montant total de la facture Lumière ?`), language `fr`, scope `household_shared` and the same seeded corpus, and the browser's `max_bytes` (8192) equals the route default the driver uses. The relay rebuilds the only permitted request from question, language and sources, so a request difference is excluded by construction when the digests are equal. The one difference the code shows is not in the request: in the recorded browser run the French question followed an English one in the same session. Why it took longer than 30 s is **not known**.
+
+### What changes (code, default off)
+
+1. `MAX_ANSWER_DEADLINE` 30 to 45. The valid range of `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS` becomes 12 to 45. The default is still unset (12 s, 4 s per call, byte-identical child input), nothing in Compose sets it, and the harness default stays 30. Equal to the invoice maximum but a separate table entry.
+2. `document_answers.PREPARATION_SECONDS = 60`, the existing literal named so a test can hold the ceiling at least 10 s under it.
+3. The driver's client timeout cap follows (45 s plus 15 s).
+4. Docs: `docs/DOCUMENT_ANSWERS.md`.
+
+Not changed: the model pin and `qwen4:` prefix, the digest check, the fixed scope and exact-rebuild gate, the relay network and no cloud path, no retry, no fallback model or endpoint, no warm-up call, keep-alive (still unset), authorization, the invoice relay and invoice bounds, the 60 s preparation life, statuses and audit. A longer deadline only lets the one existing call wait longer before the existing `unavailable`.
+
+No migration, grant or database change; nothing awaits owner approval on a database account. Enabling the 45 s setting on the family stack awaits the owner (open question 4 below, now asked for 45 s).
+
+### Clarifications
+
+1. *Why 45 and not the smallest higher value?* The brief names 45 s as the finite ceiling. The 60 s preparation life leaves 15 s for validation and the release audit, which are database reads and one audit write; a test keeps the ceiling at least 10 s under the life.
+2. *Why not lengthen the preparation life?* It would be a second behaviour change and also lengthens how long a stale prepared answer can be released; not needed at 45 s.
+3. *Does this make the browser FR case pass?* Unknown. It lets a call that needs 30 to 45 s finish. If the host does not answer in 45 s the result is still an honest `unavailable`.
+
+### Open questions (the owner has not answered any)
+
+4. (Restated) Is a 45 second ceiling on an interactive answer acceptable, with the source row locks held for that long, or should a slow answer report `unavailable` sooner?
+8. If the one-pass validation below shows French or any case needs more than about 30 s with the model resident, is that acceptable for the family, or does it call for the keep-alive or model decision (open questions 3 and 6)?
+
+### One-pass synthetic validation plan (for A5; not run)
+
+One run, exclusive lane, same head, the pinned model, cold start once, `BUTLER_DOCUMENT_ANSWER_THINK=false`, `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS=45`, keep-alive as in the controlled run, no other setting changed:
+
+1. `BUTLER_ANSWERS_TRIAL_STEP=probe` once, then the API `ask` step (all seven slots plus denials), then the browser step, in that order, each with `residency.txt`.
+2. Record per case wall seconds, `status`, `sources_sha256` and `max_bytes`; the browser `fr` and `fr-late` cases are the ones that failed or are slowest.
+3. Pass reading: every case `answered` or its expected abstention; no wall above 45 s plus the route overhead; no `answers.preparation_expired`; the relay log shows no `abandoned`; the pinned model is the only resident model before and after; `execution_allowed` false everywhere; denials unchanged (401/403, `no_sources` without a model call); the invoice relay is not started in that project.
+4. Failure reading: a case at about 45 s with `unavailable` means the host needs more than the ceiling (an owner decision, not a bug); a case ending in `409 answers.preparation_expired` means the margin is too small and the preparation life must be reconsidered; any `refused 403` in the relay log is a request defect.

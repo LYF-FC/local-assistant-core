@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app import answer_adapter, local_answer_transport
+from app import answer_adapter, document_answers, local_answer_transport
 from app.config import Settings, settings
 from app.local_answer_transport import ANSWER_RELAY_URL, answer_trial, chat_payload
 
@@ -108,8 +108,7 @@ def test_any_one_option_turns_the_validated_trial_on(monkeypatch):
         {"document_answer_keep_alive_seconds": -1},
         {"document_answer_keep_alive_seconds": "forever"},
         {"document_answer_keep_alive_seconds": "1e1"},
-        {"document_answer_deadline_seconds": 31},
-        {"document_answer_deadline_seconds": 45},
+        {"document_answer_deadline_seconds": 46},
         {"document_answer_deadline_seconds": 11},
         {"document_answer_deadline_seconds": "12.0"},
         {"document_answer_deadline_seconds": True},
@@ -137,8 +136,13 @@ def test_settings_accept_the_bounded_options_from_environment_strings():
 def test_answer_and_invoice_options_are_separate_settings():
     values = Settings(postgres_password=PASSWORD, invoice_draft_deadline_seconds=45)
     assert values.document_answer_deadline_seconds is None
-    with pytest.raises(ValidationError):  # the invoice maximum is not an answers value
-        Settings(postgres_password=PASSWORD, document_answer_deadline_seconds=45)
+    # Setting one task's options never sets the other's, and neither accepts more than 45.
+    values = Settings(postgres_password=PASSWORD, document_answer_deadline_seconds=45)
+    assert values.invoice_draft_deadline_seconds is None
+    with pytest.raises(ValidationError):
+        Settings(postgres_password=PASSWORD, document_answer_deadline_seconds=46)
+    with pytest.raises(ValidationError):
+        Settings(postgres_password=PASSWORD, invoice_draft_deadline_seconds=46)
 
 
 # --- application, child adapter, transport ------------------------------------------------------
@@ -197,6 +201,7 @@ def test_unset_options_send_nothing_new_to_the_child_and_keep_twelve_seconds(mon
     [
         ({"document_answer_think": False}, (False, 0, 12), 12),
         ({"document_answer_deadline_seconds": 30}, (None, 0, 30), 30),
+        ({"document_answer_deadline_seconds": 45}, (None, 0, 45), 45),
         (
             {"document_answer_think": False, "document_answer_deadline_seconds": 20},
             (False, 0, 20),
@@ -266,6 +271,31 @@ def test_an_answer_with_options_may_use_the_deadline_for_its_one_generation_only
     assert seen["payload"]["think"] is False and seen["payload"]["keep_alive"] == 0
 
 
+def test_the_forty_five_second_ceiling_lets_the_one_generation_wait_up_to_it_and_no_longer(
+    monkeypatch,
+):
+    seen = recording_runtime(monkeypatch)
+    ceiling = (False, 0, 45)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers", trial=ceiling
+    )
+    assert outcome["status"] == "selected"
+    assert seen["reads"]["/api/tags"] <= 4, "manifest reads keep their short limit"
+    assert 30 < seen["reads"]["/api/chat"] <= 45
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, ceiling)
+
+
+def test_the_ceiling_leaves_room_in_the_life_of_a_prepared_answer():
+    # Validation, two session re-checks and the release audit must fit after the one model call.
+    assert local_answer_transport.MAX_ANSWER_DEADLINE == 45
+    assert document_answers.PREPARATION_SECONDS == 60
+    assert local_answer_transport.MAX_ANSWER_DEADLINE + 10 <= document_answers.PREPARATION_SECONDS
+    # The invoice bounds are the invoice task's own and did not move; the default stays 12.
+    assert local_answer_transport.TRIAL_BOUNDS["invoice"] == (1800, 45)
+    assert answer_trial() == (None, 0, 12)
+    assert Settings(postgres_password=PASSWORD).document_answer_deadline_seconds is None
+
+
 def test_a_slow_generation_is_unavailable_not_an_answer(monkeypatch):
     def handler(request):
         if request.url.path == "/api/tags":
@@ -279,7 +309,7 @@ def test_a_slow_generation_is_unavailable_not_an_answer(monkeypatch):
     assert outcome == {"status": "unavailable", "invoked": True, "selection": None}
 
 
-@pytest.mark.parametrize("trial", [(True, 0, 12), (None, 1801, 12), (None, 0, 31), (None, 0, 11)])
+@pytest.mark.parametrize("trial", [(True, 0, 12), (None, 1801, 12), (None, 0, 46), (None, 0, 11)])
 def test_invalid_answer_options_never_reach_a_model(monkeypatch, trial):
     seen = recording_runtime(monkeypatch)
     with pytest.raises(ValueError):
@@ -298,7 +328,7 @@ def test_the_trial_request_changes_only_the_two_options():
     assert {k: v for k, v in payload.items() if k not in ("think", "keep_alive")} == {
         k: v for k, v in default.items() if k not in ("think", "keep_alive")
     }
-    assert answer_trial(False, 1800, 30) == (False, 1800, 30)
+    assert answer_trial(False, 1800, 45) == (False, 1800, 45)
 
 
 # --- the route: options never loosen the fences around it ---------------------------------------

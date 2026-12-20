@@ -32,7 +32,7 @@ SHARED, PRIVATE = "household_shared", "member_a_private"
 ROUTE = "/api/v1/document-answers"
 # The Mini host runtime, read-only, only to record whether the pinned model was resident.
 HOST_RUNTIME = "http://127.0.0.1:11434/api/ps"
-# The app's answer deadline (at most 30 s, never loosened here) plus overhead for retrieval and the
+# The app's answer deadline (at most 45 s, never loosened here) plus overhead for retrieval and the
 # relay hop: an answer request is given longer than the app waits, so the client never aborts first.
 ANSWER_OVERHEAD = 15
 
@@ -194,7 +194,7 @@ def answer_timeout():
         deadline = int(os.environ.get("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", "30"))
     except ValueError:
         deadline = 30
-    return min(max(deadline, 1), 30) + ANSWER_OVERHEAD
+    return min(max(deadline, 1), 45) + ANSWER_OVERHEAD
 
 
 ASKED = {"error": None}  # sanitized failure text of the latest answer request, if any

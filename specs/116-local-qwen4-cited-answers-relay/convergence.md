@@ -93,3 +93,37 @@ Unchanged: deadline and its 30 s maximum, authorization, endpoint and model pinn
 1. A5 runs the two cold, exclusive-lane comparisons in spec.md (API `probe`, then browser) and reports the numbers honestly.
 2. Owner answers to open questions 6 and 7 (and the earlier ones) before any enablement.
 3. The relay's deadline still starts a little after the API's, so on a timeout the relay always replies to an abandoned caller; now logged, not changed.
+
+## Follow-up t_cc25169d: an opt-in 45 second answer ceiling
+
+Branch engineering only; nothing merged, accepted, enabled or run against a model. Base `1fd033d1`. Status records are updated in the A6 step. The 45 second figure is a candidate for the owner's quality preference, not an accepted setting.
+
+### Implemented
+
+| Item | Where |
+|---|---|
+| `MAX_ANSWER_DEADLINE` 30 to 45 (valid range of `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS` is now 12 to 45; unset stays 12 s and 4 s per call) | `backend/app/local_answer_transport.py` |
+| `PREPARATION_SECONDS = 60` named (value unchanged) | `backend/app/document_answers.py` |
+| Driver client timeout cap follows (45 s plus 15 s) | `scripts/answers-local-trial.py` |
+| Docs | `docs/DOCUMENT_ANSWERS.md` |
+| Follow-up sections | `spec.md`, `plan.md`, `tasks.md` |
+
+Unchanged: model pin and `qwen4:` prefix, digest check, fixed scope, exact-rebuild gate, relay topology and network (no cloud path), no retry, fallback, warm-up or keep-alive default, authorization, the invoice relay and its bounds, the 60 s preparation life, the harness default deadline (30), migrations and grants. The spec section was written after the review and before the code; its clarifications and test list were finished after it.
+
+### Tested, and at which level
+
+- `ruff check` and `ruff format --check`: clean.
+- With `--allow-unix-socket` (the sandbox blocks the socket pair the route test client needs): `test_answer_trial_options.py`, `test_document_answers.py`, `test_document_answers_retrieval.py`, `test_answer_adapter.py`: 96 passed. Without it, 5 route tests of `test_answer_trial_options.py` error at fixture setup, as every route test does on this machine. `test_answer_model_relay.py` and `test_invoice_trial_options.py` pass (222 passed across the three files).
+- New or changed assertions: 45 accepted and 46 refused at settings, transport, child and relay start; the one generation may wait past 30 s up to 45 s while manifest reads keep 4 s; the ceiling is at least 10 s under the 60 s preparation life; defaults unset; invoice bounds still `(1800, 45)`; driver timeout 60 s at 45 and never above. Two invoice-test assertions whose meaning changed (the invoice maximum used to be refused for answers) were rewritten, stated in the test.
+- `python3 -B -m unittest scripts.test_answers_local_trial`: 9 passed. `make policy`: passed.
+- `make check`: the backend step ran to its end: 3487 passed, 51 failed, 652 errors, the same failure and error counts recorded in the earlier 116 convergence (recovery-set, recovery-staging and calendar-fetch tests, and route tests that need a socket pair; untouched here; the base was not re-run), so the run stopped at the backend step and the steps after it in `make check` did not run. Frontend untouched and not re-run.
+
+### Not run
+
+Docker, the isolated stack, `scripts/answers-local-trial.sh`, any real model, the browser specification, real PostgreSQL (no database code changed), hosted CI. The receipt `controlled-cold.nZVHVW` was not opened (outside the worktree); its numbers are quoted from the brief. No latency, quality or cause result exists for 45 s.
+
+### Remains
+
+1. A5 runs the one-pass validation in spec.md with the pinned model (candidate: `BUTLER_DOCUMENT_ANSWER_THINK=false`, `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS=45`).
+2. Owner answers to open questions 4 and 8 (and the earlier ones) before any enablement on the family stack.
+3. Risks: source rows stay share-locked up to 45 s during a model wait; the margin under the 60 s preparation life is 15 s; an abandoned request holds the relay slot until 45 s, so the next question can be `unavailable`.
