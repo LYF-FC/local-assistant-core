@@ -120,13 +120,18 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         """Nothing a caller sent is ever logged."""
 
-    def reply(self, route, status, body=b"{}"):
-        print(f"answer-relay {route} {status}", flush=True)
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+    def reply(self, route, status, body=b"{}", note=""):
+        """Answer the caller. One that already gave up is an abandoned call, not a failure here."""
+        print(f"answer-relay {route} {status}{note}", flush=True)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            print(f"answer-relay {route} abandoned{note}", flush=True)
+            self.close_connection = True
 
     def do_GET(self):
         if self.path != "/api/tags":
@@ -153,16 +158,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply("refused", 403)
         if not self.server.generation.acquire(blocking=False):
             return self.reply("chat", 503)
+        started = time.monotonic()
         try:
             # Matches the API transport's overall deadline, so an abandoned call is not left running.
-            deadline = time.monotonic() + self.server.trial[2]
+            deadline = started + self.server.trial[2]
             self.server.pinned(deadline)
             body = self.server.call("POST", "/api/chat", RESPONSE_LIMIT, deadline, payload)
-        except (httpx.HTTPError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
-            return self.reply("chat", 502)
+        except (
+            httpx.HTTPError,
+            UnicodeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RecursionError,
+        ) as e:
+            # The kind of failure and the elapsed time, never anything the caller sent: this is what
+            # tells a host that did not answer in time from a refusal.
+            kind = "timeout" if isinstance(e, httpx.TimeoutException) else type(e).__name__
+            return self.reply("chat", 502, note=f" {kind} {time.monotonic() - started:.1f}s")
         finally:
             self.server.generation.release()
-        self.reply("chat", 200, body)
+        self.reply("chat", 200, body, f" {time.monotonic() - started:.1f}s")
 
 
 def json_bytes(value):

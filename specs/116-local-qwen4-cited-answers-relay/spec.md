@@ -94,3 +94,52 @@ None. No migration, table, column, index, grant, role or audit event type is add
 4. Is a 30 second ceiling on an interactive answer acceptable, or should an answer slower than 12 seconds simply report `unavailable`?
 5. Is `think:false` (answer only) acceptable for quality, once the harness has recorded the four cases? It is unmeasured here.
 6. The spec 115 questions about the candidate cap, the five-passage selector limit and the plural fold remain open.
+
+
+## Follow-up t_c8862d89: the recorded browser timeout (diagnosis, no model run by the author)
+
+The slice brief is task `t_c8862d89`, released by A1 under standing delegation at head `5b57bcda`. It is not an owner decision. This section was written after the diagnosis and the small code change, not before them.
+
+### What the recording shows (read, not re-run)
+
+Sources read: A1 receipt `a1-trusted-browser.dd4zpS` (`run.txt`, `relay.log`, `browser.log`, `run-browser.sh`, `browser-hook.sh`), A5 receipt `a5-exact-trial.5HQsEq`, and the Playwright `report.json` and `error-context.md` of the failed run. The `trace.zip` and `video.webm` were **not opened** (the author's session could not unpack files outside the worktree), so nothing below rests on them.
+
+| Fact | Source |
+|---|---|
+| Head `5b57bcda`, pinned `qwen4:35b-a3b-q4_K_M`, `think=false`, deadline 30, keep-alive 600; the browser run exited 1 | `run.txt` |
+| TLS trusted, login 200; the first browser question (`en`, scope shared, `max_bytes` 8192) returned `unavailable`, `model_invoked=true`, wall **30.109 s** (the whole 30 s deadline); the page still showed the one selected source (lines 1 to 4) and "Local model unavailable · source excerpts remain available" | `report.json`, `error-context.md` |
+| Relay log: `tags 200`, then `chat 502`; no `refused 403` line | `relay.log` |
+| The 502 is an `httpx.ReadTimeout` while waiting for the host's response headers in `Relay.call`; the `BrokenPipeError` came afterwards, when the relay wrote its 502 to a caller that had already gone | `relay.log` traceback |
+| Same head, same options, API driver: `en` 13.64 s (model resident before and after), `fr` 1.3 s, `es` 2.855 s, `fr-late` 5.063 s, abstention 4.61 s; 9 of 9 | `a5-exact-trial` `report.jsonl` |
+| The browser lane recorded no host residency and no relay timing | `run-browser.sh`, `browser-hook.sh` |
+
+### What can and cannot be concluded
+
+- **A request or configuration difference is not supported.** The relay rebuilds the only permitted generation request from the question, language and sources it receives and refuses any other body before the host with `refused 403`; there is none in the log, so the model request was exactly the one `chat_payload` builds for these options. The browser's `max_bytes` is 8192, which equals the route default the API driver uses, and the failing case selected one source, as the API case did. This is inference from the relay's gate and the page; the two lanes' evidence was **not** compared by digest, because neither recorded one (now added, below).
+- **Timeout handling behaved as designed.** The call was bounded at the 30 s deadline, the answer was an honest `unavailable` with the source excerpts, there was no fallback to another model or endpoint, authorization and pinning were untouched, and the browser got HTTP 200 with that status.
+- **The host did not answer within 30 s.** Why is **not known**: cold residency (the host loads a roughly 22 GB model; the first API call took 13.64 s even though the model was reported resident, so a first call is not cheap, and a load from a cold file cache can plausibly be longer) and contention (the browser lane runs a Chromium container with video on the same machine; nothing records what else the host ran) both fit, and nothing recorded separates them. Residency before the browser pass was not recorded.
+- **Two defects were concrete and are fixed in code:** (1) the relay raised an unhandled `BrokenPipeError` traceback when a caller had already given up; (2) its log said only `chat 502`, with no cause or elapsed time, which is why this diagnosis could not tell a host timeout from a refusal without reading a traceback. A third effect is not changed: the relay's deadline starts when it receives the generation request, a little after the API's own deadline starts, so the API always gives up first on a timeout and the relay's reply is always to an abandoned caller.
+
+### What changes (default behaviour, bounds and authorization unchanged)
+
+1. `answer_model_relay.py`: replying to a caller that has gone is an `abandoned` log line, not a traceback; a failed generation logs its kind (`timeout` or the exception name) and elapsed seconds, never anything the caller sent. Deadline, slot, exact-rebuild gate, pin and the 502 status are unchanged.
+2. `answers-local-trial.py`: every answer line carries `sources_sha256`, the SHA-256 of the line ranges and quoted text the route offered the model; a new `probe` command asks only the first case and refuses to run unless the host's resident models are only the pinned one (an exclusive lane).
+3. `answers-local-qwen.spec.ts`: the first-case annotation also carries the same digest and `max_bytes`, and a `request` annotation carries the browser's request body without the question.
+4. `answers-local-trial.sh`: `BUTLER_ANSWERS_TRIAL_STEP` = `ask` (default, unchanged), `probe` or `browser` (the external recorded-browser hook); every step checks the lane before running and records `residency.txt`.
+
+No migration, grant or database change; nothing awaits owner approval on a database account. The deadline maximum (30 s), keep-alive default (off) and the decision whether Butler may keep a 22 GB model resident remain open (below).
+
+### Controlled follow-up for A5 (smallest that separates the causes)
+
+Exclusive lane (the script refuses otherwise), same stack and head, cold start each time, one question:
+
+1. Unload the pinned model on the host, then `BUTLER_ANSWERS_TRIAL_STEP=probe bash scripts/answers-local-trial.sh <head> <out-1>` (API, cold).
+2. Unload again, then `BUTLER_ANSWERS_TRIAL_STEP=browser BUTLER_ALPHA_BROWSER_HOOK=<hook> BUTLER_ALPHA_BROWSER_MOVIES=<dir> bash scripts/answers-local-trial.sh <head> <out-2>` (browser, cold).
+3. Compare `probe.jsonl` (`wall_seconds`, `sources_sha256`, `max_bytes`) with the browser's `case en` and `request` annotations in its `report.json`, the two `residency.txt` files and the two relay logs.
+
+Reading: both cold calls near or past 30 s means the cold load itself does not fit the deadline on this host (an owner decision, not a bug); the API call cold under 30 s and the browser call not, with equal digests, points at something in the browser lane (investigate its timing, not the product request); both pass means the first failure was host contention in that run. The same unload is needed for the browser run because the model stays resident for the keep-alive (600 s) after the first.
+
+### Open questions added (the owner has not answered any)
+
+6. If a cold first question does not fit 30 s on the family Mini, which does the owner prefer: a longer deadline (the 60 s preparation life caps it below 60), a keep-alive so the model stays resident (host memory of about 22 GB), a warm-up the operator triggers, or accepting `unavailable` with source excerpts for the first question after idle? Nothing here chooses.
+7. May the trial lane ever unload the host model itself (a host-runtime change), or does that stay a manual operator step? This slice makes A5 do it.

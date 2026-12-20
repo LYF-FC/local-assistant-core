@@ -5,6 +5,7 @@ Deterministic and synthetic only. The "host" is a loopback fixture; no installed
 
 import io
 import json
+import re
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -277,6 +278,38 @@ def test_a_generation_past_the_deadline_is_refused_and_frees_the_slot(monkeypatc
         assert relay.generation.acquire(blocking=False), "the slot must not stay held"
         relay.generation.release()
     assert [entry[0] for entry in seen] == ["GET", "POST"]
+
+
+def test_a_host_that_does_not_answer_in_time_is_logged_as_a_timeout_with_its_elapsed_time(
+    monkeypatch, capsys
+):
+    real = answer_model_relay.permitted_chat
+    with relayed(delay=2.0) as (url, relay, _):
+        monkeypatch.setattr(
+            answer_model_relay, "permitted_chat", lambda raw, model, trial=None: real(raw, model)
+        )
+        relay.trial = (None, 0, 1)
+        assert send(url, "POST", "/api/chat", json=allowed(), timeout=8).status_code == 502
+    lines = [line for line in capsys.readouterr().out.splitlines() if "chat" in line]
+    assert len(lines) == 1 and re.fullmatch(r"answer-relay chat 502 timeout [01]\.\ds", lines[0])
+    assert QUESTION not in lines[0] and "123.45" not in lines[0]
+
+
+def test_a_caller_that_already_gave_up_is_logged_as_abandoned_and_raises_nothing(capsys):
+    class Gone:
+        def write(self, body):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    handler = object.__new__(answer_model_relay.Handler)
+    handler.wfile, handler.close_connection = Gone(), False
+    handler.send_response = handler.send_header = lambda *args: None
+    handler.end_headers = lambda: None
+    handler.reply("chat", 502, note=" timeout 30.0s")
+    assert handler.close_connection is True
+    assert capsys.readouterr().out.splitlines() == [
+        "answer-relay chat 502 timeout 30.0s",
+        "answer-relay chat abandoned timeout 30.0s",
+    ]
 
 
 def test_the_relay_has_no_slot_or_state_in_common_with_the_invoice_relay():

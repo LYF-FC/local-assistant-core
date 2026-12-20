@@ -56,3 +56,40 @@ Run on macOS with SQLite test databases, loopback socket fixtures and a fake API
 - Changed: `Session.call` takes a `timeout` (default still 20 s for every other request) and keeps a short bounded error text from an HTTP error body in `last_error`. `scripts/answers-local-trial.py` gives answer requests the configured app deadline (capped at 30 s) plus 15 s, records a transport failure as a failed slot (`http` 0, `ok` false, `error` "client <ExceptionName>") and continues; an HTTP failure line carries the first 300 characters of the error body.
 - Not changed: the product deadline, the transport and authorization fences, and the browser specification (its per-test limit is 300 s and its answer wait 60 s, both above the deadline, so no browser timeout caused this).
 - Tested: `python3 -m unittest scripts.test_answers_local_trial` (6 tests, includes a timeout slot and the timeout value) and `scripts/test_mvp01_owner.py` (30 run, 5 skipped) pass. This proves driver logic against a fake API only. Not run: the real stack, any model answer, Docker, browser, PostgreSQL, `make check`.
+
+## Follow-up t_c8862d89: the recorded browser timeout
+
+Branch engineering only; nothing merged, accepted or enabled. Status records are updated in the A6 step.
+
+### Diagnosis (receipts read, nothing re-run against a model)
+
+Read: A1 `a1-trusted-browser.dd4zpS`, A5 `a5-exact-trial.5HQsEq`, the failed run's `report.json` and `error-context.md`. **Not opened:** `trace.zip` and `video.webm` (the session could not unpack files outside the worktree). Established: the browser's first answer was `unavailable` at 30.109 s (the full deadline) with the source excerpt shown; the relay's 502 was an upstream `ReadTimeout`; no `refused 403` appears, so the model request was the exact permitted one; the browser's `max_bytes` equals the API default. Not established: why the host took over 30 s (cold residency and contention both fit; the browser lane recorded neither residency nor timing), and the two lanes' evidence was never compared by digest. Timeout handling itself behaved as designed.
+
+### Implemented
+
+| Item | Where |
+|---|---|
+| Abandoned caller logged instead of a traceback; failure kind and elapsed time logged (no caller content) | `backend/app/answer_model_relay.py` |
+| `sources_sha256` per answer line; `probe` command; exclusive-lane refusal | `scripts/answers-local-trial.py` |
+| Digest, `max_bytes` and request annotations | `frontend/e2e/answers-local-qwen.spec.ts` |
+| `BUTLER_ANSWERS_TRIAL_STEP` (`ask`, `probe`, `browser`), lane check, `residency.txt` | `scripts/answers-local-trial.sh` |
+| Follow-up sections | `spec.md`, `plan.md`, `tasks.md` |
+
+Unchanged: deadline and its 30 s maximum, authorization, endpoint and model pinning, no fallback, the 502 status, the generation slot, the route contract, migrations and grants. The spec, plan and tasks sections were written after the diagnosis and the code, not before.
+
+### Tested, and at which level
+
+- New relay tests (timeout logged with kind and elapsed time and no caller content; abandoned caller raises nothing) and driver tests (probe asks only the first case; refuses a non-exclusive or unreadable lane; digest depends on ranges and text only): pass. Whole `test_answer_model_relay.py`: pass. `scripts/test_answers_local_trial.py`: 9 tests pass. Relay and driver tests use loopback fixtures and a fake API.
+- `make check` as one command did not finish: its backend step was killed by the 10 minute background limit just after reporting 51 failed, 3485 passed, 652 errors, the same failure and error counts spec 115 and the earlier 116 convergence recorded (recovery-set, recovery-staging and calendar-fetch tests, untouched here; the base was not re-run). Ruff check and format: clean. `make policy`: passed. Frontend `npm ci`, `npm test` (1432 passed), `npm run build`: passed.
+
+### Not run
+
+- The browser specification change (not run, not type-checked: outside `tsc -b`); it stays off in `scripts/test-containers.sh` on purpose (hosted CI has no host model).
+- `scripts/answers-local-trial.sh`: not run and not syntax-checked (`bash -n` was not permitted here); the new `probe` and `browser` steps and the lane check are unproven against Docker and the host runtime.
+- Any real model, Docker, the isolated stack, PostgreSQL (no database code changed), hosted CI.
+
+### Remains
+
+1. A5 runs the two cold, exclusive-lane comparisons in spec.md (API `probe`, then browser) and reports the numbers honestly.
+2. Owner answers to open questions 6 and 7 (and the earlier ones) before any enablement.
+3. The relay's deadline still starts a little after the API's, so on a timeout the relay always replies to an abandoned caller; now logged, not changed.

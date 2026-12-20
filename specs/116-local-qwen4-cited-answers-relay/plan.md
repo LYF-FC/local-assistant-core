@@ -34,3 +34,11 @@ Written before the code, from the slice brief for task `t_e5e8c46b`, spec 115, t
 ## Check against the spec
 
 Each item of spec.md "What changes" maps to a numbered design item above; tests and tasks are in tasks.md. The spec's open questions are the owner's; none is answered by this plan.
+
+
+## Follow-up t_c8862d89 (recorded browser timeout)
+
+- Cause analysis first, from receipts only (see spec.md): no request or configuration difference is supported; the host did not answer in 30 s; cold residency and contention both fit and the recording cannot separate them.
+- Code change kept to what the evidence shows is broken or missing: the relay's unhandled broken-pipe traceback and its cause-free `chat 502` line; the lack of a comparable evidence digest, an exclusive-lane guard and a residency record in the harness.
+- Rejected: raising the deadline or the 30 s maximum, any retry, any warm-up call made by Butler, a second endpoint or model, logging caller content or a hash of it in the relay (its rule is that nothing a caller sent is logged), and making the relay's deadline shorter than the API's (a behaviour change the evidence does not require).
+- Check against the spec: each change above traces to a numbered item in spec.md "What changes"; the controlled comparison is a procedure for A5, not something this slice ran.

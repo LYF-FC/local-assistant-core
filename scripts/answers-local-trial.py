@@ -5,6 +5,9 @@ Standard library only; the real HTTPS API with the exported public CA, never a c
   seed    <origin> <ca>              upload and review the synthetic corpus (idempotent by title)
   ask     <origin> <ca> <out.jsonl>  one bounded pass: four cited-answer cases, an abstention case,
                                      a no-match case and the cross-account denials; one JSON line each
+  probe   <origin> <ca> <out.jsonl>  only the first case, once, on an exclusive host lane: refuses if any
+                                     other model is resident; records wall time, residency and the digest
+                                     of the evidence offered to the model (for the browser comparison)
   clean   <origin> <ca>              forget every document this script created
 The synthetic accounts come from scripts/mvp01-owner-fixtures.py (`provision`); their passwords come
 from BUTLER_MVP01_OWNER_PASSWORD and BUTLER_MVP01_PEER_PASSWORD only. Nothing secret is printed.
@@ -13,6 +16,7 @@ family-alpha acceptance and it says nothing about real documents.
 """
 
 import base64
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -165,6 +169,26 @@ def residency(model):
     return next(({k: m.get(k) for k in ("digest", "expires_at")} for m in models if m.get("name") == model), None)
 
 
+def residents():
+    """Names of every model the host runtime holds in memory, or None when it cannot be read."""
+    try:
+        with urllib.request.urlopen(HOST_RUNTIME, timeout=3) as response:
+            return sorted(str(m.get("name")) for m in json.load(response)["models"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def sources_digest(answer):
+    """SHA-256 of the evidence the route offered the model, as the browser specification computes it.
+
+    The relay rebuilds the model request from exactly (question, language, these sources) and refuses
+    anything else, so equal digests for the same question mean the browser and this driver sent the
+    model the same request. Only line ranges and quoted text, as JSON without spaces.
+    """
+    rows = [[item.get("start_line"), item.get("end_line"), item.get("text")] for item in answer.get("sources") or []]
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 def answer_timeout():
     try:
         deadline = int(os.environ.get("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", "30"))
@@ -222,7 +246,8 @@ def run(origin, ca, path):
             record(
                 out, case=case, kind="answered", http=status, status=answer.get("status"),
                 model_invoked=answer.get("model_invoked"), wall_seconds=wall,
-                sources=len(answer.get("sources") or []), cited_decoy=ids["decoy"] in cited,
+                sources=len(answer.get("sources") or []), sources_sha256=sources_digest(answer),
+                cited_decoy=ids["decoy"] in cited,
                 resident_before=bool(before), resident_after=bool(residency(model)),
                 ok=not problems, problems=problems,
             )
@@ -252,6 +277,32 @@ def run(origin, ca, path):
     return failures
 
 
+def probe(origin, ca, path):
+    """The first case once. A lane that is not exclusive is refused, not recorded as a result."""
+    model = os.environ.get("BUTLER_DOCUMENT_ANSWER_MODEL", "")
+    before = residents()
+    others = [name for name in before or [] if name != model]
+    case, language, question, key, needle = CASES[0]
+    with open(path, "a", encoding="utf-8") as out:
+        if before is None or others:
+            record(out, case=case, kind="probe", ok=False, refused="lane not exclusive or unreadable", other_models=others)
+            return 1
+        owner = login(load_session(), origin, ca, OWNER, "BUTLER_MVP01_OWNER_PASSWORD")
+        rows = existing(owner, SHARED)
+        if TITLES[key] not in rows:
+            raise SystemExit("Seed the synthetic corpus first")
+        status, answer, wall = ask_once(owner, SHARED, language, question)
+        problems = [f"HTTP {status}"] if status != 200 else grounding_problems(answer, rows[TITLES[key]]["id"], needle, CORPUS[key])
+        record(
+            out, case=case, kind="probe", http=status, status=answer.get("status"),
+            model_invoked=answer.get("model_invoked"), wall_seconds=wall, max_bytes=answer.get("max_bytes"),
+            sources=len(answer.get("sources") or []), sources_sha256=sources_digest(answer),
+            resident_before=model in before, resident_after=model in (residents() or []),
+            ok=not problems, problems=problems,
+        )
+        return 1 if problems else 0
+
+
 def main(argv):
     if len(argv) >= 3 and argv[0] == "seed":
         return seed(argv[1], argv[2]) or 0
@@ -259,6 +310,8 @@ def main(argv):
         return clean(argv[1], argv[2]) or 0
     if len(argv) == 4 and argv[0] == "ask":
         return 1 if run(argv[1], argv[2], argv[3]) else 0
+    if len(argv) == 4 and argv[0] == "probe":
+        return probe(argv[1], argv[2], argv[3])
     print(__doc__, file=sys.stderr)
     return 2
 

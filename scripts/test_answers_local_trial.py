@@ -100,6 +100,37 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(rows[-1]["failures"], failures)
         self.assertEqual(len(rows), 10)
 
+    def probe_rows(self, resident):
+        FakeApi.fault = None
+        trial.load_session = lambda: FakeApi
+        trial.residents = lambda: resident.pop(0)
+        os.environ.update(BUTLER_MVP01_OWNER_PASSWORD="x", BUTLER_DOCUMENT_ANSWER_MODEL="qwen4:m")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "out.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = trial.probe("https://localhost:1", "ca", str(path))
+            return code, [json.loads(line) for line in path.read_text().splitlines()]
+
+    def test_the_probe_asks_only_the_first_case_and_records_the_evidence_digest(self):
+        code, rows = self.probe_rows([[], ["qwen4:m"]])
+        self.assertEqual(code, 0)
+        self.assertEqual([row["case"] for row in rows], ["en"])
+        self.assertEqual((rows[0]["resident_before"], rows[0]["resident_after"]), (False, True))
+        self.assertEqual(rows[0]["sources_sha256"], trial.sources_digest({"sources": [{}]}))
+
+    def test_the_probe_refuses_a_lane_that_is_not_exclusive_before_asking_anything(self):
+        for resident in (["qwen4:m", "other:1b"], ["other:1b"], None):
+            with self.subTest(resident=resident):
+                code, rows = self.probe_rows([resident])
+                self.assertEqual(code, 1)
+                self.assertEqual([(r["ok"], r.get("http")) for r in rows], [(False, None)])
+
+    def test_the_evidence_digest_depends_on_ranges_and_text_only(self):
+        one = {"sources": [{"start_line": 1, "end_line": 4, "text": "é", "document": {"id": "a"}}]}
+        two = {"sources": [{"start_line": 1, "end_line": 4, "text": "é", "document": {"id": "b"}}]}
+        self.assertEqual(trial.sources_digest(one), trial.sources_digest(two))
+        self.assertNotEqual(trial.sources_digest(one), trial.sources_digest({"sources": [{**one["sources"][0], "end_line": 5}]}))
+
     def test_answer_requests_wait_longer_than_the_app_deadline(self):
         os.environ.pop("BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS", None)
         self.assertEqual(trial.answer_timeout(), 45)

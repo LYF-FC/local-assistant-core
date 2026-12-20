@@ -8,6 +8,14 @@
 # Ollama holding the pinned model; neither exists on the machine where this was written, so this
 # script has NOT been run by its author. A pass is a recording, not an acceptance.
 #
+# Controlled cold-start comparison (spec 116 follow-up). BUTLER_ANSWERS_TRIAL_STEP selects what one run does:
+#   ask (default)  the full API pass, unchanged
+#   probe          only the first case through the API: wall time, residency, digest of the evidence offered
+#   browser        the browser pass, run by the external recorded-browser hook named in BUTLER_ALPHA_BROWSER_HOOK
+#                  (arguments: caddy container, CA file, frontend dir, https port, head, recordings directory)
+# Every step reads the host runtime (read-only) first and is REFUSED if any model other than the pinned one is
+# resident (an exclusive lane), and records the resident models before and after in residency.txt.
+#
 # Optional overrides (all non-secret): BUTLER_DOCUMENT_ANSWER_MODEL, BUTLER_DOCUMENT_ANSWER_DIGEST,
 # BUTLER_DOCUMENT_ANSWER_THINK (default false; empty = unset), BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS
 # (default 30; empty = unset), BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS (default unset = cold every call).
@@ -26,6 +34,9 @@ digest="${BUTLER_DOCUMENT_ANSWER_DIGEST:-5675c05de1b7803300002198bf7410fd1a31bc9
 think="${BUTLER_DOCUMENT_ANSWER_THINK-false}"
 deadline="${BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS-30}"
 keep_alive="${BUTLER_DOCUMENT_ANSWER_KEEP_ALIVE_SECONDS-}"
+step="${BUTLER_ANSWERS_TRIAL_STEP-ask}"
+[[ "$step" = ask || "$step" = probe || "$step" = browser ]] || { echo "REFUSED: BUTLER_ANSWERS_TRIAL_STEP must be ask, probe or browser" >&2; exit 2; }
+[[ "$step" != browser || -n "${BUTLER_ALPHA_BROWSER_HOOK-}" && -n "${BUTLER_ALPHA_BROWSER_MOVIES-}" ]] || { echo "REFUSED: the browser step needs BUTLER_ALPHA_BROWSER_HOOK and BUTLER_ALPHA_BROWSER_MOVIES" >&2; exit 2; }
 # The host must hold exactly this tag with exactly this digest before anything starts (read-only).
 python3 -B - "$model" "$digest" <<'PY'
 import json, sys, urllib.request
@@ -137,9 +148,24 @@ export BUTLER_DOCUMENT_ANSWER_MODEL="$model"
 origin="https://localhost:$https_port"
 python3 -B scripts/answers-local-trial.py seed "$origin" "$tmp/ca.crt"
 status=0
-python3 -B scripts/answers-local-trial.py ask "$origin" "$tmp/ca.crt" "$out/report.jsonl" || status=$?
+lane() {
+  python3 -B -c 'import json,sys,urllib.request;names=sorted(m["name"] for m in json.load(urllib.request.urlopen("http://127.0.0.1:11434/api/ps",timeout=5))["models"]);print(sys.argv[1],names);sys.exit(0 if all(n==sys.argv[2] for n in names) or sys.argv[1]=="after:" else 1)' "$1" "$model" >> "$out/residency.txt" 2>&1
+}
+if ! lane "before:"; then
+  echo "REFUSED: the host lane is not exclusive or unreadable (see residency.txt)" >&2
+  status=1
+elif [[ "$step" = probe ]]; then
+  python3 -B scripts/answers-local-trial.py probe "$origin" "$tmp/ca.crt" "$out/probe.jsonl" || status=$?
+elif [[ "$step" = browser ]]; then
+  caddy=$("${answers[@]}" ps -q caddy)
+  test -n "$caddy"
+  /bin/bash "$BUTLER_ALPHA_BROWSER_HOOK" "$caddy" "$tmp/ca.crt" "$root/frontend" "$https_port" "$head_expected" "$BUTLER_ALPHA_BROWSER_MOVIES" || status=$?
+else
+  python3 -B scripts/answers-local-trial.py ask "$origin" "$tmp/ca.crt" "$out/report.jsonl" || status=$?
+fi
+lane "after:" || true
 "${answers[@]}" logs --no-color --no-log-prefix answer_model_relay > "$out/relay.log" 2>&1 || true
 python3 -B scripts/answers-local-trial.py clean "$origin" "$tmp/ca.crt" || true
-printf 'head=%s model=%s digest=%s think=%s deadline=%s keep_alive=%s exit=%s\n' "$head_expected" "$model" "$digest" "$think" "$deadline" "$keep_alive" "$status" > "$out/run.txt"
-echo "DONE: exit $status; recorded in $out (report.jsonl, relay.log, run.txt)"
+printf 'head=%s model=%s digest=%s think=%s deadline=%s keep_alive=%s step=%s exit=%s\n' "$head_expected" "$model" "$digest" "$think" "$deadline" "$keep_alive" "$step" "$status" > "$out/run.txt"
+echo "DONE: exit $status; recorded in $out (report.jsonl or probe.jsonl, residency.txt, relay.log, run.txt)"
 exit "$status"

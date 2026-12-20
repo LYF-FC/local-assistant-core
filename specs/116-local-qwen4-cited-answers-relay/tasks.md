@@ -17,3 +17,11 @@
 - [ ] T13 Run the browser specification against that stack (A5). Not done by the author.
 - [ ] T14 Real PostgreSQL evidence (A5). No database code changed; the existing PostgreSQL answer suites are expected to be re-run by A5 at the final head as usual.
 - [ ] T15 Owner decisions on the open questions in spec.md before anything is enabled outside a disposable stack.
+
+- [x] T16 Read the A1 and A5 receipts, the failed run's `report.json` and `error-context.md`, the relay, transport, driver, browser spec and route request model; `trace.zip` and `video.webm` not opened.
+- [x] T17 Write the follow-up sections of spec.md and plan.md (after the diagnosis and the code, not before).
+- [x] T18 Relay: abandoned caller logged, failure kind and elapsed time logged; tests in `test_answer_model_relay.py`.
+- [x] T19 Driver: `sources_sha256`, `probe`, exclusive-lane refusal; tests in `test_answers_local_trial.py`.
+- [x] T20 Browser spec annotations and shell steps (`probe`, `browser`, residency record).
+- [ ] T21 A5 runs the controlled follow-up in spec.md (two cold runs, exclusive lane). Not done by the author.
+- [ ] T22 Owner decision on open questions 6 and 7.
