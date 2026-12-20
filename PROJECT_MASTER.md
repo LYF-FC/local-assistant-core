@@ -185,8 +185,8 @@ PR index: #1 scope reconciliation (docs); #2 spec 050; #3 spec 051; #4 spec 052;
 ### Gate 3 — Local conversation and cited answers (CORE-06/10)
 - **Delivered (subset):** reviewed lexical evidence retrieval, exact-quotation answers, strict citations, default-disabled local selector (spec 053, [PR #7](https://github.com/LYF-FC/local-assistant-core/pull/7)).
 - **Testing evidence:** `test_document_answers.py`, `test_answer_adapter.py`, `integration/test_document_answers_postgres.py`.
-- **Outstanding:** real-model FR/ES/EN quality and activation, semantic retrieval, free-form conversation/synthesis, no-egress evidence for a real model.
-- **Blockers:** needs an approved local model and its licensing/resource review (RND-04/05 research is open). **Next:** after the synthetic MVP gates; time-boxed local-model spike (see §7). The [local reasoning brain batch](#owner-approved-next-priority-local-reasoning-brain-for-supervised-development-help--29-november-2026) approved on 29 November 2026 is separate development aid and does not change this gate, its selector or its status.
+- **Spec 116 candidate:** opt-in local Qwen4 answers through a dedicated relay. The recorded Mini browser test on `57d6ea0` returned four grounded answers in English, French and Spanish, abstained without sufficient evidence, and denied cross-account exposure. The candidate used a 64K context aligned with the resident model, with the original input/output and authorization limits preserved. [Specification](specs/116-local-qwen4-cited-answers-relay/spec.md).
+- **Outstanding:** independent review and merge of the cited-answer candidate, opt-in family activation and acceptance, broader quality evaluation, semantic retrieval and free-form synthesis.
 
 ### Gate 4 — Calendar and briefing (MVP-02)
 - **Delivered (subset, synthetic):** bounded normalized snapshot reconciliation and day briefing (spec 054, [PR #8](https://github.com/LYF-FC/local-assistant-core/pull/8)); recurrence expansion, a synthetic cursor-based provider-mode sync and a 1–7 day briefing (spec 070, [PR #28](https://github.com/LYF-FC/local-assistant-core/pull/28), merge `b0a5a67`).
