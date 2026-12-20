@@ -181,9 +181,15 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(e, httpx.TimeoutException)
                 else type(e).__name__
             )
-            return self.reply("chat", 502, note=f" {kind} {time.monotonic() - started:.1f}s")
+            failure = f" {kind} {time.monotonic() - started:.1f}s"
+        else:
+            failure = None
         finally:
+            # Released once, after the upstream call has ended (its client is closed by now) and
+            # before any reply, so a caller that sees the answer or the 502 can ask again at once.
             self.server.generation.release()
+        if failure is not None:
+            return self.reply("chat", 502, note=failure)
         self.reply("chat", 200, body, f" {time.monotonic() - started:.1f}s")
 
 
