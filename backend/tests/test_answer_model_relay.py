@@ -291,7 +291,9 @@ def test_a_host_that_does_not_answer_in_time_is_logged_as_a_timeout_with_its_ela
         relay.trial = (None, 0, 1)
         assert send(url, "POST", "/api/chat", json=allowed(), timeout=8).status_code == 502
     lines = [line for line in capsys.readouterr().out.splitlines() if "chat" in line]
-    assert len(lines) == 1 and re.fullmatch(r"answer-relay chat 502 timeout [01]\.\ds", lines[0])
+    assert len(lines) == 1 and re.fullmatch(
+        r"answer-relay chat 502 timeout ReadTimeout [01]\.\ds", lines[0]
+    ), lines
     assert QUESTION not in lines[0] and "123.45" not in lines[0]
 
 

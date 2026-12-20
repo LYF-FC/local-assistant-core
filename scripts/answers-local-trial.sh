@@ -164,7 +164,7 @@ else
   python3 -B scripts/answers-local-trial.py ask "$origin" "$tmp/ca.crt" "$out/report.jsonl" || status=$?
 fi
 lane "after:" || true
-"${answers[@]}" logs --no-color --no-log-prefix answer_model_relay > "$out/relay.log" 2>&1 || true
+"${answers[@]}" logs --no-color --no-log-prefix --timestamps answer_model_relay > "$out/relay.log" 2>&1 || true
 python3 -B scripts/answers-local-trial.py clean "$origin" "$tmp/ca.crt" || true
 printf 'head=%s model=%s digest=%s think=%s deadline=%s keep_alive=%s step=%s exit=%s\n' "$head_expected" "$model" "$digest" "$think" "$deadline" "$keep_alive" "$step" "$status" > "$out/run.txt"
 echo "DONE: exit $status; recorded in $out (report.jsonl or probe.jsonl, residency.txt, relay.log, run.txt)"

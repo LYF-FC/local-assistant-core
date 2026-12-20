@@ -174,7 +174,13 @@ class Handler(BaseHTTPRequestHandler):
         ) as e:
             # The kind of failure and the elapsed time, never anything the caller sent: this is what
             # tells a host that did not answer in time from a refusal.
-            kind = "timeout" if isinstance(e, httpx.TimeoutException) else type(e).__name__
+            # A timeout also names its phase: a connect timeout is a host that did not accept the
+            # request, a read timeout one that accepted it and did not answer.
+            kind = (
+                f"timeout {type(e).__name__}"
+                if isinstance(e, httpx.TimeoutException)
+                else type(e).__name__
+            )
             return self.reply("chat", 502, note=f" {kind} {time.monotonic() - started:.1f}s")
         finally:
             self.server.generation.release()

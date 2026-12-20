@@ -127,3 +127,40 @@ Docker, the isolated stack, `scripts/answers-local-trial.sh`, any real model, th
 1. A5 runs the one-pass validation in spec.md with the pinned model (candidate: `BUTLER_DOCUMENT_ANSWER_THINK=false`, `BUTLER_DOCUMENT_ANSWER_DEADLINE_SECONDS=45`).
 2. Owner answers to open questions 4 and 8 (and the earlier ones) before any enablement on the family stack.
 3. Risks: source rows stay share-locked up to 45 s during a model wait; the margin under the 60 s preparation life is 15 s; an abandoned request holds the relay slot until 45 s, so the next question can be `unavailable`.
+
+## Follow-up t_1cf669dc: diagnose the verified 45 second timeout
+
+Branch engineering only; nothing merged, accepted, enabled or run against a model. Base `11e424f1`. Status records are updated in the A6 step.
+
+### Diagnosis (receipts read; no model, host runtime or Docker used)
+
+Read: `controlled-cold.nZVHVW`, `recorded-45s.iGPqPo`, `a5-exact-trial.5HQsEq`, `a1-unblocked-trial.PudMKr`, the A4 packets, the relay and transport code, and the host runtime log directory. Established: the request is capped (256 tokens, fixed options) and every finished call took 1.3 to 13.6 s, so generation speed alone does not fit a 30 or 45 s wall; relay transport is not indicated (`tags 200` immediately before, exact request, 502 at its own deadline); all three failures were browser runs and none of the API runs failed; the lane check cannot see another client of the same model. **Not established:** which of a shared same-model queue, a reload, host starvation or the browser lane caused the stall. No host timing exists for any run, and the host runtime log holds no request line for 19 or 20 December, so the runtime that served them logged elsewhere. No alternate model or profile is supported by this evidence; no model or product-limit decision is returned.
+
+### Implemented
+
+| Item | Where |
+|---|---|
+| Read-only one-pass observer: resident list per second, fixed 8-token heartbeat with the host's own load, prompt, generation and waiting durations, a plain reading | `scripts/answers-host-observe.py` |
+| Relay timeout line names its phase (`timeout ReadTimeout`/`ConnectTimeout`) | `backend/app/answer_model_relay.py` |
+| Relay log captured with `--timestamps` | `scripts/answers-local-trial.sh` |
+| Observer test added to `make policy` | `Makefile` |
+| Follow-up sections | `spec.md`, `plan.md`, `tasks.md` |
+
+Unchanged: deadline and its 45 s maximum, defaults, authorization, pin, exact-rebuild gate, 502 status, slot, migrations and grants. The spec and plan sections were written after reading the receipts and before the code.
+
+### Tested, and at which level
+
+- `scripts/test_answers_host_observe.py` (new, 7 tests, fake loopback host): request is fixed and synthetic with the stack's keep-alive; quiet, queued, load/slow-generation, host-error and wrong-context readings; output files; refusal of a worktree or relative path. Logic only.
+- `test_answer_model_relay.py`: 83 passed (with `--allow-unix-socket`), including the updated timeout-phase assertion.
+- `make policy`: passed (includes the new test and `test_answers_local_trial.py`, 9 tests).
+- `make check`: ruff check and format passed; the backend step ran to its end with 3487 passed, 51 failed, 652 errors, the same counts as the earlier 116 convergence (recovery-set, recovery-staging, calendar-fetch and socket-pair route tests, untouched here; the base was not re-run), so `make check` stopped there and the frontend step did not run in it. Frontend untouched and not re-run.
+
+### Not run
+
+The observer against a real host (its reading of the host's duration fields, and that a resident list exposes `context_length`, are from knowledge of the runtime and unconfirmed), `scripts/answers-local-trial.sh` (not run, not syntax-checked; one flag changed), Docker, the stack, any model, the browser specification (stays off in `scripts/test-containers.sh`: hosted CI has no host model), PostgreSQL (no database code changed), hosted CI.
+
+### Remains
+
+1. A5 runs the one-pass observation in spec.md with A4 agreed off the pinned model for the window, and reports the recording honestly.
+2. Owner answers to open questions 9 and 10 (and 3, 4, 6, 8 if the host proves slow) before any enablement.
+3. Risks: heartbeats add a small request to the run; with keep-alive 0 the observer can only watch the resident list; the thresholds are judgements.

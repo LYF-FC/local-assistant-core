@@ -201,4 +201,68 @@ One run, exclusive lane, same head, the pinned model, cold start once, `BUTLER_D
 1. `BUTLER_ANSWERS_TRIAL_STEP=probe` once, then the API `ask` step (all seven slots plus denials), then the browser step, in that order, each with `residency.txt`.
 2. Record per case wall seconds, `status`, `sources_sha256` and `max_bytes`; the browser `fr` and `fr-late` cases are the ones that failed or are slowest.
 3. Pass reading: every case `answered` or its expected abstention; no wall above 45 s plus the route overhead; no `answers.preparation_expired`; the relay log shows no `abandoned`; the pinned model is the only resident model before and after; `execution_allowed` false everywhere; denials unchanged (401/403, `no_sources` without a model call); the invoice relay is not started in that project.
+
+
+## Follow-up t_1cf669dc: diagnose the verified 45 second timeout
+
+The slice brief is task `t_1cf669dc`, released by A1 under standing delegation at head `11e424f1`. It is not an owner decision. It forbids raising the ceiling or repeating the same test blindly, and asks for a safe one-pass observation that separates a shared host queue, model generation latency and relay transport, and for the smallest evidence-based change. This section was written after reading the receipts and before the code.
+
+### What the receipts show (read; nothing was run against a model)
+
+| Fact | Source |
+|---|---|
+| The generation request is capped: `temperature` 0, `num_predict` 256, `num_ctx` 16384, `think` false, one request, no retry | `local_answer_transport.chat_payload` |
+| API driver, resident model, head `5b57bcd`: 5 model calls took 13.64, 1.3, 2.855, 5.063 and 4.61 s; 9 of 9 slots passed | `a5-exact-trial.5HQsEq/report.jsonl` |
+| API probe, model NOT resident before, no keep-alive (the relay then sends 0), head `1fd033d`: `en` answered in 2.746 s including the load; relay `chat 200 2.4s` | `controlled-cold.nZVHVW/probe` |
+| Browser, same head, keep-alive 600: `en` 200 in 7.1 s, then `fr` `chat 502 timeout 30.0s` | `controlled-cold.nZVHVW/browser/relay.log` |
+| Browser, head `11e424f`, deadline 45, keep-alive 600, model resident before and after: first case `en` `chat 502 timeout 45.0s` then `abandoned`; `tags 200` before it | `recorded-45s.iGPqPo` |
+| Every failure so far (30, 30, 45 s) is in a browser run; no API run has failed (3 of 3 browser runs failed, 0 of 3 API runs; the API runs are 2 to 14 s) | the receipts above, `a1-trusted-browser.dd4zpS` |
+| The relay's 502 is a read timeout at exactly the deadline, after `tags 200` answered at once | relay logs |
+| The host runtime log (`~/.ollama/logs`) holds no request line for 19 or 20 December (the newest is 6 December), so the runtime that served these runs did not write there | search of those files |
+| The host's resident list was recorded (names only) but no timing, no `context_length`, no queue information, no relay timestamps | `residency.txt`, `relay.log` |
+
+### What can and cannot be concluded
+
+- **Generation latency alone does not fit.** 256 tokens is the most the model may produce, and the same request shape finished in 1.3 to 13.6 s whenever it finished, including a cold load in 2.4 s. A 30 or 45 s wall for the same bounded request needs the host to have been *doing something else* or *starved*, not a model that is merely slow. That is an inference from the cap and the recorded times, not a measurement.
+- **Relay transport is not indicated.** The relay answered `tags` immediately before each failing chat, rebuilt exactly the permitted request (no `refused 403`), and its 502 came at its own deadline as an upstream read timeout. A connect timeout (host not accepting) cannot be told from a read timeout (accepted, no answer) in the existing log; the relay now says which (below).
+- **A shared host queue is the best fit and is NOT proven.** The lane check only refuses a *different* resident model. Another client using the same Qwen4 (for example A4) is invisible to it, and the host holds one generation at a time per loaded model, so a request behind a long generation waits. The correlation with browser runs (a lane that also runs a recording Chromium on the same machine) is equally open. Nothing recorded separates a queue from CPU/memory starvation or from a reload caused by a resident instance loaded with another `num_ctx` (which the relay's 16384 would then reload each time).
+- **Why not simply a longer ceiling:** 45 s did not change the outcome, the 60 s preparation life caps any further raise below 60, and the observation below can show whether any ceiling would help.
+- **No model or product-limit decision is returned yet.** If the observation shows the host itself generating slowly with nobody else using it, that is the point at which the owner's model or keep-alive questions (3 and 6) become live; today the evidence does not support an alternate profile.
+
+### What changes (default behaviour, bounds and authorization unchanged)
+
+1. `scripts/answers-host-observe.py` (new, read-only on the host, loopback, synthetic): the one-pass observation. Once a second it records the host's resident list (name, `context_length`, `size_vram`, `expires_at`) and how long that read took; every `--every` seconds it sends a fixed 8-token request with the relay's `temperature`, `num_ctx` and `think`, with the same keep-alive as the stack, and records the host's own durations: load, prompt, generation and whatever remains of the total (time waiting behind other work), plus generation tokens per second and time outside the host's own total. It writes `ps.jsonl`, `heartbeat.jsonl` and `summary.json` with a plain reading. It starts nothing, reads no stack or document, and sends no caller or source content.
+2. `answer_model_relay.py`: a timeout line now names its phase (`timeout ReadTimeout` or `timeout ConnectTimeout`); still no caller content.
+3. `answers-local-trial.sh`: the relay log is captured with `--timestamps` so a failure can be placed against the observer's clock. One flag; the script was not run or syntax-checked here.
+4. `Makefile`: the observer's logic test is part of `make policy`.
+
+No migration, grant or database change; nothing awaits owner approval on a database account.
+
+### Clarifications
+
+1. *Why heartbeats and not only the resident list?* The list does not show a request in flight. A heartbeat queues exactly as the stack's request does, so a heartbeat that waits while the stack is idle is somebody else's work, and one that waits only during the stack's own request is that request being slow, bounded by the measured generation speed.
+2. *Does the heartbeat disturb the run?* It adds an 8-token request at the relay's context size and the same keep-alive, so it should neither reload nor evict; it can still lengthen a wait by a fraction of a second. If the stack runs with no keep-alive (the model unloads after every call), run the observer with `--every 0` (resident list only) and read the failure as inconclusive for queueing.
+3. *How are the split durations read?* As the host reports them: total minus load, prompt and generation is taken as waiting behind other work; load is the host's own load or scheduling time. This split is from knowledge of the runtime and **has not been confirmed on this host**; the first recording confirms or contradicts it.
+4. *Can the observation prove a cause?* It can show the host was quiet (then the stack's own request is slow or the browser lane is at fault), queued (someone else held it), reloading (check `context_length`), starved (resident-list reads slow) or generating slowly. It cannot name who the other client was; the operator must know who ran what in that window.
+
+### Open questions (the owner has not answered any)
+
+9. If the host is shared by Butler and the agents' own Qwen4 use, may the trial lane require that nothing else uses the pinned model during a recorded run (an operating rule), and should the family stack be given a dedicated model instance or schedule? Nothing here chooses.
+10. Which resident-list or request details may be kept in a durable receipt (names, context size and timings only are recorded by the observer, never content)?
+
+### One-pass observation (for A5; not run)
+
+Exclusive lane, agreed with A4 that nothing else uses the pinned model for the window, same head, stack settings unchanged (`think=false`, deadline 45, keep-alive 600 as in `recorded-45s.iGPqPo`):
+
+1. Terminal 2: `python3 -B scripts/answers-host-observe.py <absolute-dir-outside-worktree> --keep-alive 600 --seconds 300`; wait for `READY`.
+2. Terminal 1: `BUTLER_ANSWERS_TRIAL_STEP=browser ... bash scripts/answers-local-trial.sh <head> <out>` once (the lane that failed).
+3. Read `summary.json` against the relay log timestamps and the browser annotations, with the people who used the host in that window:
+
+| Reading | Meaning | Smallest next change |
+|---|---|---|
+| Heartbeats queued before the stack's request starts | somebody else holds the host | operating rule or dedicated lane (question 9), no code change |
+| Heartbeats queued only during the stack's request, speed normal | the request itself waited, not the model's speed; look at the prompt size and the browser lane | none yet; investigate the browser lane |
+| Slow tokens per second, or slow resident-list reads, with nobody else active | host starvation or a slow model on this machine | owner decision on model, keep-alive or host (questions 3, 6) |
+| `context_length` other than 16384 resident | each request reloads | align the context or keep the lane exclusive |
+| Everything fast and the stack still times out | not the host: look at the relay and API transport with the timestamped relay log | to be decided from that log |
 4. Failure reading: a case at about 45 s with `unavailable` means the host needs more than the ceiling (an owner decision, not a bug); a case ending in `409 answers.preparation_expired` means the margin is too small and the preparation life must be reconsidered; any `refused 403` in the relay log is a request defect.

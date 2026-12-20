@@ -31,3 +31,9 @@
 - [x] T25 Tests: bounds 45 accepted and 46 refused at settings, transport, child and relay start; the one generation may wait past 30 s up to 45 s; the 10 s margin under the preparation life; defaults unchanged; invoice bounds unchanged; driver timeout 60 s at 45.
 - [ ] T26 A5 runs the one-pass validation in spec.md with the real stack and model. Not done by the author.
 - [ ] T27 Owner decision on open questions 4 and 8.
+
+- [x] T28 Read the four 116 receipts, the A4 packets, the relay, the transport options and the host runtime logs (no request line exists for 19 or 20 December); write the follow-up in spec.md and plan.md before the code.
+- [x] T29 `scripts/answers-host-observe.py` and `scripts/test_answers_host_observe.py` (7 tests, fake loopback host); added to `make policy`.
+- [x] T30 Relay timeout line names its phase; test updated; `--timestamps` on the relay log capture.
+- [ ] T31 A5 runs the one-pass observation in spec.md with A4 agreed off the pinned model for the window. Not done by the author.
+- [ ] T32 Owner decision on open questions 9 and 10 (and 3 and 6 if the observation shows a slow host).

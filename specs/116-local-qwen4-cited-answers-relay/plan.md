@@ -50,3 +50,11 @@ Each item of spec.md "What changes" maps to a numbered design item above; tests 
 - Smallest change: `MAX_ANSWER_DEADLINE` 45, `PREPARATION_SECONDS` named, driver cap 45, docs, and tests that fix the new bounds, the 10 s margin and the unchanged defaults.
 - Rejected: lengthening the preparation life, a retry or warm-up, a fallback endpoint or model, a keep-alive default, a change to the relay's start of its own deadline, changing the harness default away from 30, and any claim about why the French call exceeded 30 s.
 - Check against the spec: items 1 to 4 of "What changes" map to the tests in `test_answer_trial_options.py`, `test_answer_model_relay.py`, `test_invoice_trial_options.py` and `test_answers_local_trial.py` listed in tasks.md. The status records are updated in the A6 step.
+
+
+## Follow-up t_1cf669dc (diagnose the verified 45 s timeout)
+
+- Diagnosis first, from receipts only (spec.md): generation is capped at 256 tokens and every finished call took 1.3 to 13.6 s, so a 30 or 45 s wall points at the host being busy or starved, not at slow generation; relay transport is not indicated; a shared same-model queue is the best fit and unproven, because the lane check only sees other models and no host timing was recorded.
+- Smallest change that can separate the causes: a read-only sidecar observer (resident list each second, a fixed 8-token heartbeat at the relay's options and the stack's keep-alive, with the host's own load, prompt, generation and waiting durations), a relay log line that names the timeout phase, and relay log timestamps. Nothing in the product path changes.
+- Rejected: raising the ceiling again, repeating the browser run without timing, changing the lane check to infer another client (the host offers no such list), any alternate model or profile (no evidence supports one), a retry or warm-up, and sending any caller or source content to the observer.
+- Check against the spec: items 1 to 4 of "What changes" map to `scripts/test_answers_host_observe.py` (observer, in `make policy`) and `test_answer_model_relay.py` (timeout phase); the timestamp flag is unproven.
