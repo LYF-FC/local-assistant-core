@@ -33,18 +33,23 @@ def use_stub(monkeypatch, scenario, target=None):
     monkeypatch.setattr(sync, "CHILD_ARGV", argv)
 
 
-def gone(pid):
+def read_stat(pid):
+    with open(f"/proc/{pid}/stat") as handle:
+        return handle.read()
+
+
+def gone(pid, attempts=100):
     """SIGKILL is delivered asynchronously: allow a moment, then require it to be dead or a zombie."""
-    for _ in range(100):
+    for _ in range(attempts):
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             return True
         try:  # a zombie still answers signal 0; "not running" is what matters
-            with open(f"/proc/{pid}/stat") as handle:
-                if handle.read().split(")")[-1].split()[0] == "Z":
-                    return True
-        except FileNotFoundError:
+            if read_stat(pid).split(")")[-1].split()[0] == "Z":
+                return True
+        except (FileNotFoundError, ProcessLookupError):
+            # the process was reaped between the signal and the read: /proc answers ESRCH
             return True
         time.sleep(0.05)
     return False
@@ -56,6 +61,29 @@ def no_children_left():
     except ChildProcessError:
         return True
     return False
+
+
+def test_gone_treats_a_process_reaped_between_signal_and_stat_read_as_gone(monkeypatch):
+    """The CI race: signal 0 succeeds, then /proc/<pid>/stat raises ProcessLookupError (ESRCH)."""
+    monkeypatch.setattr(os, "kill", lambda pid, sig: None)
+
+    def reaped(pid):
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(sys.modules[__name__], "read_stat", reaped)
+    assert gone(2**22 + 99, attempts=1)
+    monkeypatch.setattr(
+        sys.modules[__name__], "read_stat", lambda pid: (_ for _ in ()).throw(FileNotFoundError())
+    )
+    assert gone(2**22 + 99, attempts=1)
+
+
+def test_gone_still_fails_for_a_live_process(monkeypatch):
+    monkeypatch.setattr(os, "kill", lambda pid, sig: None)
+    monkeypatch.setattr(sys.modules[__name__], "read_stat", lambda pid: "1 (x) S 0 0")
+    assert not gone(1, attempts=2)
+    monkeypatch.setattr(sys.modules[__name__], "read_stat", lambda pid: "1 (x) Z 0 0")
+    assert gone(1, attempts=1)
 
 
 @pytest.fixture
