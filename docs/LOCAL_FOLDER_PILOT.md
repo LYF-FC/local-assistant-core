@@ -207,6 +207,25 @@ Staging and production stay refused: the API will not start under them. All othe
 (calendar, reminders, notifications, routines, the generic worker, work adapters, the archive, restore commands) stay
 closed on `family_alpha`. The databases of this environment have no `butler_test` name rule: use a dedicated database.
 
+#### Local accounts on the family installation (spec 118)
+
+`app.manage` accepts `--environment family_alpha` (and still refuses staging and production). There is no public
+bootstrap, default password or invitation endpoint. Run it only in a terminal on the host, through the privileged
+migration container (the one that owns the `users` table, never `butler_runtime`):
+
+```bash
+compose run --rm migrate python -m app.manage --environment family_alpha --database <dedicated database> \
+  create-user --slug <operator> --display-name '<name>' --scope technical_admin
+compose run --rm migrate python -m app.manage --environment family_alpha --database <dedicated database> \
+  create-user --slug <owner> --display-name '<name>' --scope household_shared
+```
+
+The command asks for the password twice without echo and needs an interactive terminal (no password argument). It refuses
+unless `--database` equals the configured database name, the connection reaches that database and its role owns
+`public.users`. It accepts only the scopes `household_shared` and `technical_admin` on `create-user` and `grant-scope`.
+`set-password` (recovery; ends all of the user's sessions), `disable-user`, `enable-user`, `grant-scope` and `revoke-scope`
+work as in development and write the same `admin.*` audit events, now with environment `family_alpha`.
+
 ## Guarantees and limits
 
 - The exact original bytes of the reviewed source revision are written, only if they are a PDF of at most 8 MiB (128 KiB before spec 112)
