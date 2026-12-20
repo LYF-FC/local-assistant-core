@@ -15,6 +15,13 @@ def request_filing(body: filing.Request, request: Request, db: Annotated[Session
     return execute(db, request, lambda token, csrf: filing.request(db, token, csrf, body))
 
 
+@router.post("/request-original")
+def request_original(
+    body: filing.OriginalRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: filing.request_original(db, token, csrf, body))
+
+
 @router.post("/cancel")
 def cancel(body: filing.Cancel, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: filing.cancel(db, token, csrf, body))

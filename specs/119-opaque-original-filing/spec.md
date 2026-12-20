@@ -2,11 +2,13 @@
 
 Follow-up to specs 112 (binary PDF upload), 114 (family-alpha consent) and 117 (family install). Synthetic data only. No provider, model, connector, deployment or production access. This document claims no gate acceptance and no status change; the master, register and generated views are updated in the A6 step.
 
-**State of this spec: blocked on an owner decision about a database migration (see "Database change"). Nothing is implemented. The route, UI and tests described below are the design the migration decision would release.**
+**State of this spec: implemented on the branch `codex/muse-spec119-opaque-original-filing` (source engineering, not merged). The migration decision was given (see "Database change"). The behaviour below is what the code does; where the first design text differed from the code it was corrected here and listed under "Implementation notes". Nothing here is merged, accepted or deployed. In-process tests and frontend tests ran; browser and PostgreSQL tests were written and did not run in the authoring environment (see `convergence.md`).**
 
 ## Source of this contract
 
-The slice brief is task `t_a0ea72f8` (base and expected head `13d61ad6e8c16aa70f6878c9812a1470613628a0`, branch `codex/muse-spec119-opaque-original-filing`). It comes from the A1 scope decision for the family alpha and was released by standing delegation. It is called "the slice brief" here and is not an owner approval of anything beyond the owner direction it quotes: make the owner's real, copy-restricted invoice usable. The A2 discovery attachment of task `t_33c4b5b5` (design decisions D1-D5 with recommended answers) was read; the slice brief adopts those recommendations as bounded engineering decisions. Everything cited below was re-derived from this tree.
+The implementation brief is task `t_7e142568`. It resumes this design at its pinned head `4ba59dd499e9139fa46500239aef122eedddf39c` (base `13d61ad6e8c16aa70f6878c9812a1470613628a0`) and states that the owner approved migration `0055_filing_opaque_original` in the A1 thread after reviewing that design commit, and that the owner then directed A1 to make the feature work. That approval is quoted here from the brief; this spec holds no separate record of it. It covers this migration only: no further schema change, grant, role, activation, deployment or acceptance.
+
+The earlier design brief is task `t_a0ea72f8` (base and expected head `13d61ad6e8c16aa70f6878c9812a1470613628a0`, branch `codex/muse-spec119-opaque-original-filing`). It comes from the A1 scope decision for the family alpha and was released by standing delegation. It is called "the slice brief" here and is not an owner approval of anything beyond the owner direction it quotes: make the owner's real, copy-restricted invoice usable. The A2 discovery attachment of task `t_33c4b5b5` (design decisions D1-D5 with recommended answers) was read; the slice brief adopts those recommendations as bounded engineering decisions. Everything cited below was re-derived from this tree.
 
 ## Problem
 
@@ -18,7 +20,7 @@ A PDF that opens without a password but forbids copying is reported by the PDF w
 
 So such a PDF can never be filed, although filing exact bytes needs none of its text.
 
-## Behaviour (design)
+## Behaviour
 
 ### One explicit action, separate from invoice review
 
@@ -46,7 +48,7 @@ A request ended `cancelled` (authority expired, source changed, mode switched) o
 
 ### Worker
 
-The filing worker's claim and publication re-check, under the same locks, that the row's digest equals the recomputed opaque record; the source is still the exact revision, active, `encrypted`, same owner and scope; its bytes have the recorded size and SHA-256 (read from the exact revision); the mode is `family_alpha`; the root and the activation epoch are current (`authority_expired` otherwise); and the destination key equals the derived path. Then the existing intent-before-effect, no-overwrite `FolderDestination.publish`, evidence file, receipt, audit, replay and reconcile-before-retry code runs unchanged. The review and plan lock of the invoice path is skipped for an opaque row; an opaque row is never treated as an invoice row or the reverse.
+The filing worker's claim and publication re-check, under the same locks, that the row's digest equals the recomputed opaque record; the source is still the exact revision, active, `encrypted`, same owner and scope; its bytes have the recorded size and SHA-256 (read from the exact revision); the mode is `family_alpha`; the root and the activation epoch are current (`authority_expired` otherwise); and the destination key equals the derived path. Then the existing intent-before-effect, no-overwrite `FolderDestination.publish`, evidence file, receipt, audit, replay and reconcile-before-retry code runs unchanged. The shared review lock is still taken in the usual order (owner, source, review, filing row) but no plan is consulted for an original; an original row is never treated as an invoice row or the reverse.
 
 ### Frontend
 
@@ -56,18 +58,18 @@ A small panel "File original" in the document view for an `encrypted` document t
 
 Upload (Spec 112) and the PDF worker's honest `encrypted` refusal; invoice review and its refusal (`invoices.source_review_required`) of such a document; unrestricted invoice filing; cited answers (Spec 115/116: an opaque document has no text and contributes no citation; unrestricted documents keep theirs); the 8 MiB / 64 MiB / 12-page bounds and quotas; no listing of the intake folder; no moving or removing of the original from where it came from; no folder watching and no automatic filing.
 
-## Database change (awaits owner approval; not written)
+## Database change (owner-approved migration `0055_filing_opaque_original`; implemented; not applied anywhere)
 
-**This slice cannot be implemented without a PostgreSQL migration.** Evidence: `butler_seal_filing()` (migration `0034`, replaced by `0039`, still current) raises `Filing requires a current approved plan` on every INSERT into `filing_executions` unless an `invoice_reviews` row exists for the document in state `reviewed`, with `revision = NEW.plan_revision`, an approved `filing_plan`, and a path whose digest equals `NEW.destination_key`. A copy-restricted PDF can never have such a row (`invoice_review.eligible`), and fabricating a review row for it would be false data and would unlock invoice review for a document that must stay unreviewed. The SQLite test database has no such trigger, so in-process tests would pass while the real stack refused; that is why the owner decision comes first.
+**This slice cannot work without a PostgreSQL migration.** Evidence: `butler_seal_filing()` (migration `0034`, replaced by `0039`, still current at the base) raises `Filing requires a current approved plan` on every INSERT into `filing_executions` unless an `invoice_reviews` row exists for the document in state `reviewed`, with `revision = NEW.plan_revision`, an approved `filing_plan`, and a path whose digest equals `NEW.destination_key`. A copy-restricted PDF can never have such a row (`invoice_review.eligible`), and the invoice seal (`butler_seal_invoice`, migration `0028`) itself refuses a review of a source that is not reviewed. Fabricating a review row would be false data and would unlock invoice review for a document that must stay unreviewed. The SQLite test database has no such trigger, so in-process tests alone would pass while the real stack refused; that is why PostgreSQL evidence is part of the slice.
 
-Proposed migration, for the owner to approve, change or refuse (`0055_filing_opaque_original`, after `0054_filing_alpha_consent`):
+What the migration does (file `backend/alembic/versions/0055_filing_opaque_original.py`, `down_revision = 0054_filing_alpha_consent`):
 
-1. replace `butler_seal_filing()` with the 0039 body whose INSERT branch accepts, besides the existing invoice rule (unchanged), a second rule that is checkable in SQL without a new column: `NEW.destination='local_folder'`, `NEW.folder_consent IS NOT NULL`, a document that is `active`, same owner and scope, `revision = NEW.source_revision`, `extraction_json ->> 'status' = 'encrypted'`, `reviewed = false`, no `invoice_reviews` row in state `reviewed` for it, and `NEW.destination_key = sha256(scope || ':invoices/originals/' || document id || '.pdf')`. The UPDATE branch has no review rule and is not changed;
-2. no new table, column, role or grant (the runtime role already has `SELECT, INSERT, UPDATE` on `filing_executions`); `runtime_role.py` is untouched;
-3. the downgrade restores the 0039 function and **refuses, changing nothing,** while any row exists that only the new rule admits (a filing with no matching reviewed `invoice_reviews` row), as 0054 refuses on `folder_consent`;
-4. PostgreSQL evidence to be written and run with the migration: upgrade; the runtime role inserts an opaque request; the database refuses a request for a `ready`, reviewed, wrong-owner, wrong-scope, wrong-revision or wrong-path document, or a row without a consent digest; downgrade refused while a row exists; `alembic check` shows no drift. Tests that create these undeletable rows run only in the fresh-database `ws` fixture, never in the shared migrated database.
+1. It replaces the one function `butler_seal_filing()` with the `0039` body, taken from the `0039` module itself so the downgrade restores exactly that text, in which the INSERT rule is `IF NOT (<unchanged invoice rule> OR <original rule>)`. The original rule: `NEW.destination='local_folder'`, `NEW.folder_consent IS NOT NULL`, and a `document_records` row that is `active`, of the same owner and scope, at `revision = NEW.source_revision`, with `reviewed IS NOT TRUE`, `extraction_json->>'status' = 'encrypted'`, no `invoice_reviews` row in state `reviewed`, and `NEW.destination_key = sha256(scope || ':' || 'invoices/originals/' || document id || '.pdf')`. The UPDATE branch and every other rule are unchanged; the trigger itself is not touched.
+2. No new table, column, role, grant or privilege. The runtime role keeps its table-level `SELECT, INSERT, UPDATE`; `runtime_role.py` is untouched; the function stays non-`SECURITY DEFINER` with `search_path=pg_catalog`.
+3. The downgrade refuses, changing nothing, while any `filing_executions` row exists with `destination='local_folder'`, a consent value and the derived original key (a row the older function would not have admitted). Rows scrubbed by forgetting have no key and do not block. Otherwise it restores the `0039` function.
+4. Head references in tests and in `scripts/test-db-restore.sh` moved from `0054` to `0055`.
 
-Alternatives for the owner: (a) the migration above (recommended: the guard stays in the database, no model change); (b) a new nullable column marking the purpose (larger, no extra safety, since the digest already binds it); (c) no filing of copy-restricted originals in this alpha (the owner files them by hand). This slice activates nothing, changes no default and makes no grant.
+The migration was **not run** against PostgreSQL where this was written. The PostgreSQL module `backend/tests/integration/test_filing_original_postgres.py` (fresh-database `ws` fixture only, because the rows it creates can never be deleted) is the evidence to run on a disposable database: upgrade; the runtime role inserts an original request; the seal refuses an unrestricted, wrong-owner, wrong-scope, wrong-revision, wrong-path, no-consent or simulated-destination row; the database cannot hold a reviewed invoice review for a restricted original; the runtime role cannot change the destination key, consent or request revision or delete; downgrade refused while a request exists, allowed after forgetting; `alembic check`; no new grant. Applying the migration to any non-disposable database is a separate rollout step, not done here. This slice activates nothing, changes no default and makes no grant.
 
 ## Security
 
@@ -81,18 +83,27 @@ Alternatives for the owner: (a) the migration above (recommended: the guard stay
 
 Manual metadata editing, folder watching, automatic filing, listing or moving or removing files in an intake folder, a dedicated drop folder, other extraction statuses, text extraction or OCR of a restricted PDF, decryption, conversion, any real document, deployment, production activation, new destinations, wider limits.
 
+## Implementation notes (where the code settled something the first design text left open)
+
+- **Request revision and cap.** `plan_revision` of an original request is `max(plan_revision of the document's filings) + 1`; at most three requests exist per document revision (`filing.request_limit`, checked after the other refusals).
+- **Replay.** Only a request of this purpose for this source revision that is `pending`, `unknown` or `filed` is replayed (200). A `cancelled` or `failed` one is not revived and does not block: the owner makes a fresh request. An existing live request of another purpose (a different destination key or no consent value) refuses with `filing.purpose_mismatch`.
+- **Purpose follows the source.** `filing.is_opaque(row, source)` is true for a row with a consent value on a source that is `encrypted`, active and unreviewed; such a row is authorized only by the original record, any other source only by the invoice record. The worker's `inspect_original` derives path and key from the document id and never reads a plan.
+- **Forgetting.** `documents.py` now also calls `filing.scrub_for_document` when a document is forgotten, because the invoice path only scrubbed filings through an invoice review, which an original never has. The call is idempotent; without it an original's consent value and destination key would have outlived the document.
+- **Order of refusals.** Folder environment (`folder_refusal`) is checked before eligibility; a `reviewed` invoice review row or a non-`encrypted` source is `filing.original_not_eligible` (409).
+- **Browser placement.** Two browser specs: a mocked-API spec (`frontend/browser/original-filing.spec.ts`) in the hosted-CI step that runs the mocked specs, and a real-stack spec (`frontend/e2e/original-filing.spec.ts`) switched on in `scripts/test-containers.sh` (the PDF-worker phase). The real stack has no marked folder, so the latter proves the honest negative only (restricted PDF stored as `encrypted`, nothing offered, route refused with 422, nothing recorded, unrestricted PDF unaffected). The positive journey on the real stack is A5's recorded Mini case.
+
 ## Clarifications
 
 1. **Separate route, not an extension of `/filing/request`.** The existing body requires an approved review revision and refuses unknown fields; reusing it would blur two purposes. Two bodies make cross-purpose use a validation error and leave Spec 114 untouched.
 2. **`plan_revision` carries a request revision.** `filing_executions` is unique per `(document_id, plan_revision)` and the column is sealed. An opaque request has no plan; the value is a per-document counter that also makes a fresh request possible after a terminal one. It is bound into the digest.
 3. **Derived path.** The brief excludes manual metadata editing; a derived path needs no document content and is checkable in SQL.
-4. **Decisions D1-D5 of the A2 discovery** were adopted by the slice brief: bypass invoice review (D1), reuse the envelope with a distinct purpose (D2), same marked root (D3), `encrypted` only (D4), prefer no schema change (D5). D5 failed: a migration is necessary, which is why this slice stops here.
+4. **Decisions D1-D5 of the A2 discovery** were adopted by the slice brief: bypass invoice review (D1), reuse the envelope with a distinct purpose (D2), same marked root (D3), `encrypted` only (D4), prefer no schema change (D5). D5 failed: a migration is necessary; the owner approved it (see "Source of this contract").
 
 ## Open questions (not answered by the owner)
 
-1. **Migration `0055_filing_opaque_original`**: approve, change or refuse (alternatives above). Blocks all implementation.
-2. Whether `encrypted` is the right and only status to open (D4 is a recommendation adopted in the brief, not an owner answer about the real PDF; this slice read no real document and does not know the real file's status).
-3. The derived name `invoices/originals/<document id>.pdf` is an engineering choice; a readable name needs owner-provided metadata, which is excluded here.
-4. The wording of the browser consent will be written by the engineer, not chosen by the owner.
-5. Whether three requests per document revision is the right cap.
+1. Whether `encrypted` is the right and only status to open (D4 is a recommendation adopted in the brief, not an owner answer about the real PDF; this slice read no real document and does not know the real file's status).
+2. The derived name `invoices/originals/<document id>.pdf` is an engineering choice; a readable name needs owner-provided metadata, which is excluded here.
+3. The wording of the browser consent was written by the engineer, not chosen by the owner.
+4. Whether three requests per document revision is the right cap.
+5. Applying migration `0055` to any non-disposable database, any release and the private walkthrough with the actual PDF are separate steps with their own evidence; this spec does not decide them.
 6. Acceptance of the family alpha gate: only the owner, after A1 verifies.

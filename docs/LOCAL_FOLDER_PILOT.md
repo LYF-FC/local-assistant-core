@@ -187,6 +187,26 @@ as every other check, together with the digest and size of the stored bytes.
   identical file. Forgetting the source scrubs the stored consent digest and keeps the filed copy.
 - To switch the mode off, set it back to `pilot` (or empty) and restart the API and the folder worker.
 
+### Filing the unchanged original of a copy-restricted PDF (spec 119)
+
+A PDF that opens without a password but forbids copying is reported as `encrypted`: Butler extracts no text from it and
+cannot review it as an invoice. In the family-alpha mode its owner may still file its **unchanged original** with one
+explicit action, "File original" (`POST /api/v1/filing/request-original`). It needs migration
+`0055_filing_opaque_original` (the owner approved it for this branch; applying it to a database is a separate rollout step).
+
+- Only the status `encrypted` qualifies, only for an active, unreviewed document of the caller, only in the same marked
+  root. No text, page or metadata is read; nothing is converted, decrypted or changed, so the copy keeps every restriction.
+- The destination is derived, never typed: `invoices/originals/<document id>.pdf`. A different file at that name is a
+  collision and is never overwritten or adopted.
+- The consent is the same one-time envelope as above under another sealed purpose (`family-alpha-opaque-v1`,
+  `opaque-original`): owner, scope, document, exact revision, request revision, SHA-256, size, path and root, plus the
+  activation epoch. An invoice consent and an original consent never authorize each other.
+- A request that ended (`cancelled`, `failed`, `authority_expired`) is never revived by a restore, rollback or a new
+  activation; while authority is current the owner makes a **fresh** request (next request revision, at most three per
+  document revision). A request that is pending, unknown or filed is replayed, never duplicated.
+- Forgetting the document scrubs the request and keeps the filed copy. The migration's downgrade refuses while any such
+  request exists.
+
 ### One dedicated family installation (spec 117): `BUTLER_ENV=family_alpha`
 
 Source engineering only; nothing here deploys, activates or accepts anything. Real filing for the one family installation
