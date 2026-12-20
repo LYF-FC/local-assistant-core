@@ -148,8 +148,11 @@ INSERT = text(
 INSERT INTO filing_executions (id, document_id, owner_id, scope_key, plan_revision, source_revision,
   destination_key, destination, folder_root_id, folder_epoch, folder_consent, revision, state, attempts,
   next_attempt_at, created_at, updated_at)
-VALUES (CAST(:id AS uuid), CAST(:doc AS uuid), CAST(:owner AS uuid), :scope, :plan, :rev, :key, :dest, :root,
-  CASE WHEN :dest = 'local_folder' THEN public.butler_folder_epoch() END, :consent, 1, 'pending', 0, :now, :now, :now)
+VALUES (CAST(:id AS uuid), CAST(:doc AS uuid), CAST(:owner AS uuid), CAST(:scope AS varchar),
+  CAST(:plan AS integer), CAST(:rev AS integer), CAST(:key AS varchar), CAST(:dest AS varchar), CAST(:root AS varchar),
+  CASE WHEN CAST(:dest AS varchar) = 'local_folder' THEN public.butler_folder_epoch() END,
+  CAST(:consent AS varchar), 1, 'pending', 0, CAST(:now AS timestamptz), CAST(:now AS timestamptz),
+  CAST(:now AS timestamptz))
 """
 )
 
