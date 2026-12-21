@@ -206,6 +206,12 @@ explicit action, "File original" (`POST /api/v1/filing/request-original`). It ne
   document revision). A request that is pending, unknown or filed is replayed, never duplicated.
 - Forgetting the document scrubs the request and keeps the filed copy. The migration's downgrade refuses while any such
   request exists.
+- A disposable real-browser case exercises the whole action on a throwaway family stack with synthetic data only:
+  `bash scripts/original-filing-browser/run.sh --destination <new empty unsynced directory outside the repository>`. It
+  generates the synthetic restricted PDF, marks and activates the folder, presses the real "File original" button, lets the
+  real folder worker file it, compares the copy on the host, stops and starts the whole stack and checks the receipt again.
+  It needs Docker Desktop and cannot share a machine with the Spec 117 harness at the same moment. It is not a hosted-CI
+  step; its result is whatever its own output and run folder show.
 
 ### One dedicated family installation (spec 117): `BUTLER_ENV=family_alpha`
 

@@ -34,4 +34,26 @@ Written, **not run** (browser and PostgreSQL tests do not run in the authoring e
 
 - Run the PostgreSQL module and the migration round trip on a disposable database; run both browser specs.
 - A5: recorded Mini browser case with a synthetic restricted PDF that the real worker reports as `encrypted`, and the PostgreSQL negative cases (consent, cross-purpose replay, stale/revoked/restore authority, wrong owner/root, collision, retry). A4: independent review of the exact head.
-- A6: gate, register and derived views are updated in that step. A1: PR review and merge; then separately the private owner-authorized walkthrough with the actual PDF and verification of the unchanged original, the matching filed copy and the durable receipt. Owner acceptance is separate and is not claimed. The open questions in `spec.md` remain open.
+- A6: gate, register and derived views are updated in that step (a first version was written in the repair of task `t_f85c35c9`, below). A1: PR review and merge; then separately the private owner-authorized walkthrough with the actual PDF and verification of the unchanged original, the matching filed copy and the durable receipt. Owner acceptance is separate and is not claimed. The open questions in `spec.md` remain open.
+
+## Repair of the browser harness and gate records (task `t_f85c35c9`)
+
+Starting head `87413260241013dcfa1724c807381f8fb456cc72`. No runtime code, migration or test of the earlier slice was changed.
+
+### Implemented
+
+- Positive real-stack harness: `scripts/original-filing-browser/run.sh` (with `make_fixture.py`, `seed.py`, `verify_report.py`) and `frontend/family-alpha/original-filing.spec.ts` with `original-filing.config.ts`. It follows the Spec 117 convention (a script-owned disposable Compose project, a Node 26 browser container, recordings in the private run folder, a JSON report checked for zero skips with video and trace) and reuses that harness's Dockerfile, pinned networks and `check_stack.py`. What it asserts is listed in `spec.md` ("Positive real-stack harness"): the real worker's `encrypted` answer from the upload, refusals that record nothing, the actual "File original" button and a 201 from `POST /api/v1/filing/request-original` carrying exactly the shown body, the real folder worker's receipt, one byte-identical file at the derived path, the stored original unchanged, a replay with the same inode, a stop and start of the whole stack, a second recorded case after it, the single durable `filed` row and the audit events.
+- Gate 7 entry in `PROJECT_MASTER.md` (candidate status kept; merge and acceptance facts of other specs untouched), the DOC-03 register row, the decision record for migration `0055` in `DECISIONS.md` (from the approval quoted in `spec.md`; the approval date is not in the Spec 119 documents and is not stated), the register fingerprint in `docs/FEATURE_PROGRESS.json`, and the derived views, regenerated with `python3 scripts/build_feature_overview.py`.
+- An operator note in `docs/LOCAL_FOLDER_PILOT.md`.
+
+### Tested, by level
+
+- Ran: `make_fixture.py` produced the fixture (it checks for `%PDF-` and `/Encrypt` itself); `python3 scripts/build_feature_overview.py` verified the regenerated views; `git diff --check` was clean.
+- **Not run**: the harness itself (no Docker was available to the author), therefore neither browser case, no recording, no host check, no restart, no database or audit check. The spec file and the shell script were not type-checked or executed here (the tool calls were not permitted); they were read through against the Spec 117 originals. The mocked spec, the PostgreSQL module and the earlier real-stack negative spec are also still not run.
+- The fixture is the repository's existing synthetic restricted file; that it is of the "opens without a password" kind was not verified (no poppler available).
+
+### Remains
+
+- Run the exact command on the Mini and report its output: `bash scripts/original-filing-browser/run.sh --destination <new empty unsynced directory outside the repository> --expect-head <head>` (A5 with Muse). Until that output exists nothing about the positive case is claimed.
+- The case is not a hosted-CI step (spec.md, open question 7).
+- Everything listed under "Remains" above is unchanged.
