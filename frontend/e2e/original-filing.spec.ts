@@ -10,7 +10,7 @@ const cases: { name: string; original: string; status: string }[] = process.env.
 
 async function login(page: Page) {
   await page.goto("/");
-  await page.getByLabel("Username", { exact: true }).fill("browser-documents-owner");
+  await page.getByLabel("Username", { exact: true }).fill("browser-documents-filing");
   await page.getByLabel("Password", { exact: true }).fill("synthetic-browser-password-only-0123456789");
   const response = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/login"));
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

@@ -65,3 +65,11 @@ Starting head `5322829`. All five `frontend/browser/original-filing.spec.ts` tes
 Changed (test file only, no production code): the fixture row now carries `text_sha256` (SHA-256 of the empty string for the copy-restricted case, as `backend/app/documents.py` computes it from `content_text`; a 64-hex placeholder for `ready`, like the other browser fixtures) and, for `ready` only, `content_text: "synthetic"` and `line_count: 1`.
 
 Not run: the five Playwright cases (no `npx` in this sandbox). Run: `cd frontend && npx playwright test browser/original-filing.spec.ts` (or `bash scripts/test-ci-browser.sh original-filing.spec.ts`); expect 5 passed, 0 skipped. Nothing about their passing is claimed.
+
+## Hosted PDF-phase sign-in isolation (PR #166, run 50752146928, task `t_4080c8c4`)
+
+Starting head `f4afe31`. Cause (from reading the code and the A1 diagnosis; the CI log file named in the brief was not in this worktree and was not read): the account limit in `backend/app/identity.py` (5 per account per 15 minutes) was exhausted on `browser-documents-owner`, which this spec's real-stack file shared with `pdf-ingestion.spec.ts` (2 + 5 sign-ins; the filing file runs first alphabetically).
+
+Changed (test harness only): `scripts/browser-fixtures.py` seeds `browser-documents-filing`; `frontend/e2e/original-filing.spec.ts` signs in as it. Authentication, throttling, authorization, coverage and product code are unchanged; no retry added.
+
+Tested: `make check` (see handoff). **Not run**: the containers phase and Playwright (no Docker here). Expected evidence: `pdf-ingestion.spec.ts` all passed and `original-filing.spec.ts` 2 passed in the PDF phase. Remaining risk: `browser-documents-owner` is exactly at its limit of 5 in `pdf-ingestion.spec.ts`; a sixth owner sign-in there would need its own account.

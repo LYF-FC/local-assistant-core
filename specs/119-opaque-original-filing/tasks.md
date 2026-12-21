@@ -22,3 +22,4 @@
 - [ ] T14 A5: recorded Mini browser case with a synthetic restricted PDF and the PostgreSQL negative cases; A4: review of the exact head.
 - [ ] T15 A6: gate, register and derived views.
 - [ ] T16 A1: final PR review and merge; then, separately, the private owner-authorized walkthrough with the actual PDF. Owner acceptance is separate.
+- [x] T11d Isolate hosted PDF-phase sign-in (task `t_4080c8c4`): the real-stack filing spec signs in as its own seeded account `browser-documents-filing`. **Not run** (no Docker/Playwright here).
