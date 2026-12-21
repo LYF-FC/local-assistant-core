@@ -57,3 +57,11 @@ Starting head `87413260241013dcfa1724c807381f8fb456cc72`. No runtime code, migra
 - Run the exact command on the Mini and report its output: `bash scripts/original-filing-browser/run.sh --destination <new empty unsynced directory outside the repository> --expect-head <head>` (A5 with Muse). Until that output exists nothing about the positive case is claimed.
 - The case is not a hosted-CI step (spec.md, open question 7).
 - Everything listed under "Remains" above is unchanged.
+
+## Hosted browser fixture fix (PR #166, run 50747155469)
+
+Starting head `5322829`. All five `frontend/browser/original-filing.spec.ts` tests timed out on the first locator for "Synthetic restricted PDF". Cause found by reading, not by running: `parseDocument` (`frontend/src/documents-api.ts`) requires a 64-hex `text_sha256` on every `pdf_text` document, and the test row omitted it, so the page rejected the list response and never showed the button. The `ready` case also sent empty content and zero lines against a one-line page span, which the parsers reject.
+
+Changed (test file only, no production code): the fixture row now carries `text_sha256` (SHA-256 of the empty string for the copy-restricted case, as `backend/app/documents.py` computes it from `content_text`; a 64-hex placeholder for `ready`, like the other browser fixtures) and, for `ready` only, `content_text: "synthetic"` and `line_count: 1`.
+
+Not run: the five Playwright cases (no `npx` in this sandbox). Run: `cd frontend && npx playwright test browser/original-filing.spec.ts` (or `bash scripts/test-ci-browser.sh original-filing.spec.ts`); expect 5 passed, 0 skipped. Nothing about their passing is claimed.

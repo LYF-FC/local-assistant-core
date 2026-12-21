@@ -7,6 +7,8 @@ import { doc, documentPage, me, stamp, uid } from "../src/test-support/attention
 // backend and PostgreSQL tests, and by the recorded Mini case. Synthetic data only.
 const ROOT = "44444444-4444-4444-8444-444444444444", SHA = "ab".repeat(32);
 const DOC = uid(119), SIZE = 2048;
+// A copy-restricted PDF has no text: its text hash is the SHA-256 of the empty string.
+const EMPTY_TEXT_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const extraction = (status: string) => ({ engine: "poppler-text-v1", version: "25.03.0", status, pages: status === "ready" ? 1 : 0, page_spans: status === "ready" ? [{ page: 1, start_line: 1, end_line: 1 }] : [], empty_pages: [] });
 
 type Server = { calls: string[]; bodies: Record<string, any>; filing: any[]; advertise: boolean; refuse: number | null; status: string };
@@ -16,7 +18,8 @@ function filingRow(state: string, reason: string | null, attempts: number, reque
 }
 async function open(page: Page, options: Partial<Server> = {}) {
   const s: Server = { calls: [], bodies: {}, filing: [], advertise: true, refuse: null, status: "encrypted", ...options };
-  const row = () => doc({ id: DOC, revision: 1, title: "Synthetic restricted PDF", filename: "restricted.pdf", sha256: SHA, byte_size: SIZE, content_text: "", line_count: 0, text_origin: "pdf_text", reviewed: false, extraction: extraction(s.status) } as any);
+  const ready = () => s.status === "ready";
+  const row = () => doc({ id: DOC, revision: 1, title: "Synthetic restricted PDF", filename: "restricted.pdf", sha256: SHA, byte_size: SIZE, content_text: ready() ? "synthetic" : "", line_count: ready() ? 1 : 0, text_origin: "pdf_text", text_sha256: ready() ? "d".repeat(64) : EMPTY_TEXT_SHA, reviewed: false, extraction: extraction(s.status) } as any);
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname, name = path.replace("/api/v1/", "");
     s.calls.push(name);
