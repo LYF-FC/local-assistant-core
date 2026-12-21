@@ -141,7 +141,8 @@ if (PHASE === "file") test(TITLES.file, async ({ page }, testInfo) => {
   await test.step("the separate folder worker files it; the page shows the receipt", async () => {
     // The API only records the request; the worker (every 5 s) writes the file and this page polls the status.
     await expect(panel.getByRole("status", { name: /^Original filing receipt/ }).first()).toContainText("Filed: one unchanged copy of the original PDF is in the marked folder", { timeout: 150_000 });
-    await expect(panel).toContainText(`Copy: ${path}`);
+    // The receipt renders the folder label then the path (folderPath in src/filing-reasons.ts): "Pilot folder / <path>".
+    await expect(panel.getByRole("status", { name: `Original filing receipt ${filingId.slice(0, 8)}` })).toContainText(`Copy: Pilot folder / ${path}`);
     await panel.getByRole("button", { name: /^Show filing history/ }).first().click();
     await expect(panel.getByRole("list", { name: /^Filing history/ })).toContainText("filed");
     await expect(button).toHaveCount(0); await expect(panel).toContainText("already exists");
@@ -203,7 +204,7 @@ if (PHASE === "restart") test(TITLES.restart, async ({ page }, testInfo) => {
     await expect(panel).toBeVisible();
     const receipt = panel.getByRole("status", { name: `Original filing receipt ${filingId.slice(0, 8)}` });
     await expect(receipt).toContainText("Filed: one unchanged copy of the original PDF is in the marked folder");
-    await expect(receipt).toContainText(`Copy: ${path}`);
+    await expect(receipt).toContainText(`Copy: Pilot folder / ${path}`);
     await expect(panel).toContainText(filingId);
     await expect(panel.getByRole("button", { name: "File original", exact: true })).toHaveCount(0);
     await expect(panel).toContainText("already exists");
