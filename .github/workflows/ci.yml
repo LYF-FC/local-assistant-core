@@ -135,7 +135,7 @@ jobs:
           BUTLER_ENV: test
           BUTLER_LOCAL_UI_TESTS: '1'
           BUTLER_RECORDING_LANE: mocked-local
-        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts recording-selftest.spec.ts
+        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts original-filing.spec.ts recording-selftest.spec.ts
         working-directory: frontend
       - run: sudo apt-get install -y libnss3-tools
       - run: bash scripts/test-containers.sh

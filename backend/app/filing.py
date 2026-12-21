@@ -34,6 +34,12 @@ MAX_PATH = 384
 MODE_PILOT = "pilot"
 MODE_ALPHA = "family_alpha"
 CONSENT_VERSION = "family-alpha-v1"
+# Spec 119: the unchanged original of a copy-restricted PDF is a different purpose with its own sealed record.
+OPAQUE_VERSION = "family-alpha-opaque-v1"
+OPAQUE_PURPOSE = "opaque-original"
+OPAQUE_STATUS = "encrypted"
+ORIGINAL_ROOT = "invoices/originals"
+MAX_ORIGINAL_REQUESTS = 3
 __all__ = ["BACKOFF", "IN_FLIGHT_DEADLINE", "MAX_ATTEMPTS", "RECONCILE_INTERVAL"]
 
 
@@ -208,6 +214,74 @@ def row_consent_digest(row, source):
     )
 
 
+def original_path(document_id):
+    """The one destination of an unchanged original: derived from the document id, never typed or named."""
+    return f"{ORIGINAL_ROOT}/{UUID(str(document_id))}.pdf"
+
+
+def opaque_source_ok(source):
+    """Whether this source revision is a copy-restricted PDF whose unchanged original may be filed (spec 119).
+
+    Only the extraction status ``encrypted`` qualifies, only for an active, unreviewed document with a recorded
+    digest and a size inside the bound. No text, page or metadata of the document is consulted.
+    """
+    extraction = None if source is None else source.extraction_json
+    return (
+        source is not None
+        and source.state == "active"
+        and source.reviewed is False
+        and isinstance(extraction, dict)
+        and extraction.get("status") == OPAQUE_STATUS
+        and isinstance(source.sha256, str)
+        and len(source.sha256) == 64
+        and isinstance(source.byte_size, int)
+        and 1 <= source.byte_size <= MAX_PDF_BYTES
+    )
+
+
+def opaque_digest(
+    *, owner_id, scope, document_id, source_revision, request_revision, sha256, size, key, root_id
+):
+    """The sealed record of one original-filing consent: another version and purpose than the invoice record.
+
+    An invoice digest and an opaque digest can never be equal, so a row made for one purpose is not
+    authorized as the other at the request, the claim or the publication.
+    """
+    record = [
+        OPAQUE_VERSION,
+        OPAQUE_PURPOSE,
+        str(owner_id),
+        scope,
+        str(document_id),
+        source_revision,
+        request_revision,
+        sha256,
+        size,
+        key,
+        root_id,
+    ]
+    return hashlib.sha256(json.dumps(record, separators=(",", ":")).encode()).hexdigest()
+
+
+def row_opaque_digest(row, source):
+    return opaque_digest(
+        owner_id=row.owner_id,
+        scope=row.scope_key,
+        document_id=row.document_id,
+        source_revision=row.source_revision,
+        request_revision=row.plan_revision,
+        sha256=source.sha256,
+        size=source.byte_size,
+        key=row.destination_key,
+        root_id=row.folder_root_id,
+    )
+
+
+def is_opaque(row, source):
+    """Whether this folder row is judged as an original-filing request: a consent value on an opaque source."""
+    return row.folder_consent is not None and opaque_source_ok(source)
+
+
 def consent_authorizes(row, source):
     """Whether this folder request's own provenance allows its exact bytes to be written now.
 
@@ -228,7 +302,10 @@ def consent_authorizes(row, source):
         return not family_profile.is_family() and source.sha256 in folder_allowed_hashes()
     if mode != MODE_ALPHA:
         return False
-    return hmac.compare_digest(row.folder_consent, row_consent_digest(row, source))
+    # The purpose follows the source: a copy-restricted source is judged by the original-filing record only,
+    # any other source by the invoice record only, so neither digest authorizes the other purpose.
+    expected = row_opaque_digest if is_opaque(row, source) else row_consent_digest
+    return hmac.compare_digest(row.folder_consent, expected(row, source))
 
 
 def explicit(value):
@@ -283,6 +360,31 @@ class Request(Scoped):
         if self.alpha_consent is not None and self.destination != LOCAL_FOLDER:
             raise ValueError("The family-alpha consent applies to the local folder only")
         return self
+
+
+class OpaqueConsent(BaseModel):
+    """The separate, one-time consent to file this exact copy-restricted original, unchanged (spec 119)."""
+
+    model_config = ConfigDict(extra="forbid")
+    acknowledge_exact_original: Literal[True]
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_byte_size: int = Field(strict=True, ge=1, le=MAX_PDF_BYTES)
+    relative_path: str = Field(min_length=1, max_length=MAX_PATH)
+    folder_root_id: str = Field(min_length=36, max_length=36)
+    _explicit = field_validator("acknowledge_exact_original", mode="before")(explicit)
+
+
+class OriginalRequest(Scoped):
+    """No review, plan or metadata field exists: nothing but the exact original is named."""
+
+    document_id: UUID
+    expected_document_revision: int = Field(strict=True, ge=1)
+    acknowledge_local_folder: Literal[True]
+    acknowledge_unchanged_original: Literal[True]
+    consent: OpaqueConsent
+    _explicit = field_validator(
+        "acknowledge_local_folder", "acknowledge_unchanged_original", mode="before"
+    )(explicit)
 
 
 class Cancel(Scoped):
@@ -595,6 +697,153 @@ def request(db, token, csrf, body):
                 "requested",
                 user,
                 **({"consent": CONSENT_VERSION} if consent else {}),
+            )
+    except IntegrityError:
+        # A concurrent request reserved the destination first; the unique index is the arbiter.
+        return identity.denied(db, 409, "filing.destination_taken", user=user)
+    return identity.Result(201, {"schema_version": 1, "replayed": False, "filing": view(execution)})
+
+
+def original_consent_matches(consent, source, root_id):
+    """Every value the owner consented to equals the current record (owner and scope are the session's)."""
+    try:
+        return (
+            consent.source_sha256 == source.sha256
+            and consent.source_byte_size == source.byte_size
+            and canonical_path(consent.relative_path) == canonical_path(original_path(source.id))
+            and consent.folder_root_id == root_id
+        )
+    except ValueError:
+        return False
+
+
+def request_original(db, token, csrf, body):
+    """File the unchanged original of a copy-restricted PDF: one explicit, owner-made, single-use request.
+
+    Nothing is read from the document: no text, page, metadata or conversion. The request is bound to the
+    owner and scope, the exact source revision, its size and SHA-256, the derived destination, the root and
+    the activation epoch current now (spec 119).
+    """
+    current = authority(db, token, csrf, body.scope, exclusive_user=True, event_prefix="filing")
+    if isinstance(current, identity.Result):
+        return current
+    user, _ = current
+    source = db.scalar(
+        select(Source)
+        .where(Source.id == body.document_id, *documents.visible(user, body.scope))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if identity.resolve(db, token, refresh_session=True) is None:
+        return identity.denied(db, 401, "filing.session_denied", user=user)
+    if source is None:
+        return identity.denied(db, 404, "filing.not_found", user=user)
+    if source.owner_id != user.id:
+        return identity.denied(db, 403, "filing.owner_denied", user=user)
+    review = db.scalar(
+        select(Review)
+        .where(Review.document_id == source.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if source.revision != body.expected_document_revision:
+        return identity.denied(db, 409, "filing.source_changed", user=user)
+    path = original_path(source.id)
+    refusal = folder_refusal(source, {"relative_path": path}, True)
+    if refusal:
+        return identity.denied(db, 422, refusal, user=user)
+    if not opaque_source_ok(source) or (review is not None and review.state == "reviewed"):
+        return identity.denied(db, 409, "filing.original_not_eligible", user=user)
+    if not original_consent_matches(body.consent, source, settings.filing_folder_root_id):
+        return identity.denied(db, 409, "filing.consent_mismatch", user=user)
+    key = destination_key(body.scope, path)
+    earlier = list(
+        db.scalars(
+            select(FilingExecution)
+            .where(FilingExecution.document_id == source.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    live = [
+        row
+        for row in earlier
+        if row.source_revision == source.revision and row.state in {"pending", "unknown", "filed"}
+    ]
+    if any(row.destination_key != key or row.folder_consent is None for row in live):
+        return identity.denied(db, 409, "filing.purpose_mismatch", user=user)
+    if live:
+        existing = live[0]
+        if not hmac.compare_digest(existing.folder_consent, row_opaque_digest(existing, source)):
+            return identity.denied(db, 409, "filing.consent_changed", user=user)
+        identity.audit(
+            db,
+            "filing.replayed",
+            "success",
+            user=user,
+            scope=body.scope,
+            entity_type="filing_execution",
+            entity=str(existing.id),
+            metadata={"revision": existing.revision, "state": existing.state},
+        )
+        return identity.Result(
+            200, {"schema_version": 1, "replayed": True, "filing": view(existing)}
+        )
+    from app import folder_authority  # imported here: it imports this module's adapter
+
+    # The request is bound to the authority current now; no later activation extends to it.
+    folder_authority.shared(db)
+    epoch = folder_authority.current_epoch(db)
+    if epoch is None:
+        return identity.denied(db, 422, "filing.folder_not_activated", user=user)
+    taken = db.scalar(
+        select(FilingExecution.id).where(
+            FilingExecution.scope_key == body.scope,
+            FilingExecution.destination_key == key,
+            FilingExecution.state.in_(("pending", "unknown", "filed")),
+        )
+    )
+    if taken is not None:
+        return identity.denied(db, 409, "filing.destination_taken", user=user)
+    if sum(row.source_revision == source.revision for row in earlier) >= MAX_ORIGINAL_REQUESTS:
+        return identity.denied(db, 409, "filing.request_limit", user=user)
+    # A request that ended is never revived: a fresh one takes the next request revision and its own digest.
+    request_revision = max((row.plan_revision for row in earlier), default=0) + 1
+    consent = opaque_digest(
+        owner_id=user.id,
+        scope=body.scope,
+        document_id=source.id,
+        source_revision=source.revision,
+        request_revision=request_revision,
+        sha256=source.sha256,
+        size=source.byte_size,
+        key=key,
+        root_id=settings.filing_folder_root_id,
+    )
+    now = identity.now_utc()
+    execution = FilingExecution(
+        document_id=source.id,
+        owner_id=user.id,
+        scope_key=body.scope,
+        plan_revision=request_revision,
+        source_revision=source.revision,
+        destination_key=key,
+        destination=LOCAL_FOLDER,
+        folder_root_id=settings.filing_folder_root_id,
+        folder_epoch=epoch,
+        folder_consent=consent,
+        revision=1,
+        state="pending",
+        attempts=0,
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    try:
+        with db.begin_nested():
+            db.add(execution)
+            record_event(
+                db, execution, "requested", user, consent=OPAQUE_VERSION, purpose=OPAQUE_PURPOSE
             )
     except IntegrityError:
         # A concurrent request reserved the destination first; the unique index is the arbiter.

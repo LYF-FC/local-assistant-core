@@ -71,3 +71,16 @@ export async function cancelFiling(doc:Document,filing:Filing,csrf:string,signal
  if(next.id!==filing.id||next.state!=="cancelled")invalid();
  return next;
 }
+// Spec 119: the separate, explicit "File original" request of a copy-restricted (encrypted) PDF. No review, plan or
+// metadata exists on this route; the path is derived by the server from the document id and only shown here.
+export const originalPath=(doc:Document)=>`invoices/originals/${doc.id.toLowerCase()}.pdf`;
+export async function requestOriginal(doc:Document,rootId:string,csrf:string,signal:AbortSignal):Promise<Created>{
+ if(doc.extraction?.status!=="encrypted"||doc.state!=="active"||doc.reviewed===true||typeof doc.sha256!=="string"||!/^[0-9a-f]{64}$/.test(doc.sha256)||typeof doc.byte_size!=="number"||doc.byte_size<1||!uuid(rootId))throw new FilingError(409);
+ const body={scope:doc.scope,document_id:doc.id,expected_document_revision:doc.revision,acknowledge_local_folder:true,acknowledge_unchanged_original:true,
+  consent:{acknowledge_exact_original:true,source_sha256:doc.sha256,source_byte_size:doc.byte_size,relative_path:originalPath(doc),folder_root_id:rootId}};
+ const v=await send("request-original",body,csrf,signal);
+ if(!obj(v)||v.schema_version!==1||typeof v.replayed!=="boolean")invalid();
+ const filing=parseFiling(v.filing,doc);
+ if(filing.scrubbed||filing.destination!=="local_folder"||filing.source_revision!==doc.revision)invalid();
+ return {replayed:v.replayed,filing};
+}

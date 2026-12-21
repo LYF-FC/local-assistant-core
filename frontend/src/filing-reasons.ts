@@ -86,3 +86,45 @@ export function requestRefusal(status: number | null, destination: "synthetic" |
   if (status === 429) return `${nothing} Too many requests: wait, then try once.`;
   return "Butler could not confirm whether the request was recorded. Use Refresh filing status before anything else. Asking again for the same plan never starts a second filing.";
 }
+
+// Spec 119: wording for "File original" (a copy-restricted PDF filed unchanged). The honest limits: the file is copied
+// byte for byte, nothing in it was read, its restrictions travel with it, and an ended request is never revived.
+export const ORIGINAL_NOT_READ = "The file is copied exactly as uploaded. Butler does not read, extract, convert or change anything in it, and the copy keeps every restriction of the original.";
+const ORIGINAL_REASONS: Record<string, string> = {
+  collision: "A different file already holds this name, so nothing was written and nothing was overwritten. Nothing will be written for this request again.",
+  attempts_exhausted: "Three attempts did not succeed and nothing was filed. This request is final.",
+  authority_expired: "This request was made under a folder write authorization that no longer holds (for example after a restore or a new release of folder writing). Nothing was written and it never will be. A fresh request can be made while folder writing is released.",
+  plan_changed: "The document changed after the request (a new version, or it is no longer a copy-restricted PDF), so the request was cancelled and nothing was filed.",
+  source_changed: "The document changed or was forgotten, so the request was cancelled and nothing was filed.",
+  cancelled_by_owner: "You cancelled this request before it started. Nothing was filed.",
+  owner_unavailable: "The owner account was unavailable, so the request was cancelled and nothing was filed.",
+  scope_unavailable: "Access to this scope was removed, so the request was cancelled and nothing was filed.",
+  ownership_unproven: "Butler may have started writing this copy but cannot prove that its own copy is at the name: nothing was overwritten or adopted and nothing will be written again automatically. A person must look at the folder.",
+};
+export function originalReceipt(f: FilingLike, filename: string): ReceiptText {
+  const name = folderPath({ folder: "invoices/originals", filename });
+  switch (f.state) {
+    case "filed": return { headline: "Filed: one unchanged copy of the original PDF is in the marked folder", where: `Copy: ${name}`, next: "Nothing else is needed. Butler cannot open the folder from this page; the copy is on the computer that holds it." };
+    case "unknown": return { headline: "Outcome not confirmed (Unknown)", where: `A copy may or may not be at ${name}`, next: "Wait, then use Refresh filing status. Asking again only shows this request; Butler checks the folder first and never writes a second copy blindly." };
+    case "pending": return f.attempts === 0
+      ? { headline: "Waiting, not started", where: `Nothing has been written yet. Requested copy: ${name}`, next: "Wait, then use Refresh filing status. Cancelling now is safe." }
+      : { headline: "Attempt in progress, not confirmed", where: `A copy may be being written now at ${name}`, next: "Wait, then use Refresh filing status. Do not request it again meanwhile." };
+    default: return { headline: `Not filed (${f.state})`, where: `Butler wrote no copy for this request. Requested name: ${name}`, next: f.reason === "collision" ? "Another file holds this name and was left unchanged. Ask the person who runs Butler to look at the folder." : "A fresh request can be made when the cause is fixed; this ended request is never revived." };
+  }
+}
+export function originalExplanation(f: FilingLike): string {
+  const known = f.reason ? ORIGINAL_REASONS[f.reason] : undefined;
+  if (known) return known;
+  if (f.state === "filed") return "Butler published one unchanged copy and recorded it. Deleting or editing that copy later does not repeat the filing, and forgetting the document cannot recall the copy.";
+  if (f.state === "unknown") return "The folder did not confirm whether the copy was written. Nothing was lost; Butler asks the folder again and does not write a second time blindly.";
+  if (f.state === "pending") return "Waiting for the filing worker. Nothing is final yet.";
+  return "";
+}
+export function originalRefusal(status: number | null): string {
+  const nothing = "Nothing was requested or written.";
+  if (status === 401 || status === 403 || status === 404) return `${nothing} Access to this document is no longer available. Reload the session or document.`;
+  if (status === 409) return `${nothing} The document changed, is not a copy-restricted PDF any more, or an earlier request holds this name or has reached its limit. Reload the document and check the filing status.`;
+  if (status === 422) return `${nothing} Folder writing is not set up or released for this installation. Ask the person who runs Butler.`;
+  if (status === 429) return `${nothing} Too many requests: wait, then try once.`;
+  return "Butler could not confirm whether the request was recorded. Use Refresh filing status before anything else. Asking again for the same document never starts a second filing.";
+}
