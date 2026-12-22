@@ -1,0 +1,51 @@
+# Spec 120 (provisional number): isolated background OCR candidate. Development or test stacks only: the application
+# refuses the flag in every other environment. Combine with the PDF worker and archive overrides:
+#   docker compose -f compose.yml -f document-archive.override.yml -f pdf-ingestion.override.yml -f ocr-background.override.yml
+# The worker is a profile service (`--profile ocr-candidate`), never started by default. It has no archive mount, no
+# network except the database, and reaches the PDF worker only through the same read-only socket volume as the API.
+services:
+  api:
+    environment:
+      BUTLER_OCR_BACKGROUND_ENABLED: 'true'
+  ocr_worker:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    depends_on:
+      role_setup:
+        condition: service_completed_successfully
+      pdf_worker:
+        condition: service_healthy
+    security_opt:
+    - no-new-privileges:true
+    read_only: true
+    cap_drop:
+    - ALL
+    tmpfs:
+    - /tmp
+    pids_limit: 128
+    mem_limit: 512m
+    environment:
+      BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_APP_VERSION: 0.1.0-dev
+      BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
+      BUTLER_POSTGRES_USER: butler_runtime
+      BUTLER_POSTGRES_PASSWORD: ${BUTLER_RUNTIME_PASSWORD:?BUTLER_RUNTIME_PASSWORD is required}
+      BUTLER_POSTGRES_HOST: postgres
+      BUTLER_POSTGRES_PORT: '5432'
+      BUTLER_SPEECH_ENABLED: ${BUTLER_SPEECH_ENABLED:-false}
+      BUTLER_AUTH_ORIGIN: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}
+      BUTLER_PDF_SOCKET_DIRECTORY: /run/butler-pdf
+      BUTLER_OCR_BACKGROUND_ENABLED: 'true'
+    volumes:
+      - pdf_socket:/run/butler-pdf:ro
+    profiles:
+    - ocr-candidate
+    restart: unless-stopped
+    networks:
+    - data
+    command:
+    - python
+    - -m
+    - app.ocr_jobs
+    - --loop
