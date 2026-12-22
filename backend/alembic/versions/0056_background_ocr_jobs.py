@@ -14,13 +14,13 @@ exactly one on every update, and a closed set of state transitions. ``durable_jo
 outbox are not touched. The runtime role gets ``SELECT, INSERT`` and ``UPDATE`` on the mutable columns only,
 by role configuration (``runtime_role.py``); there is no DELETE or TRUNCATE.
 
-(b) ``butler_pdf_extraction_valid(jsonb, text)`` (migration 0025) is replaced by the same body without the
-clause that refuses OCR provenance over two pages, because a 12-page background result could not be stored
-otherwise. The application keeps the two-page ceiling of the synchronous path. This change needs the owner's
-explicit confirmation.
+(b) ``butler_pdf_extraction_valid(jsonb, text)`` (migration 0025) is replaced by the same body with one optional
+extra key, ``mode``, that may only be ``background`` on the OCR engine; only a result carrying it may exceed two
+pages (to the existing 12). An unmarked OCR receipt keeps the synchronous two-page bound. This change needs the
+owner's explicit confirmation.
 
-Downgrade refuses, changing nothing, while any ``ocr_jobs`` row exists or any document or version holds OCR
-extraction metadata over two pages; otherwise it drops the trigger, function and table and restores 0025.
+Downgrade refuses, changing nothing, while any ``ocr_jobs`` row exists or any document or version holds background OCR
+extraction metadata; otherwise it drops the trigger, function and table and restores 0025.
 """
 
 import importlib.util
@@ -93,7 +93,7 @@ SEAL = r"""
 CREATE OR REPLACE FUNCTION public.butler_seal_ocr_job() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
-  IF TG_OP = 'DELETE' THEN
+  IF TG_OP IN ('DELETE','TRUNCATE') THEN
     RAISE EXCEPTION 'OCR jobs are sealed' USING ERRCODE = '23514';
   END IF;
   IF TG_OP = 'INSERT' THEN
@@ -136,17 +136,20 @@ BEGIN
 END; $$;
 CREATE TRIGGER butler_seal_ocr_job BEFORE INSERT OR UPDATE OR DELETE ON public.ocr_jobs
   FOR EACH ROW EXECUTE FUNCTION public.butler_seal_ocr_job();
+CREATE TRIGGER butler_seal_ocr_job_truncate BEFORE TRUNCATE ON public.ocr_jobs
+  FOR EACH STATEMENT EXECUTE FUNCTION public.butler_seal_ocr_job();
 """
 
 REFUSE = """
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.ocr_jobs)
     OR EXISTS (SELECT 1 FROM public.document_records
-               WHERE extraction_json->>'engine'='poppler-tesseract-v1' AND (extraction_json->>'pages')::integer > 2)
+               WHERE extraction_json->>'engine'='poppler-tesseract-v1'
+                 AND ((extraction_json->>'pages')::integer > 2 OR extraction_json ? 'mode'))
     OR EXISTS (SELECT 1 FROM public.document_versions
                WHERE snapshot->'extraction'->>'engine'='poppler-tesseract-v1'
-                 AND (snapshot->'extraction'->>'pages')::integer > 2) THEN
-    RAISE EXCEPTION 'Refusing to downgrade: background OCR jobs or OCR results over two pages exist'
+                 AND ((snapshot->'extraction'->>'pages')::integer > 2 OR snapshot->'extraction' ? 'mode')) THEN
+    RAISE EXCEPTION 'Refusing to downgrade: background OCR jobs or background OCR results exist'
       USING ERRCODE = '23514',
             HINT = 'Jobs are sealed and OCR results are history; neither is removed to bypass this guard.';
   END IF;
@@ -164,9 +167,20 @@ def _earlier():
 
 
 EARLIER_VALIDATION = _earlier()
+KEYS = "info-ARRAY['engine','version','status','pages','page_spans','empty_pages']<>'{}'::jsonb"
 CEILING = " OR (info->>'engine'='poppler-tesseract-v1' AND pages>2)"
-assert EARLIER_VALIDATION.count(CEILING) == 1
-VALIDATION = EARLIER_VALIDATION.replace(CEILING, "")
+assert EARLIER_VALIDATION.count(KEYS) == 1 and EARLIER_VALIDATION.count(CEILING) == 1
+# Only a result marked ``mode: background`` (set by the background job alone, OCR engine only) may pass two pages;
+# an unmarked OCR receipt keeps the synchronous two-page bound, and no other extra key is allowed.
+VALIDATION = EARLIER_VALIDATION.replace(
+    KEYS,
+    "info-ARRAY['engine','version','status','pages','page_spans','empty_pages','mode']<>'{}'::jsonb",
+).replace(
+    CEILING,
+    " OR (info->>'engine'='poppler-tesseract-v1' AND pages>2 AND NOT info ? 'mode')"
+    " OR (info ? 'mode' AND (info->>'engine'<>'poppler-tesseract-v1' OR jsonb_typeof(info->'mode')<>'string'"
+    " OR info->>'mode'<>'background'))",
+)
 
 
 def upgrade():
@@ -177,6 +191,7 @@ def upgrade():
 
 def downgrade():
     op.execute(REFUSE)
+    op.execute("DROP TRIGGER butler_seal_ocr_job_truncate ON public.ocr_jobs")
     op.execute("DROP TRIGGER butler_seal_ocr_job ON public.ocr_jobs")
     op.execute("DROP FUNCTION public.butler_seal_ocr_job()")
     op.execute("DROP TABLE public.ocr_jobs")

@@ -233,12 +233,17 @@ def test_fence_and_serialized_claims_on_real_locks(ws, on):
     assert outcomes == ["busy", "claimed"], outcomes  # concurrency 1, decided by the database
     with ws.db.owner() as db:
         running = db.scalar(select(OcrJob).where(OcrJob.state == "running"))
-        held = ocr_jobs.Claim(running, _document(db, running))
+        running_id = running.id
+    # Move the lease into the past as one sealed step (the revision fence rises by one), then hold the claim
+    # as it stands: only the reaper's later requeue may make it stale.
     execute(
         ws.db.owner_engine,
-        "UPDATE public.ocr_jobs SET lease_expires_at = now() - interval '1 second' WHERE id = :i",
-        i=held.job_id,
+        "UPDATE public.ocr_jobs SET revision = revision + 1, updated_at = now(), lease_expires_at = now() - interval '1 second' WHERE id = :i",
+        i=running_id,
     )
+    with ws.db.owner() as db:
+        running = db.get(OcrJob, running_id)
+        held = ocr_jobs.Claim(running, _document(db, running))
     with maker.begin() as db:
         assert ocr_jobs.reap(db) == 1
     with ws.db.owner() as db:
@@ -269,7 +274,7 @@ def test_retry_is_fenced_and_sealed(ws, on):
     for _ in range(3):
         execute(
             engine,
-            "UPDATE public.ocr_jobs SET next_attempt_at = now() - interval '1 second' WHERE state='queued'",
+            "UPDATE public.ocr_jobs SET revision = revision + 1, updated_at = now(), next_attempt_at = now() - interval '1 second' WHERE state='queued'",
         )
         ocr_jobs.run_once(ws.db.runtime, down)
     failed = view(ws.client, ws.headers, row)["jobs"][0]

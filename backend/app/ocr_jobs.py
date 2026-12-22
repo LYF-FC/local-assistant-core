@@ -426,7 +426,8 @@ def apply(db, held, original, extraction, text_):
     # The same record the synchronous extraction makes: a new unreviewed `extracted` version.
     before = document.revision
     document.content_text = text_
-    document.extraction_json = extraction
+    # Only this path marks a result ``background``; the database lets only a marked result pass two pages.
+    document.extraction_json = {**extraction, "mode": "background"}
     document.reviewed = False
     document.revision += 1
     document.updated_at = now

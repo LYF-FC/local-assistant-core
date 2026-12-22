@@ -545,11 +545,17 @@ def test_migration_text_and_grants():
     earlier = importlib.util.module_from_spec(old)
     old.loader.exec_module(earlier)
     assert migration.EARLIER_VALIDATION == earlier.VALIDATION
-    assert "pages>2" not in migration.VALIDATION and "pages>12" in migration.VALIDATION
-    restored = migration.VALIDATION.replace(
-        "pages>12 OR", "pages>12 OR (info->>'engine'='poppler-tesseract-v1' AND pages>2) OR", 1
+    # The two-page bound survives for unmarked OCR receipts; only the background mark lifts it.
+    assert (
+        "AND pages>2 AND NOT info ? 'mode'" in migration.VALIDATION
+        and "pages>12" in migration.VALIDATION
     )
-    assert restored == earlier.VALIDATION
+    assert (
+        "'mode']<>'{}'" in migration.VALIDATION
+        and "info->>'mode'<>'background'" in migration.VALIDATION
+    )
+    assert "'mode'" not in earlier.VALIDATION
+    assert "BEFORE TRUNCATE ON public.ocr_jobs" in migration.SEAL and "'TRUNCATE'" in migration.SEAL
     assert "DELETE" in migration.SEAL and "durable_jobs" not in migration.TABLE
     grants = (ROOT / "backend/app/runtime_role.py").read_text()
     code = "\n".join(line for line in grants.splitlines() if not line.strip().startswith("#"))
