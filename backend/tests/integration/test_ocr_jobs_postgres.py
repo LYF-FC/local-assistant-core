@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from test_ocr_jobs import Parser, again, parsed, queue, view
 from test_pdf_ingestion import pdf_upload
 
-from app import ocr_jobs, pdf_ingestion
+from app import identity, ocr_jobs, pdf_ingestion
+from app import upload_limits as limits
 from app.config import settings
 from app.models import DocumentVersion, OcrJob
 
@@ -53,6 +55,21 @@ def execute(engine, statement, **values):
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setattr(settings, "ocr_background_enabled", True)
+
+
+def background(extraction):
+    """The marker only the background job writes (``ocr_jobs.apply``); the database lets only it pass two pages."""
+    return {**extraction, "mode": "background"}
+
+
+def clock_ahead(monkeypatch, seconds):
+    """Move the application clock (``identity.now_utc``, which every job step reads) forward.
+
+    The seal forbids rewriting a job into the state it is already in, so the test never edits timestamps in
+    place: it lets the real lifecycle (claim, reap, retry backoff) see a later time instead.
+    """
+    real = identity.now_utc
+    monkeypatch.setattr(identity, "now_utc", lambda: real() + timedelta(seconds=seconds))
 
 
 def job_row(ws, identifier):
@@ -132,12 +149,30 @@ def test_twelve_page_result_is_stored_by_the_runtime_role_and_thirteen_is_refuse
         i=row["id"],
     )
     assert stored == "12"
-    # The database validator still caps OCR provenance at twelve pages, and text extraction at twelve.
+    # The stored receipt carries the background marker written by the real job, not by the test.
+    marker = scalar(
+        ws.db.owner_engine,
+        "SELECT extraction_json->>'mode' FROM public.document_records WHERE id=:i",
+        i=row["id"],
+    )
+    assert marker == "background"
+    # The database validator: only a marked OCR result may pass two pages, and never more than twelve.
     ok = "SELECT public.butler_pdf_extraction_valid(CAST(:info AS jsonb), :content)"
+    engine = ws.db.owner_engine
     extraction, content = parsed(13)
-    assert scalar(ws.db.owner_engine, ok, info=json.dumps(extraction), content=content) is False
+    assert scalar(engine, ok, info=json.dumps(background(extraction)), content=content) is False
+    assert scalar(engine, ok, info=json.dumps(extraction), content=content) is False
     extraction, content = parsed(12)
-    assert scalar(ws.db.owner_engine, ok, info=json.dumps(extraction), content=content) is True
+    assert scalar(engine, ok, info=json.dumps(background(extraction)), content=content) is True
+    # Explicit refusals stay: unmarked 12 pages, a wrong marker, and a marker on another engine.
+    assert scalar(engine, ok, info=json.dumps(extraction), content=content) is False
+    for wrong in ("sync", "", None, 1):
+        assert (
+            scalar(engine, ok, info=json.dumps({**extraction, "mode": wrong}), content=content)
+            is False
+        ), wrong
+    text_engine = {**background(extraction), "engine": "poppler-text-v1"}
+    assert scalar(engine, ok, info=json.dumps(text_engine), content=content) is False
 
 
 def test_seal_refuses_unsafe_inserts_updates_and_deletes(ws, on):
@@ -219,7 +254,7 @@ def test_text_document_and_foreign_owner_cannot_be_queued_under_the_seal(ws, on)
             )
 
 
-def test_fence_and_serialized_claims_on_real_locks(ws, on):
+def test_fence_and_serialized_claims_on_real_locks(ws, on, monkeypatch):
     first, _ = make_job(ws)
     second, _ = make_job(ws)
     maker = ws.db.runtime
@@ -234,16 +269,14 @@ def test_fence_and_serialized_claims_on_real_locks(ws, on):
     with ws.db.owner() as db:
         running = db.scalar(select(OcrJob).where(OcrJob.state == "running"))
         running_id = running.id
-    # Move the lease into the past as one sealed step (the revision fence rises by one), then hold the claim
-    # as it stands: only the reaper's later requeue may make it stale.
-    execute(
-        ws.db.owner_engine,
-        "UPDATE public.ocr_jobs SET revision = revision + 1, updated_at = now(), lease_expires_at = now() - interval '1 second' WHERE id = :i",
-        i=running_id,
-    )
+    # Hold the claim as it stands, then let the application clock pass the lease: the reaper's own sealed
+    # requeue (running -> queued, revision +1) is what makes the held claim stale.
     with ws.db.owner() as db:
         running = db.get(OcrJob, running_id)
         held = ocr_jobs.Claim(running, _document(db, running))
+    with maker.begin() as db:
+        assert ocr_jobs.reap(db) == 0  # the lease is still valid at the real time
+    clock_ahead(monkeypatch, limits.OCR_LEASE_SECONDS + 5)
     with maker.begin() as db:
         assert ocr_jobs.reap(db) == 1
     with ws.db.owner() as db:
@@ -267,16 +300,15 @@ def _document(db, job):
     return db.get(DocumentRecord, job.document_id)
 
 
-def test_retry_is_fenced_and_sealed(ws, on):
+def test_retry_is_fenced_and_sealed(ws, on, monkeypatch):
     row, job = make_job(ws)
-    engine = ws.db.owner_engine
     down = Parser(pdf_ingestion.unavailable(ocr=True))
-    for _ in range(3):
-        execute(
-            engine,
-            "UPDATE public.ocr_jobs SET revision = revision + 1, updated_at = now(), next_attempt_at = now() - interval '1 second' WHERE state='queued'",
-        )
+    real = identity.now_utc
+    for attempt in range(3):
+        # Each retry is due only after its backoff: advance the application clock past it (no row is edited).
+        clock_ahead(monkeypatch, attempt * 3600)
         ocr_jobs.run_once(ws.db.runtime, down)
+        monkeypatch.setattr(identity, "now_utc", real)
     failed = view(ws.client, ws.headers, row)["jobs"][0]
     assert (failed["state"], failed["reason"], failed["can_retry"]) == (
         "failed",
@@ -307,12 +339,16 @@ def test_clean_round_trip_restores_the_two_page_validator(fresh_database):
     engine = database.owner_engine
     ok = "SELECT public.butler_pdf_extraction_valid(CAST(:info AS jsonb), :content)"
     extraction, content = parsed(12)
-    args = {"info": json.dumps(extraction), "content": content}
+    args = {"info": json.dumps(background(extraction)), "content": content}
+    unmarked = {"info": json.dumps(extraction), "content": content}
     assert scalar(engine, ok, **args) is True
+    assert scalar(engine, ok, **unmarked) is False  # the two-page bound holds without the marker
     down = alembic(database.name, "downgrade", PREVIOUS)
     assert down.returncode == 0, down.stdout + down.stderr
     assert scalar(engine, "SELECT to_regclass('public.ocr_jobs') IS NULL") is True
-    assert scalar(engine, ok, **args) is False  # the 0025 two-page OCR ceiling is back
+    assert (
+        scalar(engine, ok, **args) is False
+    )  # the marker is unknown again; 0025's ceiling is back
     up = alembic(database.name, "upgrade", "head")
     assert up.returncode == 0, up.stdout + up.stderr
     assert scalar(engine, ok, **args) is True

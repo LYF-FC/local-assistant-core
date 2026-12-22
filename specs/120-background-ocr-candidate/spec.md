@@ -52,7 +52,7 @@ In `backend/app/upload_limits.py`, repeated in `pdf-worker/worker.py` (a test co
 
 ### Frontend
 
-In the document view of an owned PDF, only when the status route says `enabled`: a panel "Background OCR (candidate, up to 12 pages)" with the button "Run OCR in background (up to 12 pages)", the latest job (queued, running with attempt n of 3, succeeded with outcome and pages, failed with reason), a "Retry background OCR" button for a failed job and "Refresh status". The panel polls every 3 seconds while a job is queued or running. The existing "Run OCR (up to 2 pages)" button and wording are unchanged.
+In the document view of an owned PDF, only when the status route says `enabled`: a panel "Background OCR (candidate, up to 12 pages)" with the button "Run OCR in background (up to 12 pages)", the latest job (queued, running with attempt n of 3, succeeded with outcome and pages, failed with reason), a "Retry background OCR" button for a failed job and "Refresh status". The panel polls every 3 seconds while a job is queued or running. The existing "Run OCR (up to 2 pages)" button and wording are unchanged. The client's extraction parser (`parseExtraction`) accepts the optional key `mode` only as `background`, only on the OCR engine, and only then lets a result exceed two pages (to 12); an unmarked OCR result stays capped at two pages, and a `mode` on the text engine or with any other value is refused.
 
 ## Database change (awaits owner approval of this concrete form; applied nowhere)
 
@@ -90,6 +90,8 @@ Activation, any change to the deployed family installation, real or family data,
 
 ## Clarifications
 
+- Can the interface show a 12-page OCR result without the marker? No. Only a result carrying `mode: background` on the OCR engine may exceed two pages, in the database validator and in the client parser alike.
+- How do the PostgreSQL tests move time? Through the application clock (`identity.now_utc`), never by rewriting a job row into the state it already holds, which the seal refuses.
 - Does 12 pages change the synchronous path or the deployed stack? No (owner record D1).
 - Why not `durable_jobs` or the outbox? Owner record D2; and `durable_jobs.approval_id` is required.
 - Is an OCR over the cap truncated? No; the PDF worker answers `resource_limit` and no text is stored.

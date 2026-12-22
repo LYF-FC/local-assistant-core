@@ -20,7 +20,14 @@ Diagnosed from the log (`postgres-six-1033f03e.log`); this session did not run P
 - The seal negative for `TRUNCATE` did not raise: the migration had a row trigger only. A before-truncate statement trigger now refuses it (the function treats `TRUNCATE` like `DELETE`).
 - The legacy validator allowed an unmarked three-page receipt because the migration removed the clause for all OCR. The clause is kept for unmarked OCR; only a `mode: background` result may pass two pages. The PostgreSQL test now checks: unmarked 3 pages refused, 2 pages allowed, marked 3 allowed, marked 13 refused, a wrong or non-string mode refused, an unknown key refused, the text engine with a mode refused. The downgrade guard also refuses on any marked result.
 
-Open consequence, not changed here: `frontend/src/documents-api.ts` `parseExtraction` still caps `poppler-tesseract-v1` at 2 pages, so the UI would reject a 12-page background result. Not run, not fixed in this step; A5's browser spec will show it.
+## Fix after the PostgreSQL run on `d1b4ff2` (A1 log, 17 passed, four failed)
+
+Diagnosed from `postgres-focused-d1b4ff24.log`; this session did not run PostgreSQL.
+- `test_twelve_page_result_...` and `test_clean_round_trip_...` sent an unmarked 12-page descriptor to the validator, which the restricted validator refuses. They now send the descriptor with the background marker (the first also reads the marker the real job stored). Explicit refusals are kept and extended: unmarked 12 and 13 pages, marked 13, wrong or non-string markers, a marker on the text engine; the round trip also checks the unmarked case stays refused after the upgrade.
+- `test_fence_...` and `test_retry_...` raised `revision` but still wrote a timestamp on a row that stayed `running` or `queued`, a same-state transition the seal refuses. The transition guard is unchanged. The tests now move the application clock (`identity.now_utc`, read by claim, reap and backoff) forward: the reaper's own sealed requeue makes the held claim stale, and each retry becomes due after its backoff. A first `reap` at real time returns 0 (lease still valid). No row is edited; the seal, fence and negative tests are kept.
+- Frontend: `parseExtraction` in `documents-api.ts` accepts the optional `mode` key only as `background` on the OCR engine; only then may an OCR result reach 12 pages. Unmarked OCR stays at two pages; any other mode value, or a mode on the text engine, is refused. A vitest case covers 12 marked, 12 unmarked, 13 marked, wrong markers and the text engine. Copy-restriction handling is untouched.
+
+Not run in this follow-up: PostgreSQL, the frontend vitest and build (npm needed approval that was not available), browser tests. In-process `test_ocr_jobs.py`, `test_documents.py` and `test_pdf_ingestion.py` passed (86 tests, with `--allow-unix-socket`); ruff check and format passed. A full `make check` stopped at the backend step with 51 failed and 652 errors, the same macOS recovery-set family as before; I did not inspect each one, so "not caused by this change" is an inference.
 
 ## Checks of the documents against each other
 
