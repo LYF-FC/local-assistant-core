@@ -169,6 +169,18 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 120 (provisional number): background OCR jobs are sealed. The role may add a job and change
+        # only its mutable columns; identity columns, DELETE and TRUNCATE are never granted.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT ON public.ocr_jobs TO {}").format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT UPDATE (state, revision, attempts, retries, reason, outcome, result_revision, pages, "
+                "updated_at, next_attempt_at, lease_expires_at, started_at, finished_at) "
+                "ON public.ocr_jobs TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         # Spec 095: workers overwrite their own latest heartbeat; nothing deletes rows.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.worker_heartbeats TO {}").format(
@@ -316,7 +328,7 @@ def configure(connection, password: str) -> None:
                 "GRANT UPDATE (snapshot, original_bytes) ON public.document_versions TO {}"
             ).format(sql.Identifier(ROLE))
         )
-        # Spec 121 (provisional gamma revision), the reviewed minimum for the childcare journal.
+        # Spec 121 (migration 0057), the reviewed minimum for the childcare journal.
         # Journals and members are read-only: provisioning and revocation are operator actions.
         # An entry head can only move its revision pointer; revisions and receipts are append-only.
         # No DELETE, TRUNCATE, row-locking of members or function grant is given.

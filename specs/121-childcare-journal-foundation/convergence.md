@@ -15,7 +15,7 @@ Read against each other after the code was written: every route, table, grant an
 | Task | Result |
 |---|---|
 | 3.2 models | Five `care_*` tables in `app/models.py`. |
-| 3.3 migration | `alembic/versions/g121_care_journal_provisional.py` on `0055_filing_opaque_original`; not 0056. Four trigger functions; refusing downgrade. Single head confirmed with `alembic heads`; offline SQL for upgrade and downgrade generated. |
+| 3.3 migration | `alembic/versions/0057_care_journal.py` on `0056_background_ocr_jobs` (re-threaded, see 3.15). Four trigger functions; refusing downgrade. |
 | 3.4 grants | Five-table minimum in `app/runtime_role.py`; nothing else. Awaits owner approval beyond the synthetic slice, as stated in spec.md. |
 | 3.5–3.6 pure modules | `app/care_types.py`, `app/care_proposals.py`. |
 | 3.7–3.8 service and routes | `app/care_journal.py`, `app/care_routes.py`, registered in `app/main.py`. |
@@ -48,5 +48,11 @@ Regressions this slice caused and fixed: `tests/test_calendar_schema.py::test_mi
 1. A4: actual code review of the migration, grants, service and tests.
 2. A5: disposable PostgreSQL 17 execution, the browser run with recording, restoration rehearsal, and fixes for anything they find.
 3. Owner decisions on the open questions Q1–Q8 in spec.md, in particular Q3 (the `parents_child` revocation race needs a function grant outside the reviewed five-table set) and Q4.
-4. Re-thread the revision after β Spec 120 (0056): new `down_revision`, real number, renamed file, then update every place that pins the head: `tests/test_calendar_schema.py`, the `HEAD` constants or version assertions in `tests/integration/test_filing_alpha_postgres.py`, `test_filing_original_postgres.py`, `test_recovery_staging_postgres.py`, `test_needs_candidate_states_postgres.py` and `test_pdf_upload_limits_postgres.py`, and `scripts/test-db-restore.sh` and `scripts/original-filing-browser/run.sh` (all now name the provisional revision). Then validate the exact candidate again.
+4. Validate the exact reconciled head again on disposable PostgreSQL (A5, A4): migration round trip 0056 ↔ 0057, the pinned-head tests and the browser run with recording.
 5. Records in the authoritative documents are updated in the A6 step.
+
+## Reconciliation after β (task 3.15)
+
+Merged main `423f0ec5e4a498d6c11c9b73911c63f605a3326a` (contains migration 0056, PR #167) into this branch. Nine files conflicted; all were head pins except `app/models.py`, where both sides appended models (`OcrJob` and the five `care_*` models) and both were kept. The revision file was renamed to `0057_care_journal.py` with `down_revision = "0056_background_ocr_jobs"`; the schema, grants (`app/runtime_role.py`), parent-only access and the existing β settings, seals and guards are unchanged. The head pins now name `0057_care_journal` in `tests/test_calendar_schema.py`, `test_filing_alpha_postgres.py`, `test_filing_original_postgres.py`, `test_recovery_staging_postgres.py`, `test_needs_candidate_states_postgres.py`, `test_pdf_upload_limits_postgres.py`, `test_ocr_jobs_postgres.py`, `test_care_journal_postgres.py` (whose downgrade target is now 0056), `test_care_types.py`, `scripts/test-db-restore.sh` and `scripts/original-filing-browser/run.sh`.
+
+Tested at which level: see the handoff for the commands run. PostgreSQL and browser tests were not run here; the round trip 0056 ↔ 0057 is unverified until A5.

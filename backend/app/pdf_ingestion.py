@@ -11,7 +11,12 @@ import sys
 
 from app.config import settings
 from app.document_archive import ArchiveError, open_root
-from app.upload_limits import MAX_PDF_BYTES
+from app.upload_limits import (
+    MAX_PDF_BYTES,
+    OCR_BACKGROUND_API_SECONDS,
+    OCR_BACKGROUND_PAGES,
+    OCR_SYNC_PAGES,
+)
 
 STATES = {"ready", "no_text", "encrypted", "invalid", "resource_limit", "unavailable"}
 MAX_ORIGINAL = MAX_PDF_BYTES
@@ -39,7 +44,7 @@ def receive(stream, size):
     return bytes(output)
 
 
-def exchange(original, *, ocr=False):
+def exchange(original, *, ocr=False, background=False):
     if sys.platform != "linux" or settings.pdf_socket_directory is None:
         return None
     directory = None
@@ -54,9 +59,9 @@ def exchange(original, *, ocr=False):
             return None
         # Descriptor-relative directory resolution avoids following a replaced parent path.
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(20)
+            stream.settimeout(OCR_BACKGROUND_API_SECONDS if background else 20)
             stream.connect(f"/proc/self/fd/{directory}/worker.sock")
-            payload = (b"OCR1" if ocr else b"") + original
+            payload = (b"OCR2" if background else b"OCR1" if ocr else b"") + original
             stream.sendall(struct.pack("!I", len(payload)) + payload)
             size = struct.unpack("!I", receive(stream, 4))[0]
             if not 1 <= size <= MAX_RESPONSE:
@@ -69,7 +74,7 @@ def exchange(original, *, ocr=False):
             os.close(directory)
 
 
-def validated(result, original, *, ocr=False):
+def validated(result, original, *, ocr=False, background=False):
     keys = {
         "schema_version",
         "source_sha256",
@@ -100,7 +105,7 @@ def validated(result, original, *, ocr=False):
         not isinstance(status, str)
         or status not in STATES - {"unavailable"}
         or type(pages) is not int
-        or not 0 <= pages <= (2 if ocr else 12)
+        or not 0 <= pages <= (OCR_BACKGROUND_PAGES if background else OCR_SYNC_PAGES if ocr else 12)
         or not isinstance(text, str)
         or len(text) > 32000
         or "\x00" in text
@@ -151,12 +156,25 @@ def validated(result, original, *, ocr=False):
     }, text
 
 
-def extract(original, *, ocr=False):
+def extract(original, *, ocr=False, background=False):
+    """``background`` (spec 120) is the isolated 12-page OCR mode; it implies ``ocr`` and is never used by upload."""
+    ocr = ocr or background
     if (
         not isinstance(original, bytes)
         or not 1 <= len(original) <= MAX_ORIGINAL
         or not original.startswith(b"%PDF-")
     ):
         raise ValueError("A bounded PDF original is required")
-    result = exchange(original, ocr=True) if ocr else exchange(original)
-    return unavailable(ocr=ocr) if result is None else validated(result, original, ocr=ocr)
+    # The synchronous calls keep their exact earlier form.
+    result = (
+        exchange(original, ocr=True, background=True)
+        if background
+        else exchange(original, ocr=True)
+        if ocr
+        else exchange(original)
+    )
+    return (
+        unavailable(ocr=ocr)
+        if result is None
+        else validated(result, original, ocr=ocr, background=background)
+    )

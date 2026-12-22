@@ -1,15 +1,14 @@
-"""Spec 121: parent-only childcare journal tables (provisional gamma revision).
+"""Spec 121: parent-only childcare journal tables.
 
-Revision ID: g121_care_journal_provisional
-Revises: 0055_filing_opaque_original
+Revision ID: 0057_care_journal
+Revises: 0056_background_ocr_jobs
 
-PROVISIONAL. This revision uses a gamma identifier on purpose: migration number 0056 stays reserved
-for beta Spec 120. Before any publication it must be re-threaded onto the reconciled main (new
-``down_revision``, real number, renamed file) and validated again on the exact candidate. The owner's
-reply of 22 December 2026 covers synthetic engineering and validation of this schema only; the final
-number, any further grant and every real or family activation still await the owner, and the migration
-and grant diff awaits independent code review. It has not been executed against PostgreSQL by its
-author: disposable-database evidence is a separate step.
+Re-threaded after beta Spec 120 (migration 0056) reached main: the former provisional gamma revision
+now takes the next free number 0057 on top of 0056, with unchanged schema and grants. The owner's reply
+of 22 December 2026 covers synthetic engineering and validation of this schema only; any further grant
+and every real or family activation still await the owner, and the migration and grant diff awaits
+independent code review. It has not been executed against PostgreSQL by its author: disposable-database
+evidence (including the upgrade/downgrade round trip on top of 0056) is a separate step.
 
 Schema only. Five tables (see specs/121-childcare-journal-foundation/storage.md), CHECK constraints in
 place of enum types, and four trigger functions:
@@ -34,8 +33,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
-revision = "g121_care_journal_provisional"
-down_revision = "0055_filing_opaque_original"
+revision = "0057_care_journal"
+down_revision = "0056_background_ocr_jobs"
 branch_labels = None
 depends_on = None
 

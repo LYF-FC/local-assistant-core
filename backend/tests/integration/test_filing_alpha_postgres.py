@@ -24,9 +24,7 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = (
-    "g121_care_journal_provisional"  # provisional gamma head (Spec 121); re-thread after beta 0056
-)
+HEAD = "0057_care_journal"
 PREVIOUS = "0053_pdf_upload_limits"
 ALPHA = "family_alpha"
 

@@ -13,7 +13,7 @@ The proposed first-slice tables, parent authorization and transaction boundaries
 | Unit | Responsibility |
 |---|---|
 | `app/models.py` (addition) | Five `care_*` ORM tables matching the migration, so `alembic check` and the SQLite unit tests see the same shape. |
-| `alembic/versions/g121_care_journal_provisional.py` | Schema, constraints, four trigger functions, indexes; refusing downgrade. The revision id is provisional and is not 0056. |
+| `alembic/versions/0057_care_journal.py` | Schema, constraints, four trigger functions, indexes; refusing downgrade. Revision `0057_care_journal` on `0056_background_ocr_jobs`; the number awaits owner approval. |
 | `app/runtime_role.py` (addition) | The five-table minimum grants of the spec. |
 | `app/care_types.py` | Pure code: event types with optional typed values, occurrence rules, canonical JSON, payload digest, advisory-lock key. |
 | `app/care_proposals.py` | Pure code: deterministic EN/FR/ES proposer producing untrusted proposals, unresolved items and optional follow-ups. |
@@ -33,4 +33,4 @@ Test levels and what each can prove:
 4. Frontend unit tests, type-check and build.
 5. Browser test in Chromium over the real stack.
 
-Residual design risks for review: Q3 (scope-revocation race), Q4 (occurrence columns on revisions), PL/pgSQL trigger text that only PostgreSQL can verify, and re-threading the revision after β.
+Residual design risks for review: Q3 (scope-revocation race), Q4 (occurrence columns on revisions), PL/pgSQL trigger text that only PostgreSQL can verify, and the re-threading of the revision onto 0056, which was done by hand and still needs the PostgreSQL round trip.

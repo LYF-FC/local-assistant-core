@@ -65,9 +65,7 @@ def test_migration_is_the_single_head():
         if match:
             revisions[match.group(1)] = down.group(1) if down else None
     heads = set(revisions) - {value for value in revisions.values() if value}
-    assert heads == {
-        "g121_care_journal_provisional"
-    }  # provisional gamma head; re-thread after beta 0056
+    assert heads == {"0057_care_journal"}
 
 
 def test_model_constraints_exist_in_the_migration(migration):

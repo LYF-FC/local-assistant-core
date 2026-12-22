@@ -76,7 +76,7 @@ Not answered by the owner (open; each has a provisional engineering choice that 
 
 ## Database and grants
 
-The slice adds one Alembic revision with a provisional gamma identifier, `g121_care_journal_provisional`, on top of `0055_filing_opaque_original`. It does not use or claim 0056, which β Spec 120 keeps. Before any publication it must be re-threaded onto the reconciled main, given its real number and validated again on the exact candidate.
+The slice adds one Alembic revision, `0057_care_journal`, on top of `0056_background_ocr_jobs` (β Spec 120, merged to main with PR #167 as `423f0ec`). It was first written with a provisional gamma identifier on `0055`; after main was merged into this branch it was re-threaded onto 0056 and takes the next free number 0057, with unchanged schema and grants. The number, the migration and every grant below await owner approval; the owner's reply of 22 December 2026 covers synthetic engineering and validation only. The upgrade and downgrade round trip on top of 0056 has not been run on PostgreSQL by the author.
 
 The migration is schema-only: the five `care_*` tables of [storage.md](storage.md), CHECK constraints instead of database enum types, four small trigger functions (timezone validity, sequential revision with matching type, pointer equals the greatest revision at commit, receipt entry ids belong to the journal) and indexes for the day view. Downgrade refuses while any of the five tables holds a row, then drops triggers, functions and tables.
 

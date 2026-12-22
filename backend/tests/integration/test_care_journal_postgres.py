@@ -39,7 +39,7 @@ from app.runtime_role import ROLE
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-PREVIOUS = "0055_filing_opaque_original"
+PREVIOUS = "0056_background_ocr_jobs"
 TABLES = (
     "care_journals",
     "care_journal_members",
@@ -167,9 +167,7 @@ def test_the_migration_creates_the_five_tables_and_four_guards_and_refuses_a_pop
         "butler_care_pointer_guard",
         "butler_care_receipt_guard",
     }
-    assert (
-        scalar(db_ns, "SELECT version_num FROM alembic_version") == "g121_care_journal_provisional"
-    )
+    assert scalar(db_ns, "SELECT version_num FROM alembic_version") == "0057_care_journal"
     journal = uuid.uuid4()
     with db_ns.owner.begin() as db:
         db.execute(
@@ -180,9 +178,7 @@ def test_the_migration_creates_the_five_tables_and_four_guards_and_refuses_a_pop
         )
     refused = alembic(db_ns, "downgrade", PREVIOUS)
     assert refused.returncode != 0 and "Refusing to downgrade" in refused.stdout + refused.stderr
-    assert (
-        scalar(db_ns, "SELECT version_num FROM alembic_version") == "g121_care_journal_provisional"
-    )
+    assert scalar(db_ns, "SELECT version_num FROM alembic_version") == "0057_care_journal"
     assert scalar(db_ns, "SELECT count(*) FROM care_journals") == 1
     with db_ns.owner.begin() as db:
         db.execute(text("DELETE FROM care_journals"))

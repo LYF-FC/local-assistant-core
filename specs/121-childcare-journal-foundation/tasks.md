@@ -12,7 +12,7 @@
 
 - 3.1 Spec, clarifications, plan and tasks written before code, then cross-checked.
 - 3.2 ORM models for the five tables.
-- 3.3 Provisional migration: constraints, trigger functions, indexes, refusing downgrade.
+- 3.3 Migration (first provisional, re-threaded to 0057 after β): constraints, trigger functions, indexes, refusing downgrade.
 - 3.4 Minimum runtime grants in the privileged role setup.
 - 3.5 Pure types, canonical JSON, digest and lock key, with unit tests.
 - 3.6 Deterministic proposer, with unit tests.
@@ -24,3 +24,4 @@
 - 3.12 Frontend client, one-screen panel, navigation, styles, vitest.
 - 3.13 Browser fixture, spec and CI wiring.
 - 3.14 `make check`, fixes, convergence.
+- 3.15 Reconcile after β: merge main `423f0ec` (0056), rename the revision to `0057_care_journal` on `0056_background_ocr_jobs`, update every pinned head, record in convergence.md.

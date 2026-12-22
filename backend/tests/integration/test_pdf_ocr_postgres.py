@@ -23,14 +23,23 @@ def test_ocr_provenance_blocks_downgrade_and_three_page_receipts(scenario, monke
     monkeypatch.setattr(pdf_ingestion, "exchange", receipt)
     row = ocr_call(client, h, pdf_upload(client, h).json()).json()
     assert row["extraction"]["engine"] == "poppler-tesseract-v1"
-    with admin() as db:
-        assert (
-            db.scalar(
-                text(
-                    "SELECT public.butler_pdf_extraction_valid(jsonb_build_object('engine','poppler-tesseract-v1','version','25.03.0','status','no_text','pages',3,'page_spans','[]'::jsonb,'empty_pages','[]'::jsonb),'')"
-                )
-            )
-            is False
+
+    def valid(engine="poppler-tesseract-v1", pages=3, extra=""):
+        return text(
+            "SELECT public.butler_pdf_extraction_valid(jsonb_build_object("
+            f"'engine','{engine}','version','25.03.0','status','no_text','pages',{pages},"
+            f"'page_spans','[]'::jsonb,'empty_pages','[]'::jsonb{extra}),'')"
         )
+
+    with admin() as db:
+        # The synchronous two-page bound holds for an unmarked OCR receipt, and only the background mark lifts it.
+        assert db.scalar(valid()) is False
+        assert db.scalar(valid(pages=2)) is True
+        assert db.scalar(valid(extra=",'mode','background'")) is True
+        assert db.scalar(valid(pages=13, extra=",'mode','background'")) is False
+        assert db.scalar(valid(extra=",'mode','other'")) is False
+        assert db.scalar(valid(extra=",'mode',1")) is False
+        assert db.scalar(valid(extra=",'unknown','x'")) is False
+        assert db.scalar(valid("poppler-text-v1", 1, ",'mode','background'")) is False
     assert_downgrade_refused("0024_pdf_ingestion", "0025_pdf_ocr", "OCR provenance evidence exists")
     assert call(client, h, row, "forget").status_code == 200

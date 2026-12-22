@@ -33,9 +33,7 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = (
-    "g121_care_journal_provisional"  # provisional gamma head (Spec 121); re-thread after beta 0056
-)
+HEAD = "0057_care_journal"  # the current migration head; the filing change is 0055
 PREVIOUS = "0054_filing_alpha_consent"
 ALPHA = "family_alpha"
 SEAL = "Filing requires a current approved plan"

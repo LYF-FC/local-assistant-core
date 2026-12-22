@@ -27,14 +27,13 @@ def test_lock_key_is_a_stable_signed_32_bit_value_per_journal():
 
 
 def test_entry_types_match_the_model_and_the_migration():
-    path = Path(__file__).parents[1] / "alembic" / "versions" / "g121_care_journal_provisional.py"
-    spec = importlib.util.spec_from_file_location("g121_migration", path)
+    path = Path(__file__).parents[1] / "alembic" / "versions" / "0057_care_journal.py"
+    spec = importlib.util.spec_from_file_location("migration_0057", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert t.ENTRY_TYPES == models.CARE_ENTRY_TYPES == module.TYPES
-    assert module.revision == "g121_care_journal_provisional"
-    assert module.down_revision == "0055_filing_opaque_original"
-    assert not module.revision.startswith("0056")
+    assert module.revision == "0057_care_journal"
+    assert module.down_revision == "0056_background_ocr_jobs"
 
 
 def test_values_are_canonical_typed_and_only_what_was_provided():

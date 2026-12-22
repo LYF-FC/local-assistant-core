@@ -19,6 +19,7 @@ export COMPOSE_PROJECT_NAME=butler-ci
 export BUTLER_SPEECH_ENABLED=false
 compose() { docker compose -f infra/core/compose.yml "$@"; }
 pdf_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml "$@"; }
+ocr_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml -f infra/core/ocr-background.override.yml --profile ocr-candidate "$@"; }
 answers_compose() { docker compose -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml "$@"; }
 archive_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml "$@"; }
 synthetic_compose() { docker compose -f infra/core/compose.yml -f infra/core/work-synthetic.override.yml "$@"; }
@@ -28,6 +29,7 @@ cleanup() {
   set +e
   if [[ "$status" != 0 ]]; then compose logs --no-color --tail 80; fi
   answers_compose down --volumes --remove-orphans
+  ocr_compose down --volumes --remove-orphans
   pdf_compose down --volumes --remove-orphans
   archive_compose down --volumes --remove-orphans
   synthetic_compose down --volumes --remove-orphans
@@ -122,6 +124,30 @@ PYPDFPARENT
   pdf_compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
   BUTLER_PDF_BROWSER_TESTS=1 BUTLER_PDF_BROWSER_CASES="$BUTLER_CI_CA_DIR/pdf-cases.json" bash scripts/test-ci-browser.sh pdf-ingestion.spec.ts binary-pdf-upload.spec.ts original-filing.spec.ts
   pdf_compose down --volumes --remove-orphans
+  # Isolated background OCR candidate (spec 120, provisional number): a fresh stack with the confined PDF worker, the
+  # API with the candidate flag and a separate OCR worker, so the login budget and every other phase are untouched.
+  ocr_compose up --build -d --wait --wait-timeout 240
+  ocr_compose run --rm -T --no-deps api python -m app.document_archive /var/lib/butler-document-archive
+  ocr_compose run --rm -T migrate python - seed < scripts/browser-fixtures.py
+  ocr_compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  python3 scripts/ocr-background-cases.py > "$BUTLER_CI_CA_DIR/ocr-cases.json"
+  # The worker refuses to start with the flag off, and the application refuses the flag outside development/test.
+  if ocr_compose run --rm -T --no-deps -e BUTLER_OCR_BACKGROUND_ENABLED=false ocr_worker python -m app.ocr_jobs --once >/dev/null 2>&1; then
+    echo 'OCR worker unexpectedly started with the candidate flag off' >&2; exit 1
+  fi
+  if ocr_compose run --rm -T --no-deps -e BUTLER_ENV=family_alpha ocr_worker python -m app.ocr_jobs --once >/dev/null 2>&1; then
+    echo 'OCR candidate flag unexpectedly accepted in the family environment' >&2; exit 1
+  fi
+  # A queued job is a database row: it survives a stopped worker and a restarted API, and completes afterwards.
+  ocr_compose stop ocr_worker
+  BUTLER_OCR_SUBMITTED=$(python3 scripts/ocr-candidate-evidence.py submit --origin "$BUTLER_E2E_ORIGIN" --cases "$BUTLER_CI_CA_DIR/ocr-cases.json" --case scan-12)
+  ocr_compose restart api
+  ocr_compose up -d --wait --wait-timeout 120 api
+  ocr_compose up -d --build --no-deps ocr_worker
+  BUTLER_OCR_DOCUMENT=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["document"])' "$BUTLER_OCR_SUBMITTED")
+  python3 scripts/ocr-candidate-evidence.py wait --origin "$BUTLER_E2E_ORIGIN" --document "$BUTLER_OCR_DOCUMENT" --timeout 240
+  BUTLER_OCR_BACKGROUND_BROWSER_TESTS=1 BUTLER_OCR_BROWSER_CASES="$BUTLER_CI_CA_DIR/ocr-cases.json" bash scripts/test-ci-browser.sh ocr-background.spec.ts
+  ocr_compose down --volumes --remove-orphans
   # Fresh local-only simulated model phase; no existing host runtime is contacted.
   answers_compose up --build -d --wait --wait-timeout 180
   if answers_compose run --rm -T --no-deps api python - seed < scripts/browser-fixtures.py >/dev/null 2>&1; then
@@ -149,7 +175,7 @@ PYPDFPARENT
   compose run --rm -T migrate python - seed < scripts/browser-fixtures.py
   compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
   BUTLER_APPROVALS_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh approvals.spec.ts
-  # Childcare journal (spec 121, provisional gamma revision): its own fresh stack. The synthetic parents,
+  # Childcare journal (spec 121, migration 0057): its own fresh stack. The synthetic parents,
   # the journal and its memberships are provisioned through the privileged migration container only; the
   # runtime account must refuse the same provisioning. Afterwards the same container checks the committed
   # result and that no journal content reached the audit trail.
