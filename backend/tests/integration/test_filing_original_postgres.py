@@ -33,7 +33,9 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0055_filing_opaque_original"
+HEAD = (
+    "g121_care_journal_provisional"  # provisional gamma head (Spec 121); re-thread after beta 0056
+)
 PREVIOUS = "0054_filing_alpha_consent"
 ALPHA = "family_alpha"
 SEAL = "Filing requires a current approved plan"

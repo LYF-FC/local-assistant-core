@@ -316,6 +316,31 @@ def configure(connection, password: str) -> None:
                 "GRANT UPDATE (snapshot, original_bytes) ON public.document_versions TO {}"
             ).format(sql.Identifier(ROLE))
         )
+        # Spec 121 (provisional gamma revision), the reviewed minimum for the childcare journal.
+        # Journals and members are read-only: provisioning and revocation are operator actions.
+        # An entry head can only move its revision pointer; revisions and receipts are append-only.
+        # No DELETE, TRUNCATE, row-locking of members or function grant is given.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT ON public.care_journals, public.care_journal_members TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT ON public.care_entries TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
+        cursor.execute(
+            sql.SQL("GRANT UPDATE (current_revision) ON public.care_entries TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT ON public.care_entry_revisions, "
+                "public.care_confirmation_receipts TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         cursor.execute(
             sql.SQL("GRANT INSERT ON public.audit_events TO {}").format(sql.Identifier(ROLE))
         )

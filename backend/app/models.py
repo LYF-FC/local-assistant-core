@@ -1664,3 +1664,158 @@ class ConnectorPolicy(Base):
     action_class: Mapped[str] = mapped_column(String(16), nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- Spec 121: parent-only childcare journal (provisional gamma revision) ---------------------
+# The model carries the portable shape. Trigger functions (timezone validity, sequential revisions,
+# pointer equals the greatest revision at commit, receipt entry ids belong to the journal) exist only
+# in the migration, as for the calendar provider links.
+CARE_ENTRY_TYPES = (
+    "feeding",
+    "diaper",
+    "sleep",
+    "hygiene",
+    "medicine",
+    "observation",
+    "temperature",
+    "symptom",
+    "mood",
+    "growth",
+    "milestone",
+    "vaccine",
+    "appointment",
+)
+_CARE_TYPES_SQL = ",".join(f"'{name}'" for name in CARE_ENTRY_TYPES)
+_CARE_OCCURRENCE = (
+    "(occurrence_precision='exact' AND occurred_at IS NOT NULL AND occurred_on IS NULL) "
+    "OR (occurrence_precision='date_only' AND occurred_at IS NULL AND occurred_on IS NOT NULL) "
+    "OR (occurrence_precision='unknown' AND occurred_at IS NULL AND occurred_on IS NULL)"
+)
+
+
+class CareJournal(Base):
+    """Operator-managed journal. The runtime role may only read it."""
+
+    __tablename__ = "care_journals"
+    __table_args__ = (
+        CheckConstraint("length(timezone) BETWEEN 1 AND 64", name="ck_care_journal_timezone"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    subject_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CareJournalMember(Base):
+    __tablename__ = "care_journal_members"
+    __table_args__ = (
+        CheckConstraint(
+            "(active AND ended_at IS NULL) OR (NOT active AND ended_at IS NOT NULL)",
+            name="ck_care_member_state",
+        ),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("care_journals.id"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CareEntry(Base):
+    """Stable event identity. Only ``current_revision`` is updatable by the runtime role."""
+
+    __tablename__ = "care_entries"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "entry_id", "current_revision"],
+            [
+                "care_entry_revisions.journal_id",
+                "care_entry_revisions.entry_id",
+                "care_entry_revisions.revision",
+            ],
+            name="fk_care_entry_current_revision",
+            deferrable=True,
+            initially="DEFERRED",
+            use_alter=True,
+        ),
+        CheckConstraint(f"entry_type IN ({_CARE_TYPES_SQL})", name="ck_care_entry_type"),
+        CheckConstraint(_CARE_OCCURRENCE, name="ck_care_entry_occurrence"),
+        CheckConstraint("current_revision >= 1", name="ck_care_entry_revision"),
+        Index("ix_care_entry_confirmed", "journal_id", "confirmed_at"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("care_journals.id"), primary_key=True
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    entry_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    occurrence_precision: Mapped[str] = mapped_column(String(12), nullable=False)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    occurred_on: Mapped[date | None] = mapped_column(Date)
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    current_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class CareEntryRevision(Base):
+    __tablename__ = "care_entry_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "entry_id"],
+            ["care_entries.journal_id", "care_entries.entry_id"],
+            name="fk_care_revision_entry",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        CheckConstraint("revision >= 1", name="ck_care_revision_positive"),
+        CheckConstraint(
+            "source IN ('typed_entry','typed_merge','typed_correction')",
+            name="ck_care_revision_source",
+        ),
+        CheckConstraint(
+            "occurrence_source IN ('entry_time','explicit','correction')",
+            name="ck_care_revision_occurrence_source",
+        ),
+        CheckConstraint(_CARE_OCCURRENCE, name="ck_care_revision_occurrence"),
+        Index("ix_care_revision_occurred_at", "journal_id", "occurred_at"),
+        Index("ix_care_revision_occurred_on", "journal_id", "occurred_on"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    entry_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    revised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    occurrence_precision: Mapped[str] = mapped_column(String(12), nullable=False)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    occurred_on: Mapped[date | None] = mapped_column(Date)
+    occurrence_source: Mapped[str] = mapped_column(String(12), nullable=False)
+    snapshot: Mapped[dict] = mapped_column(JSON_TYPE, nullable=False)
+
+
+class CareConfirmationReceipt(Base):
+    __tablename__ = "care_confirmation_receipts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "parent_id"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_receipt_member",
+        ),
+        CheckConstraint("length(submission_key) BETWEEN 8 AND 64", name="ck_care_receipt_key"),
+        CheckConstraint("length(payload_digest)=64", name="ck_care_receipt_digest"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    parent_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    submission_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload_digest: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    entry_ids: Mapped[list] = mapped_column(JSON_TYPE, nullable=False)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

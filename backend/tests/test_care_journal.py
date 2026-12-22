@@ -1,0 +1,771 @@
+"""Spec 121 routes on SQLite through the real app and real login.
+
+SQLite cannot prove advisory locking, grants, trigger functions or the isolation level; those are in
+``integration/test_care_journal_postgres.py``. Everything here uses synthetic principals and values.
+"""
+
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from conftest import SYNTHETIC_PASSWORD
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app import care_provisioning as ops
+from app import identity
+from app.main import app
+from app.manage import provision, set_scope
+from app.models import (
+    AuditEvent,
+    CareConfirmationReceipt,
+    CareEntry,
+    CareEntryRevision,
+    User,
+)
+
+START = datetime(2026, 12, 22, 15, 0, tzinfo=UTC)  # 16:00 in Europe/Paris
+PEOPLE = {
+    "parent-a": {"parents_child"},
+    "parent-b": {"parents_child"},
+    "parent-c": {"parents_child"},  # holds the scope, never a member
+    "parent-x": {"parents_child"},  # member of another journal only
+    "parent-r": {"parents_child"},  # revoked later
+    "household": {"household_shared"},
+    "admin": {"technical_admin", "household_shared"},
+}
+
+
+class Clock:
+    def __init__(self, monkeypatch):
+        self.now = START
+        monkeypatch.setattr(identity, "now_utc", lambda: self.now)
+
+    def advance(self, **delta):
+        self.now += timedelta(**delta)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return Clock(monkeypatch)
+
+
+class Actor:
+    def __init__(self, slug):
+        self.slug = slug
+        self.client = TestClient(
+            app,
+            base_url="https://localhost:8443",
+            headers={"Origin": "https://localhost:8443"},
+        )
+        response = self.client.post(
+            "/api/v1/auth/login", json={"slug": slug, "password": SYNTHETIC_PASSWORD}
+        )
+        assert response.status_code == 200, response.text
+        self.headers = {"X-CSRF-Token": response.json()["csrf_token"]}
+
+    def post(self, path, body=None, headers=None):
+        return self.client.post(
+            "/api/v1/care" + path,
+            json=body if body is not None else {},
+            headers=self.headers if headers is None else headers,
+        )
+
+
+@pytest.fixture
+def world(auth_client, auth_store, clock):
+    ids = {}
+    with auth_store.begin() as db:
+        users = {
+            slug: provision(db, slug, "Synthetic " + slug, SYNTHETIC_PASSWORD, scopes)
+            for slug, scopes in PEOPLE.items()
+        }
+        main = ops.create_journal(db, timezone="Europe/Paris")
+        other = ops.create_journal(db, timezone="UTC")
+        for slug in ("parent-a", "parent-b", "parent-r"):
+            ops.add_member(db, main.id, users[slug])
+        ops.add_member(db, other.id, users["parent-x"])
+        ids = {"main": str(main.id), "other": str(other.id), **{s: u.id for s, u in users.items()}}
+    actors = {}
+
+    def actor(slug):
+        if slug not in actors:
+            actors[slug] = Actor(slug)
+        return actors[slug]
+
+    yield type(
+        "World", (), {"ids": ids, "actor": staticmethod(actor), "store": auth_store, "clock": clock}
+    )
+    for current in actors.values():
+        current.client.close()
+
+
+def confirm(actor, world, items, key=None, journal=None):
+    return actor.post(
+        "/confirm",
+        {
+            "journal_id": journal or world.ids["main"],
+            "submission_key": key or uuid.uuid4().hex,
+            "items": items,
+        },
+    )
+
+
+def timeline(actor, world, **extra):
+    return actor.post("/timeline", {"journal_id": world.ids["main"], **extra})
+
+
+def count(world, table):
+    with world.store() as db:
+        return db.scalar(select(func.count()).select_from(table))
+
+
+def bottle(**changes):
+    return {"type": "feeding", "values": {"kind": "bottle", "amount_ml": 120}, **changes}
+
+
+# --- exact identity and membership ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("slug", ["parent-c", "parent-x", "household", "admin"])
+def test_only_active_members_with_the_parent_scope_can_use_a_journal(world, slug):
+    stranger, parent = world.actor(slug), world.actor("parent-a")
+    saved = confirm(parent, world, [bottle(note="synthetic-secret-marker")])
+    assert saved.status_code == 201
+    entry_id = saved.json()["entries"][0]["id"]
+    journal = world.ids["main"]
+    attempts = [
+        stranger.post("/timeline", {"journal_id": journal}),
+        stranger.post("/draft", {"journal_id": journal, "text": "wet diaper", "language": "en"}),
+        stranger.post(
+            "/confirm",
+            {"journal_id": journal, "submission_key": "abcdefgh1", "items": [{"type": "diaper"}]},
+        ),
+        stranger.post(f"/entries/{entry_id}/read", {"journal_id": journal}),
+        stranger.post(f"/entries/{entry_id}/history", {"journal_id": journal}),
+        stranger.post(
+            f"/entries/{entry_id}/correct",
+            {"journal_id": journal, "expected_revision": 1, "note": "x"},
+        ),
+    ]
+    for response in attempts:
+        assert response.status_code == 403 and response.json() == {"detail": "Access denied"}
+    assert "synthetic-secret-marker" not in "".join(r.text for r in attempts)
+    listed = stranger.post("/journals")
+    if slug == "parent-x":  # a member of a different journal sees only that one
+        assert [j["id"] for j in listed.json()["journals"]] == [world.ids["other"]]
+    else:
+        assert listed.status_code == 403
+    assert count(world, CareEntry) == 1
+
+
+def test_journals_lists_only_the_callers_active_journals(world):
+    assert world.actor("parent-a").post("/journals").json() == {
+        "journals": [{"id": world.ids["main"], "timezone": "Europe/Paris"}]
+    }
+    assert world.actor("parent-x").post("/journals").json() == {
+        "journals": [{"id": world.ids["other"], "timezone": "UTC"}]
+    }
+
+
+def test_membership_of_one_journal_gives_nothing_in_another(world):
+    saved = confirm(world.actor("parent-a"), world, [bottle()])
+    entry_id = saved.json()["entries"][0]["id"]
+    x = world.actor("parent-x")
+    assert x.post("/timeline", {"journal_id": world.ids["main"]}).status_code == 403
+    # Guessing an entry id from inside one's own journal finds nothing and says nothing more.
+    guess = x.post(f"/entries/{entry_id}/read", {"journal_id": world.ids["other"]})
+    assert guess.status_code == 404 and guess.json() == {"detail": "Not found"}
+    assert (
+        x.post(f"/entries/{uuid.uuid4()}/read", {"journal_id": world.ids["other"]}).json()
+        == guess.json()
+    )
+    unknown = world.actor("parent-a").post("/timeline", {"journal_id": str(uuid.uuid4())})
+    assert unknown.status_code == 403
+
+
+def test_missing_session_and_missing_csrf_are_refused(world, auth_client):
+    anonymous = auth_client.post("/api/v1/care/timeline", json={"journal_id": world.ids["main"]})
+    assert anonymous.status_code == 401
+    a = world.actor("parent-a")
+    assert a.post("/timeline", {"journal_id": world.ids["main"]}, headers={}).status_code == 403
+    assert (
+        a.post(
+            "/timeline", {"journal_id": world.ids["main"]}, headers={"X-CSRF-Token": "wrong"}
+        ).status_code
+        == 403
+    )
+    with_other_origin = a.client.post(
+        "/api/v1/care/timeline",
+        json={"journal_id": world.ids["main"]},
+        headers={**a.headers, "Origin": "https://attacker.invalid"},
+    )
+    assert with_other_origin.status_code == 403
+
+
+def test_revocation_denies_an_existing_session_for_reads_and_writes(world):
+    r = world.actor("parent-r")
+    assert confirm(r, world, [bottle()]).status_code == 201
+    with world.store.begin() as db:
+        member = db.get(User, world.ids["parent-r"])
+        ops.revoke_member(db, uuid.UUID(world.ids["main"]), member)
+    assert timeline(r, world).status_code == 403
+    assert confirm(r, world, [{"type": "diaper"}]).status_code == 403
+    assert r.post("/journals").status_code == 403
+    assert count(world, CareEntry) == 1
+    assert timeline(world.actor("parent-a"), world).status_code == 200
+
+
+def test_removing_the_parent_scope_denies_a_member(world):
+    b = world.actor("parent-b")
+    assert timeline(b, world).status_code == 200
+    with world.store.begin() as db:
+        set_scope(db, db.get(User, world.ids["parent-b"]), "parents_child", False)
+    assert timeline(b, world).status_code == 403
+
+
+# --- typed draft and the one-screen flow ------------------------------------------------------
+
+
+def test_the_draft_is_stateless_and_leaves_no_text_anywhere(world):
+    a = world.actor("parent-a")
+    response = a.post(
+        "/draft",
+        {
+            "journal_id": world.ids["main"],
+            "text": "Bottle 120 ml at 14:30 synthetic-draft-marker",
+            "language": "en",
+        },
+    )
+    assert response.status_code == 200
+    (proposal,) = response.json()["proposals"]
+    assert proposal["type"] == "feeding" and proposal["status"] == "clear"
+    assert count(world, CareEntry) == 0 and count(world, CareConfirmationReceipt) == 0
+    with world.store() as db:
+        audit = " ".join(
+            str(r.metadata_json) + str(r.before_json) + str(r.after_json)
+            for r in db.scalars(select(AuditEvent))
+        )
+    assert "synthetic-draft-marker" not in audit
+
+
+def test_both_parents_see_both_contributions_on_one_timeline(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    first = confirm(
+        a,
+        world,
+        [
+            bottle(occurrence={"at": "2026-12-22T13:30:00Z"}),
+            {"type": "diaper", "values": {"kind": "wet"}},
+        ],
+    )
+    assert first.status_code == 201 and first.json()["replayed"] is False
+    world.clock.advance(minutes=5)
+    assert confirm(b, world, [{"type": "sleep", "values": {"duration_min": 90}}]).status_code == 201
+    for who in (a, b):
+        day = timeline(who, world).json()
+        assert [e["type"] for e in day["entries"]] == ["feeding", "diaper", "sleep"] or sorted(
+            e["type"] for e in day["entries"]
+        ) == ["diaper", "feeding", "sleep"]
+        assert (
+            day["entries"][0]["type"] == "feeding"
+        )  # occurrence 13:30Z precedes the entry-time items
+        assert (
+            day["latest"]["type"] == "sleep"
+            and day["latest"]["actor"]["display_name"] == "Synthetic parent-b"
+        )
+        assert day["journal"]["timezone"] == "Europe/Paris" and day["today"] == "2026-12-22"
+
+
+def test_omitted_values_stay_unknown_and_unprovided_keys_are_never_added(world):
+    saved = confirm(world.actor("parent-a"), world, [{"type": "diaper"}, bottle(values={})]).json()
+    assert [e["values"] for e in saved["entries"]] == [{}, {}]
+    assert all(e["note"] is None for e in saved["entries"])
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"type": "feeding", "values": {"amount_ml": None}},
+        {"type": "feeding", "values": {"colour": "red"}},
+        {"type": "feeding", "values": {"amount_ml": "lots"}},
+        {"type": "nap"},
+        {"type": "observation"},
+        {"type": "diaper", "occurrence": {"precision": "exact", "on": "2026-12-22"}},
+        {"type": "diaper", "extra": True},
+    ],
+)
+def test_invalid_items_are_a_sanitised_422_and_store_nothing(world, item):
+    response = confirm(world.actor("parent-a"), world, [item])
+    assert response.status_code == 422 and response.json() == {"detail": "Invalid request"}
+    assert count(world, CareEntry) == 0
+
+
+def test_future_times_are_refused_except_appointments(world):
+    a = world.actor("parent-a")
+    later = {"at": "2026-12-22T18:00:00Z"}
+    refused = confirm(a, world, [{"type": "feeding", "occurrence": later}])
+    assert refused.status_code == 422 and refused.json()["code"] == "occurrence_in_future"
+    assert count(world, CareEntry) == 0
+    assert (
+        confirm(
+            a,
+            world,
+            [{"type": "appointment", "occurrence": later, "values": {"title": "Synthetic visit"}}],
+        ).status_code
+        == 201
+    )
+
+
+# --- idempotency --------------------------------------------------------------------------------
+
+
+def test_a_matching_retry_returns_the_same_receipt_and_stores_nothing_more(world):
+    a = world.actor("parent-a")
+    first = confirm(a, world, [bottle(), {"type": "diaper"}], key="synthetic-key-1")
+    world.clock.advance(minutes=2)
+    again = confirm(a, world, [bottle(), {"type": "diaper"}], key="synthetic-key-1")
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json()["replayed"] is True
+    assert again.json()["receipt"] == first.json()["receipt"]
+    assert [e["id"] for e in again.json()["entries"]] == [e["id"] for e in first.json()["entries"]]
+    assert count(world, CareEntry) == 2 and count(world, CareConfirmationReceipt) == 1
+    # The same values in another representation are the same request.
+    equivalent = confirm(
+        a,
+        world,
+        [bottle(values={"amount_ml": "120.0", "kind": "bottle"}), {"type": "diaper"}],
+        key="synthetic-key-1",
+    )
+    assert equivalent.status_code == 200 and equivalent.json()["replayed"] is True
+
+
+def test_a_changed_payload_under_the_same_key_is_rejected_unchanged(world):
+    a = world.actor("parent-a")
+    confirm(a, world, [bottle()], key="synthetic-key-2")
+    changed = confirm(
+        a, world, [bottle(values={"kind": "bottle", "amount_ml": 130})], key="synthetic-key-2"
+    )
+    assert changed.status_code == 409 and changed.json()["code"] == "submission_key_payload_changed"
+    assert count(world, CareEntry) == 1
+    only_note = confirm(a, world, [bottle(note="added later")], key="synthetic-key-2")
+    assert only_note.json()["code"] == "submission_key_payload_changed"
+
+
+def test_keys_are_per_parent(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    assert confirm(a, world, [{"type": "diaper"}], key="synthetic-shared").status_code == 201
+    other = confirm(
+        b, world, [{"type": "mood", "values": {"mood": "calm"}}], key="synthetic-shared"
+    )
+    assert other.status_code == 201 and other.json()["replayed"] is False
+
+
+# --- duplicates -------------------------------------------------------------------------------
+
+
+def first_feeding(world, **changes):
+    saved = confirm(world.actor("parent-a"), world, [bottle(**changes)])
+    assert saved.status_code == 201
+    return saved.json()["entries"][0]
+
+
+def decision(candidate, kind, **extra):
+    return {
+        "decision": kind,
+        "candidate_id": candidate["id"],
+        "candidate_revision": candidate["revision"],
+        **extra,
+    }
+
+
+def test_the_second_parents_likely_duplicate_asks_and_stores_nothing_until_decided(world):
+    original = first_feeding(world)
+    b = world.actor("parent-b")
+    world.clock.advance(minutes=10)
+    asked = confirm(b, world, [bottle()], key="synthetic-b-1")
+    assert asked.status_code == 409 and asked.json()["code"] == "decision_required"
+    (problem,) = asked.json()["items"]
+    assert problem["index"] == 0 and problem["candidate"]["id"] == original["id"]
+    assert problem["candidate"]["revision"] == 1
+    assert count(world, CareEntry) == 1 and count(world, CareConfirmationReceipt) == 1
+    # The key was not consumed by the refusal.
+    saved = confirm(
+        b, world, [bottle(duplicate_decision=decision(original, "different"))], key="synthetic-b-1"
+    )
+    assert saved.status_code == 201 and saved.json()["entries"][0]["id"] != original["id"]
+    assert count(world, CareEntry) == 2
+
+
+def test_same_merges_only_supplied_fields_and_keeps_both_contributions(world):
+    original = first_feeding(world, values={"kind": "bottle"})
+    b = world.actor("parent-b")
+    world.clock.advance(minutes=3)
+    item = {
+        "type": "feeding",
+        "values": {"amount_ml": 110},
+        "note": "finished it",
+        "duplicate_decision": decision(original, "same"),
+    }
+    merged = confirm(b, world, [item])
+    assert merged.status_code == 201
+    (entry,) = merged.json()["entries"]
+    assert entry["id"] == original["id"] and entry["revision"] == 2
+    assert (
+        entry["values"] == {"kind": "bottle", "amount_ml": "110"} and entry["note"] == "finished it"
+    )
+    assert [c["display_name"] for c in entry["contributors"]] == [
+        "Synthetic parent-a",
+        "Synthetic parent-b",
+    ]
+    assert entry["actor"]["display_name"] == "Synthetic parent-a"
+    assert count(world, CareEntry) == 1
+    history = b.post(f"/entries/{entry['id']}/history", {"journal_id": world.ids["main"]}).json()
+    assert [
+        (r["revision"], r["source"], r["actor"]["display_name"]) for r in history["revisions"]
+    ] == [
+        (1, "typed_entry", "Synthetic parent-a"),
+        (2, "typed_merge", "Synthetic parent-b"),
+    ]
+    assert history["revisions"][0]["values"] == {"kind": "bottle"}  # prior values retained
+
+
+def test_conflicting_values_are_shown_and_need_an_explicit_choice(world):
+    original = first_feeding(world, values={"kind": "bottle", "amount_ml": 100})
+    b = world.actor("parent-b")
+    item = {"type": "feeding", "values": {"amount_ml": 120, "kind": "bottle"}}
+    review = confirm(b, world, [{**item, "duplicate_decision": decision(original, "same")}])
+    assert review.status_code == 409 and review.json()["code"] == "conflicts_require_review"
+    assert review.json()["items"][0]["conflicts"] == [
+        {"field": "amount_ml", "existing": "100", "incoming": "120"}
+    ]
+    assert count(world, CareEntry) == 1
+    choose = {"amount_ml": "use_incoming"}
+    taken = confirm(
+        b, world, [{**item, "duplicate_decision": decision(original, "same", resolutions=choose)}]
+    )
+    assert taken.status_code == 201 and taken.json()["entries"][0]["values"]["amount_ml"] == "120"
+
+
+def test_keep_existing_resolution_keeps_the_first_parents_value(world):
+    original = first_feeding(world, values={"amount_ml": 100})
+    item = {
+        "type": "feeding",
+        "values": {"amount_ml": 120},
+        "duplicate_decision": decision(
+            original, "same", resolutions={"amount_ml": "keep_existing"}
+        ),
+    }
+    saved = confirm(world.actor("parent-b"), world, [item])
+    assert (
+        saved.json()["entries"][0]["values"] == {"amount_ml": "100"}
+        and saved.json()["entries"][0]["revision"] == 2
+    )
+
+
+def test_an_explicit_time_overrides_a_default_entry_time_but_two_explicit_times_conflict(world):
+    original = first_feeding(world)
+    assert original["occurrence"]["source"] == "entry_time"
+    b = world.actor("parent-b")
+    explicit = {"at": "2026-12-22T14:50:00Z"}
+    override = confirm(
+        b, world, [bottle(occurrence=explicit, duplicate_decision=decision(original, "same"))]
+    )
+    entry = override.json()["entries"][0]
+    assert override.status_code == 201 and entry["occurrence"] == {
+        "precision": "exact",
+        "at": "2026-12-22T14:50:00Z",
+        "on": None,
+        "source": "explicit",
+    }
+    clash = confirm(
+        b,
+        world,
+        [
+            bottle(
+                occurrence={"at": "2026-12-22T14:40:00Z"},
+                duplicate_decision=decision(entry, "same"),
+            )
+        ],
+    )
+    assert (
+        clash.status_code == 409
+        and clash.json()["items"][0]["conflicts"][0]["field"] == "occurrence"
+    )
+
+
+def test_a_stale_decision_returns_the_current_candidate(world):
+    original = first_feeding(world)
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    seen = confirm(b, world, [bottle()]).json()["items"][0]["candidate"]
+    assert seen["revision"] == 1
+    corrected = a.post(
+        f"/entries/{original['id']}/correct",
+        {"journal_id": world.ids["main"], "expected_revision": 1, "values": {"amount_ml": 90}},
+    )
+    assert corrected.status_code == 200
+    stale = confirm(b, world, [bottle(duplicate_decision=decision(seen, "same"))])
+    assert stale.status_code == 409 and stale.json()["code"] == "stale_decision"
+    assert stale.json()["items"][0]["candidate"]["revision"] == 2
+    assert count(world, CareEntry) == 1 and count(world, CareEntryRevision) == 2
+
+
+def test_a_decision_for_a_candidate_that_no_longer_applies_is_stale(world):
+    original = first_feeding(world)
+    b = world.actor("parent-b")
+    far = {"at": "2026-12-22T11:00:00Z"}  # outside the 30 minute window of the candidate
+    stale = confirm(
+        b, world, [bottle(occurrence=far, duplicate_decision=decision(original, "same"))]
+    )
+    assert stale.status_code == 409 and stale.json()["code"] == "stale_decision"
+    assert stale.json()["items"][0]["candidate"] is None
+
+
+def test_the_same_parent_is_not_asked_about_their_own_entries_and_other_types_do_not_match(world):
+    a = world.actor("parent-a")
+    first_feeding(world)
+    assert confirm(a, world, [bottle()]).status_code == 201
+    assert confirm(world.actor("parent-b"), world, [{"type": "diaper"}]).status_code == 201
+
+
+def test_two_items_may_not_complete_the_same_event(world):
+    original = first_feeding(world)
+    both = [
+        bottle(duplicate_decision=decision(original, "same")),
+        bottle(duplicate_decision=decision(original, "same")),
+    ]
+    refused = confirm(world.actor("parent-b"), world, both)
+    assert refused.status_code == 422 and refused.json()["code"] == "duplicate_target"
+
+
+def test_a_batch_with_one_open_decision_saves_nothing_so_the_client_resubmits_the_clear_items(
+    world,
+):
+    original = first_feeding(world)
+    b = world.actor("parent-b")
+    batch = [{"type": "diaper"}, bottle()]
+    asked = confirm(b, world, batch, key="synthetic-batch-1")
+    assert asked.status_code == 409 and [p["index"] for p in asked.json()["items"]] == [1]
+    assert count(world, CareEntry) == 1
+    clear_only = confirm(b, world, [batch[0]], key="synthetic-batch-2")
+    assert (
+        clear_only.status_code == 201
+        and original["id"] not in clear_only.json()["receipt"]["entry_ids"]
+    )
+
+
+# --- corrections ------------------------------------------------------------------------------
+
+
+def test_corrections_append_history_merge_only_supplied_fields_and_guard_the_revision(world):
+    entry = first_feeding(world, values={"kind": "bottle", "amount_ml": 100})
+    b = world.actor("parent-b")
+    path, journal = f"/entries/{entry['id']}/correct", world.ids["main"]
+    fixed = b.post(
+        path, {"journal_id": journal, "expected_revision": 1, "values": {"amount_ml": 105}}
+    )
+    assert fixed.status_code == 200
+    assert (
+        fixed.json()["values"] == {"kind": "bottle", "amount_ml": "105"}
+        and fixed.json()["revision"] == 2
+    )
+    conflict = world.actor("parent-a").post(
+        path, {"journal_id": journal, "expected_revision": 1, "note": "late"}
+    )
+    assert conflict.status_code == 409 and conflict.json()["code"] == "revision_conflict"
+    assert (
+        conflict.json()["current"]["revision"] == 2
+        and conflict.json()["current"]["values"]["amount_ml"] == "105"
+    )
+    # A retry of the applied correction does not add history.
+    assert (
+        b.post(
+            path, {"journal_id": journal, "expected_revision": 1, "values": {"amount_ml": 105}}
+        ).status_code
+        == 409
+    )
+    nothing = b.post(
+        path, {"journal_id": journal, "expected_revision": 2, "values": {"amount_ml": 105}}
+    )
+    assert nothing.status_code == 422 and nothing.json()["code"] == "no_change"
+    history = b.post(f"/entries/{entry['id']}/history", {"journal_id": journal}).json()["revisions"]
+    assert [r["revision"] for r in history] == [1, 2] and history[1]["source"] == "typed_correction"
+    assert history[0]["values"]["amount_ml"] == "100"
+
+
+def test_a_correction_cannot_change_the_type_or_add_invalid_values(world):
+    entry = first_feeding(world)
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    path = f"/entries/{entry['id']}/correct"
+    assert (
+        a.post(
+            path, {"journal_id": journal, "expected_revision": 1, "type": "diaper", "note": "x"}
+        ).status_code
+        == 422
+    )
+    assert (
+        a.post(
+            path, {"journal_id": journal, "expected_revision": 1, "values": {"kind": "wet"}}
+        ).status_code
+        == 422
+    )
+    assert (
+        a.post(
+            path, {"journal_id": journal, "expected_revision": 1, "values": {"amount_ml": None}}
+        ).status_code
+        == 422
+    )
+    assert count(world, CareEntryRevision) == 1
+
+
+def test_an_explicit_timing_correction_moves_the_entry_on_the_timeline(world):
+    entry = first_feeding(world)
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    moved = a.post(
+        f"/entries/{entry['id']}/correct",
+        {
+            "journal_id": journal,
+            "expected_revision": 1,
+            "occurrence": {"precision": "exact", "at": "2026-12-21T09:00:00Z"},
+        },
+    )
+    assert moved.status_code == 200 and moved.json()["occurrence"]["source"] == "correction"
+    assert timeline(a, world).json()["entries"] == []
+    assert [e["id"] for e in timeline(a, world, day="2026-12-21").json()["entries"]] == [
+        entry["id"]
+    ]
+    assert (
+        timeline(a, world).json()["latest"]["id"] == entry["id"]
+    )  # latest follows confirmation, not occurrence
+    future = a.post(
+        f"/entries/{entry['id']}/correct",
+        {
+            "journal_id": journal,
+            "expected_revision": 2,
+            "occurrence": {"at": "2026-12-23T09:00:00Z"},
+        },
+    )
+    assert future.status_code == 422
+
+
+# --- timeline ---------------------------------------------------------------------------------
+
+
+def test_the_day_follows_the_journal_timezone_and_precisions_stay_explicit(world):
+    world.clock.now = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)  # 13:00 on the 23rd in Paris
+    a = world.actor("parent-a")
+    items = [
+        {"type": "feeding", "occurrence": {"at": "2026-12-22T22:30:00Z"}},  # 23:30 Paris, the 22nd
+        {"type": "diaper", "occurrence": {"at": "2026-12-22T23:30:00Z"}},  # 00:30 Paris, the 23rd
+        {"type": "vaccine", "occurrence": {"precision": "date_only", "on": "2026-12-22"}},
+        {"type": "mood", "occurrence": {"precision": "unknown"}, "values": {"mood": "calm"}},
+    ]
+    assert confirm(a, world, items).status_code == 201
+    earlier = timeline(a, world, day="2026-12-22").json()
+    assert [e["type"] for e in earlier["entries"]] == ["feeding"]
+    assert [e["type"] for e in earlier["date_only"]] == ["vaccine"]
+    assert (
+        earlier["date_only"][0]["occurrence"]["on"] == "2026-12-22" and earlier["uncertain"] == []
+    )
+    today = timeline(a, world).json()
+    assert today["day"] == today["today"] == "2026-12-23"
+    assert [e["type"] for e in today["entries"]] == ["diaper"] and today["date_only"] == []
+    assert [e["type"] for e in today["uncertain"]] == ["mood"]
+    assert (
+        today["uncertain"][0]["occurrence"]["at"] is None
+        and today["uncertain"][0]["occurrence"]["on"] is None
+    )
+
+
+def test_a_backdated_entry_sits_at_its_time_but_is_still_the_latest_activity(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    confirm(a, world, [{"type": "diaper"}])
+    world.clock.advance(minutes=20)
+    confirm(
+        b,
+        world,
+        [
+            {
+                "type": "sleep",
+                "occurrence": {"at": "2026-12-22T06:15:00Z"},
+                "values": {"duration_min": 60},
+            }
+        ],
+    )
+    day = timeline(a, world).json()
+    assert [e["type"] for e in day["entries"]] == ["sleep", "diaper"]
+    assert day["latest"]["type"] == "sleep"
+
+
+def test_mobile_day_view_is_bounded_and_ordered(world):
+    a = world.actor("parent-a")
+    items = [
+        {
+            "type": "mood",
+            "values": {"mood": "calm"},
+            "occurrence": {"at": f"2026-12-22T0{h}:00:00Z"},
+        }
+        for h in (5, 3, 4)
+    ]
+    confirm(a, world, items)
+    assert [e["occurrence"]["at"][11:13] for e in timeline(a, world).json()["entries"]] == [
+        "03",
+        "04",
+        "05",
+    ]
+
+
+# --- audit, provisioning and isolation from other surfaces --------------------------------------
+
+
+def test_success_and_denial_are_audited_without_values(world):
+    a = world.actor("parent-a")
+    saved = confirm(
+        a,
+        world,
+        [bottle(note="synthetic-note-marker", values={"kind": "bottle", "amount_ml": 4242})],
+    )
+    world.actor("household").post("/timeline", {"journal_id": world.ids["main"]})
+    with world.store() as db:
+        rows = list(db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("care.%"))))
+    events = {r.event_type: r for r in rows}
+    assert {"care.entries_confirmed", "care.access_denied"} <= set(events)
+    confirmed = events["care.entries_confirmed"]
+    assert confirmed.scope_key == "parents_child" and confirmed.entity_id == world.ids["main"]
+    assert confirmed.metadata_json["entry_ids"] == [saved.json()["entries"][0]["id"]]
+    text = " ".join(str(r.metadata_json) + str(r.before_json) + str(r.after_json) for r in rows)
+    assert "synthetic-note-marker" not in text and "4242" not in text
+
+
+def test_operator_functions_validate_and_never_reactivate(world):
+    with world.store.begin() as db:
+        with pytest.raises(ValueError):
+            ops.create_journal(db, timezone="Mars/Olympus")
+        main = uuid.UUID(world.ids["main"])
+        with pytest.raises(ValueError):
+            ops.add_member(db, main, db.get(User, world.ids["household"]))  # lacks the parent scope
+        with pytest.raises(ValueError):
+            ops.add_member(db, main, db.get(User, world.ids["parent-a"]))  # already a member
+        revoked = ops.revoke_member(db, main, db.get(User, world.ids["parent-a"]))
+        assert revoked.active is False and revoked.ended_at is not None
+        with pytest.raises(ValueError):
+            ops.revoke_member(db, main, db.get(User, world.ids["parent-a"]))
+        with pytest.raises(ValueError):
+            ops.add_member(db, main, db.get(User, world.ids["parent-a"]))
+
+
+def test_no_other_application_module_reads_the_journal_tables():
+    app_dir = Path(__file__).parents[1] / "app"
+    names = re.compile(
+        r"\bCare(?:Journal|JournalMember|Entry|EntryRevision|ConfirmationReceipt)\b|\bcare_(?:journals|journal_members|entries|entry_revisions|confirmation_receipts)\b"
+    )
+    offenders = [
+        p.name
+        for p in app_dir.glob("*.py")
+        if not p.name.startswith("care_")
+        and p.name not in {"models.py", "runtime_role.py"}
+        and names.search(p.read_text())
+    ]
+    assert offenders == [], "search, memory, answers and other surfaces must not read the journal"

@@ -1,0 +1,79 @@
+"""Spec 121 routes. Every route is POST with the session cookie, exact Origin and ``X-CSRF-Token``."""
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
+
+from app import care_journal as care
+from app import care_types as t
+from app import identity
+from app.auth_routes import get_db, run
+
+router = APIRouter(prefix="/api/v1/care", tags=["childcare journal"])
+
+
+def execute(db, request, operation):
+    outcome = run(
+        db,
+        request,
+        lambda: operation(
+            request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
+        ),
+        unsafe=True,
+    )
+    return JSONResponse(outcome.payload, status_code=outcome.status)
+
+
+@router.post("/journals")
+def journals(request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.journals(db, token, csrf))
+
+
+@router.post("/timeline")
+def timeline(body: t.TimelineRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.timeline(db, token, csrf, body))
+
+
+@router.post("/draft")
+def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
+
+
+@router.post("/confirm")
+def confirm(body: t.ConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.confirm(db, token, csrf, body))
+
+
+@router.post("/entries/{entry_id}/read")
+def read_entry(
+    entry_id: UUID,
+    body: t.JournalOnly,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: care.read_entry(db, token, csrf, entry_id, body)
+    )
+
+
+@router.post("/entries/{entry_id}/history")
+def history(
+    entry_id: UUID,
+    body: t.JournalOnly,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(db, request, lambda token, csrf: care.history(db, token, csrf, entry_id, body))
+
+
+@router.post("/entries/{entry_id}/correct")
+def correct(
+    entry_id: UUID,
+    body: t.CorrectRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(db, request, lambda token, csrf: care.correct(db, token, csrf, entry_id, body))
