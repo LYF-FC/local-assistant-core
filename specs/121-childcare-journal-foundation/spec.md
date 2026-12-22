@@ -33,3 +33,74 @@ Reminders are in-app and visible to both parents. Clearing a reminder clears it 
 ## Food follow-ups
 
 A new food at lunch is due again at the second lunch after the first offer. Recognize lunch from a proper meal with protein after breakfast and ask when unclear. Mixed dishes count by ingredient. Offering counts as tasting in both follow-ups and food history, preserving an explicit quantity or observation when supplied. A possible reaction pauses follow-ups until either parent explicitly resumes them. Show up to five previously eaten foods ordered by oldest recorded serving. An exclusion lasts until a parent brings that food back.
+
+## Slice brief: typed one-screen journal foundation
+
+The slice brief comes from the slice planner and was released by standing delegation. The owner's reply of 22 December 2026 ("I approve", recorded in the planner receipt `spec121/owner-approval-2026-12-22.md`) covers synthetic engineering and validation of this slice only. This section is the implementation contract for that slice; the sections above remain the wider γ intent.
+
+In the slice:
+
+- one mobile screen: today's timeline, the latest entry, one text input, an inline review of the proposed events and one Save action;
+- typed capture with a deterministic local proposer (no model call, no network, no audio), producing proposals that the server treats as untrusted until the parent confirms;
+- confirmed events with typed, optional values; omitted values stay unknown; explicit times and date-only or unknown occurrence are preserved;
+- parent-only access: an active `parents_child` grant **and** an active membership of the specific journal, rechecked inside the confirming transaction; neither household access nor `technical_admin` gives visibility;
+- duplicate handling bound to a candidate id and revision (same → merge supplied fields, different → keep both, stale → ask again), with conflict review before a merge;
+- corrections that append revisions and keep history, guarded by an expected revision;
+- idempotent confirmation by submission key with a payload digest;
+- the five tables, constraints and minimum runtime grants of [storage.md](storage.md), plus operator provisioning and revocation functions that are not reachable from the web API.
+
+Not in the slice: voice, the historical note and any import, shared or in-app reminders, product instructions and administration timing, food follow-ups, the visual summary view, search or answer integration (journal content must stay out of both), model-assisted proposals, real family data, deployment and any installation activation.
+
+## Clarifications (this slice)
+
+Settled by the slice brief or the design documents:
+
+1. **Who may read or write.** Session, CSRF and exact Origin as in the other routes; then `parents_child` in the caller's current scopes and an active row in `care_journal_members`. Every denial is the same 403 `Access denied`; an unknown or foreign entry id is a 404 only after access to the named journal has been proved.
+2. **Revocation.** Operator revocation and runtime confirmation take the same exclusive transaction advisory lock (namespace `1508311`, second key from SHA-256 of the journal UUID). After the lock is held the confirmation re-reads membership and the `parents_child` grant, so a revocation committed first always wins. Reads re-check on each request without the lock.
+3. **Time.** `entered_at` is the server's confirmation time. Occurrence defaults to it (source `entry_time`); an explicit time or a correction overrides it (`explicit`, `correction`). Date-only and unknown occurrence are explicit precisions; no instant is invented. Only appointments may lie in the future (more than 5 minutes ahead is refused for other types).
+4. **Timeline.** The day is the journal timezone's local day. Exact entries are listed by occurrence time, date-only entries on their date, and unknown-precision entries on the local date of confirmation in their own group. "Latest" is the entry with the greatest confirmation time, whatever its occurrence time.
+5. **Idempotency.** Unique `(journal, parent, submission_key)`. A retry with the same canonical payload returns the stored receipt (HTTP 200, `replayed: true`); a different payload under the same key is a 409 `submission_key_payload_changed`. A request refused for a pending decision stores nothing and its key stays unused.
+6. **Values.** Each event type has a closed set of optional fields. Unknown fields, `null`, empty strings and incomplete amount/unit pairs are refused. Free text is never put in audit metadata.
+7. **Capture text.** The draft endpoint is stateless and the typed text is not stored; only confirmed structured values are.
+
+Not answered by the owner (open; each has a provisional engineering choice that a reviewer or the owner may change):
+
+- **Q1 Duplicate window and rule.** Provisional: a likely duplicate is an entry **by the other parent** of the same type whose current occurrence is within 30 minutes (exact precision) or on the same date (date-only). Not answered: the window, whether the same parent's near-repeat should also ask, per-type windows.
+- **Q2 Proposer.** Provisional: a small deterministic keyword proposer (English, French, Spanish) with explicit unresolved items. Not answered: whether a local model should later propose, and the required language coverage.
+- **Q3 `parents_child` revocation race.** The runtime role may not row-lock `user_scopes`; closing the race between an administrator removing the scope and an in-flight confirmation would need a new `SECURITY DEFINER` function, which is a grant beyond the reviewed five-table design. Provisional: not added; the window is one READ COMMITTED statement after the journal lock. Needs an owner decision.
+- **Q4 Occurrence columns on revisions.** The head row is updatable only through its revision pointer, so the current occurrence lives in each revision (`occurrence_precision`, `occurred_at`, `occurred_on`, `occurrence_source`) beside the typed snapshot. This is a column-level addition to the reviewed table list, not a grant change; it needs reviewer confirmation.
+- **Q5 Retention, export and forgetting** of journal entries (revisions are append-only, so the application can delete nothing).
+- **Q6 Family provisioning procedure** (who runs the operator functions, with which account and runbook) and the real parent accounts.
+- **Q7 Replay content.** A replay returns the stored receipt and the entries' current revisions, not their revisions at first confirmation.
+- **Q8 Correction retries** have no submission key; a repeated correction fails on the expected revision instead.
+
+## Database and grants
+
+The slice adds one Alembic revision with a provisional gamma identifier, `g121_care_journal_provisional`, on top of `0055_filing_opaque_original`. It does not use or claim 0056, which β Spec 120 keeps. Before any publication it must be re-threaded onto the reconciled main, given its real number and validated again on the exact candidate.
+
+The migration is schema-only: the five `care_*` tables of [storage.md](storage.md), CHECK constraints instead of database enum types, four small trigger functions (timezone validity, sequential revision with matching type, pointer equals the greatest revision at commit, receipt entry ids belong to the journal) and indexes for the day view. Downgrade refuses while any of the five tables holds a row, then drops triggers, functions and tables.
+
+Runtime grants, added to the privileged role setup and nowhere else:
+
+| Table | Runtime privilege |
+|---|---|
+| `care_journals`, `care_journal_members` | SELECT |
+| `care_entries` | SELECT, INSERT, UPDATE (`current_revision`) |
+| `care_entry_revisions`, `care_confirmation_receipts` | SELECT, INSERT |
+
+No other grant, no function grant and no change to existing grants. The owner reply covers this reviewed set for synthetic validation. The migration number, any further grant and every real or family activation still await owner approval, and the migration and grant diff awaits the independent code review.
+
+## Slice API contract
+
+All routes are POST with JSON, the session cookie and `X-CSRF-Token`, under `/api/v1/care`. Request bodies reject unknown fields.
+
+| Route | Purpose |
+|---|---|
+| `/journals` | Journals the caller may use (id, timezone). |
+| `/timeline` | Day view and latest entry for one journal. |
+| `/draft` | Typed text → proposals, optional follow-ups, possible duplicates. Writes nothing. |
+| `/confirm` | Save clear items atomically with a submission key and optional per-item duplicate decisions. |
+| `/entries/{id}/read`, `/entries/{id}/history` | Current entry; revisions with authors. |
+| `/entries/{id}/correct` | Append a revision from an expected revision. |
+
+Outcomes: 201 saved, 200 replay or read, 409 with `code` `decision_required`, `stale_decision`, `conflicts_require_review`, `submission_key_payload_changed` or `revision_conflict`, 403 denied, 404 unknown entry in an accessible journal, 422 invalid, 503 unavailable (including a non-READ-COMMITTED session or a lock timeout).

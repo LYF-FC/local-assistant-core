@@ -2,8 +2,35 @@
 
 Keep the FastAPI/PostgreSQL/React boundary. Separate transcript proposals, confirmed structured events, verified product instructions and shared reminders. Use server-side scope checks for reading, writing, review, archive, search, summary and reminder flows. Reuse the repository's authenticated identity, audit and in-app reminder patterns where they fit. Keep voice/transcription on the locally deployed path. The model proposes structured values and can ask for clarification; only deterministic application rules and a parent confirmation can persist them.
 
-First foundation slice: explicit parent access, typed proposals, review, audit, duplicate resolution and the mobile daily timeline. Define stable identities and time semantics before schema selection. Follow with local voice, historical import and food reminders, then product-instruction and administration linkage. The order is an engineering plan within γ; it does not reduce release scope. Do not select migration numbers, create grants or activate a family installation as part of this design.
+First foundation slice: explicit parent access, typed proposals, review, audit, duplicate resolution and the mobile daily timeline. Define stable identities and time semantics before schema selection. Follow with local voice, historical import and food reminders, then product-instruction and administration linkage. The order is an engineering plan within γ; it does not reduce release scope. The design phase selected no migration number and created no grant; the typed slice below does so provisionally and for synthetic validation only. No family installation is activated.
 
 Use a distinct private archive/import lane with stable source pointers and idempotent imports. Do not index private raw journal entries across other app surfaces. Design exact-revision concurrency for simultaneous parent saves and excludes/resumes. Treat reminder acknowledgement as a shared durable state, separate from the event it references.
 
-The proposed first-slice tables, parent authorization and transaction boundaries are described in [storage.md](storage.md).
+The proposed first-slice tables, parent authorization and transaction boundaries are described in [storage.md](storage.md). The slice contract and its open questions are in [spec.md](spec.md).
+
+## Implementation plan for the typed slice
+
+| Unit | Responsibility |
+|---|---|
+| `app/models.py` (addition) | Five `care_*` ORM tables matching the migration, so `alembic check` and the SQLite unit tests see the same shape. |
+| `alembic/versions/g121_care_journal_provisional.py` | Schema, constraints, four trigger functions, indexes; refusing downgrade. The revision id is provisional and is not 0056. |
+| `app/runtime_role.py` (addition) | The five-table minimum grants of the spec. |
+| `app/care_types.py` | Pure code: event types with optional typed values, occurrence rules, canonical JSON, payload digest, advisory-lock key. |
+| `app/care_proposals.py` | Pure code: deterministic EN/FR/ES proposer producing untrusted proposals, unresolved items and optional follow-ups. |
+| `app/care_journal.py` | Authority (session, CSRF, `parents_child`, active membership, journal lock, isolation check), timeline, duplicate search, confirmation, correction, history, audit. |
+| `app/care_provisioning.py` | Operator-only create journal, add member, revoke member under the same lock. Not imported by routes. |
+| `app/care_routes.py`, `app/main.py` | Router registration. |
+| `frontend/src/care-api.ts`, `CarePanel.tsx`, `RecordsWorkspace.tsx`, `styles.css` | Validated client, one-screen panel, navigation entry for accounts holding `parents_child`. |
+| `frontend/e2e/care-journal.spec.ts`, `scripts/care-browser-fixtures.py`, `scripts/test-containers.sh` | Two-parent mobile browser test in a fresh synthetic stack phase, written and wired here. |
+
+Order of work: these documents; models, migration and grants; pure modules with unit tests; service and routes with SQLite route tests; PostgreSQL integration tests for the fresh-database `ws` fixture; frontend client, panel and tests; browser spec, fixture and CI wiring; checks; convergence.
+
+Test levels and what each can prove:
+
+1. Unit, pure functions: validation, canonicalisation, digest stability, proposer, lock key.
+2. SQLite route tests through the real FastAPI app and real login: access matrix, idempotency, duplicates, conflicts, corrections, timeline. SQLite cannot prove locking, grants, triggers or isolation level.
+3. PostgreSQL integration tests on fresh `ws` databases only, because receipts and revisions can never be deleted.
+4. Frontend unit tests, type-check and build.
+5. Browser test in Chromium over the real stack.
+
+Residual design risks for review: Q3 (scope-revocation race), Q4 (occurrence columns on revisions), PL/pgSQL trigger text that only PostgreSQL can verify, and re-threading the revision after β.

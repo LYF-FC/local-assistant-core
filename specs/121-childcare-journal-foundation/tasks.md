@@ -7,3 +7,20 @@
 5. Add historical import preview, parent review, provenance and idempotent application.
 6. Add shared in-app reminders for lunch follow-ups, food rotation, verified product instructions and reported administrations.
 7. Verify end-to-end behavior, report blockers or omissions, and update the applicable project and register records with verified delivery facts.
+
+## Task 3 broken down (typed slice); results are recorded in convergence.md
+
+- 3.1 Spec, clarifications, plan and tasks written before code, then cross-checked.
+- 3.2 ORM models for the five tables.
+- 3.3 Provisional migration: constraints, trigger functions, indexes, refusing downgrade.
+- 3.4 Minimum runtime grants in the privileged role setup.
+- 3.5 Pure types, canonical JSON, digest and lock key, with unit tests.
+- 3.6 Deterministic proposer, with unit tests.
+- 3.7 Journal service: authority, timeline, draft, confirm, duplicates, conflicts, correction, history, audit.
+- 3.8 Routes and registration.
+- 3.9 Operator provisioning and revocation functions.
+- 3.10 SQLite route tests: access matrix, idempotency, duplicates, conflicts, revision conflict, timeline.
+- 3.11 PostgreSQL integration tests on fresh databases (written for the A5 step).
+- 3.12 Frontend client, one-screen panel, navigation, styles, vitest.
+- 3.13 Browser fixture, spec and CI wiring.
+- 3.14 `make check`, fixes, convergence.
