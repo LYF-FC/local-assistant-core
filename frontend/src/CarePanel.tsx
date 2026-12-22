@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import type { Session } from "./api";
+import { CareError, confirmEntries, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, shiftDay, submissionKey, zonedInstant } from "./care-api";
+import type { ConfirmItem, Conflict, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
+
+// Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
+type Item = { proposal: Proposal; type: EntryType | null; occurrence: OccurrenceInput; values: Values; candidate: Entry | null; decision: "same" | "different" | null; resolutions: Record<string, "keep_existing" | "use_incoming">; conflicts: Conflict[]; resolved: boolean; left: boolean; notice: string };
+const title = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
+const person = (entry: Entry) => entry.actor?.display_name ?? "A parent";
+
+function toItem(proposal: Proposal): Item {
+  return { proposal, type: proposal.type, occurrence: proposal.occurrence, values: { ...proposal.values }, candidate: proposal.possible_duplicate, decision: null, resolutions: {}, conflicts: [], resolved: proposal.status === "clear", left: false, notice: "" };
+}
+function ready(item: Item) {
+  return !item.left && item.type !== null && item.resolved && (item.candidate === null || (item.decision !== null && item.conflicts.every(c => item.decision !== "same" || item.resolutions[c.field] !== undefined)));
+}
+function payload(items: Item[]): ConfirmItem[] {
+  return items.map(item => {
+    const decision: Decision | undefined = item.candidate && item.decision ? { decision: item.decision, candidate_id: item.candidate.id, candidate_revision: item.candidate.revision, ...(item.decision === "same" && Object.keys(item.resolutions).length ? { resolutions: item.resolutions } : {}) } : undefined;
+    return { ref: item.proposal.ref, type: item.type as EntryType, occurrence: item.occurrence, values: item.values, ...(decision ? { duplicate_decision: decision } : {}) };
+  });
+}
+
+function EntryLine({ entry, timezone, onOpen }: { entry: Entry; timezone: string; onOpen: (entry: Entry) => void }) {
+  const detail = describeValues(entry.values);
+  return <li><button type="button" className="care-entry" onClick={() => onOpen(entry)}><strong>{occurrenceLabel(entry.occurrence, timezone)}</strong> {title(entry.type)}{detail && ` · ${detail}`}{entry.note && ` · ${entry.note}`}<span className="hint"> · {entry.contributors.length > 1 ? entry.contributors.map(c => c.display_name).join(" + ") : person(entry)}{entry.revision > 1 ? ` · revision ${entry.revision}` : ""}</span></button></li>;
+}
+
+export default function CarePanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
+  const csrf = session.csrfToken;
+  const [journals, setJournals] = useState<Journal[] | null>(null);
+  const [journalId, setJournalId] = useState("");
+  const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const [day, setDay] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [language, setLanguage] = useState<Language>("en");
+  const [items, setItems] = useState<Item[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<Entry | null>(null);
+  const [history, setHistory] = useState<Revision[] | null>(null);
+  const attempt = useRef<{ key: string; body: string } | null>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const timezone = timeline?.journal.timezone ?? journals?.find(j => j.id === journalId)?.timezone ?? "UTC";
+
+  const fail = useCallback((err: unknown) => {
+    if (!live.current) return;
+    if (err instanceof CareError && (err.status === 401 || err.status === 403)) {
+      setJournals([]); setTimeline(null); setItems([]); setSelected(null); setHistory(null); setText("");
+      setError(err.message);
+      if (err.status === 401) onUnauthorized();
+      return;
+    }
+    setError(err instanceof CareError ? err.message : "The journal is unavailable. Try again.");
+  }, [onUnauthorized]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listJournals(csrf, controller.signal).then(list => { if (!controller.signal.aborted) { setJournals(list); setJournalId(list[0]?.id ?? ""); } }).catch(err => { if (!controller.signal.aborted) { setJournals([]); fail(err); } });
+    return () => controller.abort();
+  }, [csrf, fail]);
+  const refresh = useCallback(async (target: string | null = day) => {
+    if (!journalId) return;
+    try { const next = await loadTimeline(journalId, target, csrf); if (live.current) { setTimeline(next); setError(""); } } catch (err) { fail(err); }
+  }, [journalId, day, csrf, fail]);
+  useEffect(() => {
+    if (!journalId) return;
+    const controller = new AbortController();
+    loadTimeline(journalId, day, csrf, controller.signal).then(next => { if (!controller.signal.aborted) { setTimeline(next); setError(""); } }).catch(err => { if (!controller.signal.aborted) fail(err); });
+    return () => controller.abort();
+  }, [journalId, day, csrf, fail]);
+
+  const update = (ref: string, change: Partial<Item>) => setItems(list => list.map(item => item.proposal.ref === ref ? { ...item, ...change } : item));
+  async function review(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !text.trim() || !journalId) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const proposals = await draftEntries(journalId, text.trim(), language, csrf);
+      if (live.current) { setItems(proposals.map(toItem)); attempt.current = null; }
+    } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+  }
+  function chooseType(item: Item, option: string) {
+    const type = option as EntryType;
+    update(item.proposal.ref, { type, values: type === "observation" ? { text: item.proposal.source_text.slice(0, 500) } : {}, resolved: true });
+  }
+  function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
+    const values = { ...item.values };
+    if (!raw.trim()) delete values[field]; else values[field] = kind === "number" ? Number(raw) : raw.trim();
+    update(item.proposal.ref, { values });
+  }
+  async function save() {
+    const sending = items.filter(ready);
+    if (busy || !sending.length || !journalId) return;
+    const body = JSON.stringify(payload(sending));
+    // The same payload is a retry and keeps its key; any change is a new request with a new key.
+    if (!attempt.current || attempt.current.body !== body) attempt.current = { key: submissionKey(), body };
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await confirmEntries(journalId, attempt.current.key, payload(sending), csrf);
+      if (!live.current) return;
+      if (result.kind === "saved") {
+        const saved = new Set(sending.map(i => i.proposal.ref));
+        setItems(list => list.filter(i => !saved.has(i.proposal.ref)));
+        if (items.every(i => saved.has(i.proposal.ref) || i.left)) setText("");
+        attempt.current = null;
+        setMessage(`Saved ${result.entries.length} ${result.entries.length === 1 ? "entry" : "entries"}.`);
+        await refresh();
+      } else {
+        setItems(list => list.map(item => {
+          const index = sending.findIndex(s => s.proposal.ref === item.proposal.ref);
+          const problem = index < 0 ? undefined : result.items.find(p => p.index === index);
+          if (!problem) return item;
+          if (problem.code === "conflicts_require_review") return { ...item, conflicts: problem.conflicts, candidate: problem.candidate ?? item.candidate, notice: "Values differ. Choose which to keep." };
+          return { ...item, candidate: problem.candidate, decision: null, resolutions: {}, conflicts: [], notice: problem.code === "stale_decision" ? "That entry changed. Decide again." : "A similar entry was already saved." };
+        }));
+        setMessage("Review the open question before saving.");
+      }
+    } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+  }
+  async function open(entry: Entry) {
+    setSelected(entry); setHistory(null); setMessage("");
+  }
+  async function showHistory(entry: Entry) {
+    try { const revisions = await entryHistory(entry.journal_id, entry.id, csrf); if (live.current) setHistory(revisions); } catch (err) { fail(err); }
+  }
+  async function correct(entry: Entry, form: { note: string; time: string; values: Values }) {
+    if (busy) return;
+    setBusy(true); setError("");
+    const changed: Values = {};
+    for (const [key, value] of Object.entries(form.values)) if (JSON.stringify(entry.values[key]) !== JSON.stringify(value)) changed[key] = value;
+    const body: { expected_revision: number; values?: Values; note?: string; occurrence?: OccurrenceInput } = { expected_revision: entry.revision };
+    if (Object.keys(changed).length) body.values = changed;
+    if (form.note.trim() && form.note.trim() !== (entry.note ?? "")) body.note = form.note.trim();
+    const local = entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "";
+    if (form.time && form.time !== local) body.occurrence = { precision: "exact", at: zonedInstant(new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(entry.occurrence.at ?? Date.now())), form.time, timezone) };
+    try {
+      if (Object.keys(body).length === 1) { setMessage("Nothing to change."); return; }
+      const result = await correctEntry(entry.journal_id, entry.id, body, csrf);
+      if (!live.current) return;
+      if (result.kind === "saved") { setSelected(result.entry); setHistory(null); setMessage("Correction saved. Earlier values stay in the history."); await refresh(); }
+      else { setSelected(result.current); setMessage("This entry changed. The current version is shown; apply your correction again."); }
+    } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+  }
+
+  if (journals === null) return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2><p>Loading…</p></section>;
+  if (!journals.length) return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2><p>The journal is not available to this account.</p>{error && <p role="alert" className="error">{error}</p>}</section>;
+  const entriesToday = timeline?.entries ?? [];
+  const sendable = items.filter(ready).length;
+  return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2>
+    {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
+    <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}</section>
+    <form className="care-capture" aria-label="Add to the journal" onSubmit={review}>
+      <label>What happened?<textarea aria-label="What happened?" value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper" /></label>
+      <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
+        <button type="submit" disabled={busy || !text.trim()}>Review entries</button></div>
+    </form>
+    {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
+      <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
+        {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>
+          <p><strong>{item.type ? title(item.type) : "Needs your choice"}</strong> · {occurrenceLabel(item.occurrence, timezone)}{describeValues(item.values) && ` · ${describeValues(item.values)}`}</p>
+          <p className="hint">“{item.proposal.source_text}”</p>
+          {item.proposal.question?.kind === "choose_type" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option} onClick={() => chooseType(item, option)}>{title(option)}</button>)}</div>}
+          {item.proposal.question?.kind === "choose_occurrence" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, { occurrence: option.occurrence, resolved: true })}>{option.label}</button>)}</div>}
+          {item.resolved && item.proposal.followups.filter(f => item.type === item.proposal.type).map(f => <label key={f.field}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)}><option value="">Skip</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)} />}</label>)}
+          {item.candidate && <div role="group" aria-label="Possible duplicate"><p>{item.notice || "A similar entry was already saved."} {person(item.candidate)} saved {title(item.candidate.type)}{describeValues(item.candidate.values) && ` · ${describeValues(item.candidate.values)}`} at {occurrenceLabel(item.candidate.occurrence, timezone)}. Is this the same event?</p>
+            <button type="button" aria-pressed={item.decision === "same"} onClick={() => update(item.proposal.ref, { decision: "same" })}>Same event</button>
+            <button type="button" aria-pressed={item.decision === "different"} onClick={() => update(item.proposal.ref, { decision: "different", conflicts: [], resolutions: {} })}>Different event</button></div>}
+          {item.decision === "same" && item.conflicts.map(c => <fieldset key={c.field}><legend>{c.field === "occurrence" ? "Time" : c.field.replace("_", " ")} differs</legend>
+            <label><input type="radio" name={`${item.proposal.ref}-${c.field}`} checked={item.resolutions[c.field] === "keep_existing"} onChange={() => update(item.proposal.ref, { resolutions: { ...item.resolutions, [c.field]: "keep_existing" } })} />Keep the saved value ({JSON.stringify(c.existing)})</label>
+            <label><input type="radio" name={`${item.proposal.ref}-${c.field}`} checked={item.resolutions[c.field] === "use_incoming"} onChange={() => update(item.proposal.ref, { resolutions: { ...item.resolutions, [c.field]: "use_incoming" } })} />Use mine ({JSON.stringify(c.incoming)})</label></fieldset>)}
+          <button type="button" onClick={() => update(item.proposal.ref, { left: true })}>Leave out</button></>}
+      </li>)}</ul>
+      <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
+      {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
+    </section>}
+    {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
+    <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
+      <div className="care-days"><button type="button" disabled={!timeline} onClick={() => timeline && setDay(shiftDay(timeline.day, -1))}>Previous day</button><button type="button" disabled={!timeline || timeline.day === timeline.today} onClick={() => setDay(null)}>Today</button><button type="button" disabled={!timeline || timeline.day >= timeline.today} onClick={() => timeline && setDay(shiftDay(timeline.day, 1))}>Next day</button></div>
+      {timeline && <><ul className="memory-list">{entriesToday.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>
+        {timeline.date_only.length > 0 && <><h4>Date only</h4><ul className="memory-list">{timeline.date_only.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
+        {timeline.uncertain.length > 0 && <><h4>Time unknown</h4><ul className="memory-list">{timeline.uncertain.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
+        {!entriesToday.length && !timeline.date_only.length && !timeline.uncertain.length && <p>Nothing recorded for this day.</p>}</>}
+    </section>
+    {selected && <Correction key={`${selected.id}-${selected.revision}`} entry={selected} timezone={timezone} busy={busy} history={history} onCorrect={correct} onHistory={() => void showHistory(selected)} onClose={() => { setSelected(null); setHistory(null); }} />}
+  </section>;
+}
+
+function Correction({ entry, timezone, busy, history, onCorrect, onHistory, onClose }: { entry: Entry; timezone: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; time: string; values: Values }) => void; onHistory: () => void; onClose: () => void }) {
+  const [note, setNote] = useState(entry.note ?? "");
+  const [time, setTime] = useState(entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "");
+  const [values, setValues] = useState<Values>(entry.values);
+  const scalar = Object.entries(entry.values).filter(([, v]) => !Array.isArray(v));
+  return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · revision {entry.revision}</h3>
+    <p>{describeValues(entry.values) || "No details recorded."} · entered by {person(entry)}</p>
+    <form aria-label="Correct entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onCorrect(entry, { note, time, values }); }}><fieldset disabled={busy}>
+      {scalar.map(([key, value]) => <label key={key}>{key.replace("_", " ")}<input aria-label={key.replace("_", " ")} value={String(values[key] ?? "")} onChange={e => setValues({ ...values, [key]: typeof value === "number" ? Number(e.target.value) : e.target.value })} /></label>)}
+      {entry.occurrence.precision === "exact" && <label>Time ({timezone})<input aria-label="Time" type="time" value={time} onChange={e => setTime(e.target.value)} /></label>}
+      <label>Note<input aria-label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+      <button type="submit">Save correction</button></fieldset></form>
+    <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
+    {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {describeValues(r.values) || "no details"}</li>)}</ul></section>}
+  </article>;
+}

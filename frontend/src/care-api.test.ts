@@ -1,0 +1,103 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { CareError, confirmEntries, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, parseEntry, parseProposals, parseTimeline, shiftDay, submissionKey, zonedInstant } from "./care-api";
+
+const J = "11111111-1111-4111-8111-111111111111";
+const E = "22222222-2222-4222-8222-222222222222";
+const P = "33333333-3333-4333-8333-333333333333";
+const NOW = "2026-12-22T15:00:00Z";
+const person = { id: P, display_name: "Synthetic parent" };
+const entry = { id: E, journal_id: J, type: "feeding", revision: 1, occurrence: { precision: "exact", at: NOW, on: null, source: "entry_time" }, values: { kind: "bottle", amount_ml: "120" }, note: null, entered_at: NOW, updated_at: NOW, actor: person, contributors: [person] };
+const timeline = { journal: { id: J, timezone: "Europe/Paris" }, day: "2026-12-22", today: "2026-12-22", now: NOW, entries: [entry], date_only: [], uncertain: [], latest: entry };
+const proposal = { ref: "p1", source_text: "milk", type: "feeding", occurrence: { precision: "exact" }, values: {}, note: null, status: "clear", question: null, followups: [{ field: "amount_ml", kind: "number", label: "How many ml? (optional)" }], possible_duplicate: null };
+const saved = { replayed: false, receipt: { submission_key: "abcdefgh", confirmed_at: NOW, entry_ids: [E] }, entries: [entry] };
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const signal = () => new AbortController().signal;
+afterEach(() => vi.unstubAllGlobals());
+
+it("sends same-origin, no-store POST bodies with the CSRF token and never puts content in the URL", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply(timeline));
+  vi.stubGlobal("fetch", fetch);
+  const abort = signal();
+  expect(await loadTimeline(J, "2026-12-21", "synthetic-csrf", abort)).toMatchObject({ day: "2026-12-22" });
+  expect(fetch).toHaveBeenCalledWith("/api/v1/care/timeline", expect.objectContaining({ method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: abort, headers: { "Content-Type": "application/json", "X-CSRF-Token": "synthetic-csrf" } }));
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J, day: "2026-12-21" });
+});
+it("lists journals and validates them", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ journals: [{ id: J, timezone: "UTC" }] })));
+  expect(await listJournals("c")).toEqual([{ id: J, timezone: "UTC" }]);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ journals: [{ id: "x", timezone: "UTC" }] })));
+  await expect(listJournals("c")).rejects.toThrow("Invalid journal");
+});
+it.each([401, 403, 404, 409, 422, 503])("turns a %s into a sanitized CareError", async status => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Synthetic private upstream" }, status)));
+  const failure = await loadTimeline(J, null, "c").catch(e => e);
+  expect(failure).toBeInstanceOf(CareError);
+  expect(failure.message).not.toContain("Synthetic private upstream");
+});
+it.each([{ type: "nap" }, { revision: 0 }, { journal_id: "x" }, { values: { amount_ml: null } }, { values: { x: { a: 1 } } }, { occurrence: { precision: "exact", at: null, on: null, source: "entry_time" } }, { occurrence: { precision: "date_only", at: NOW, on: "2026-12-22", source: "explicit" } }, { note: "x".repeat(501) }, { contributors: Array(9).fill(person) }])("rejects an invalid entry %j", change => {
+  expect(() => parseEntry({ ...entry, ...change })).toThrow("Invalid journal");
+});
+it("accepts date-only and unknown occurrence without inventing an instant", () => {
+  expect(parseEntry({ ...entry, occurrence: { precision: "date_only", at: null, on: "2026-12-22", source: "explicit" } }).occurrence.at).toBeNull();
+  expect(parseEntry({ ...entry, occurrence: { precision: "unknown", at: null, on: null, source: "explicit" } }).occurrence.on).toBeNull();
+});
+it("binds a timeline to the requested journal", () => {
+  expect(parseTimeline(timeline, J).entries).toHaveLength(1);
+  expect(() => parseTimeline(timeline, E)).toThrow("Invalid journal");
+  expect(() => parseTimeline({ ...timeline, entries: [{ ...entry, journal_id: E }] }, J)).toThrow("Invalid journal");
+  expect(() => parseTimeline({ ...timeline, entries: [entry, entry] }, J)).toThrow("Invalid journal");
+});
+it("validates proposals and never accepts a model-written note", async () => {
+  expect(parseProposals({ journal_id: J, proposals: [proposal] }, J)[0]).toMatchObject({ type: "feeding", status: "clear" });
+  expect(() => parseProposals({ journal_id: J, proposals: [{ ...proposal, note: "invented" }] }, J)).toThrow("Invalid journal");
+  expect(() => parseProposals({ journal_id: J, proposals: [{ ...proposal, type: "surgery" }] }, J)).toThrow("Invalid journal");
+  expect(() => parseProposals({ journal_id: E, proposals: [proposal] }, J)).toThrow("Invalid journal");
+  const asking = { ...proposal, type: null, status: "needs_decision", question: { kind: "choose_type", prompt: "What should this be saved as?", options: ["observation"] } };
+  expect(parseProposals({ journal_id: J, proposals: [asking] }, J)[0].question).toMatchObject({ kind: "choose_type" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ journal_id: J, proposals: [proposal] })));
+  expect(await draftEntries(J, "milk", "en", "c")).toHaveLength(1);
+});
+it("separates a saved result, a review request and a failure when confirming", async () => {
+  const item = { type: "feeding" as const, occurrence: { precision: "exact" as const }, values: {} };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(saved, 201)));
+  expect(await confirmEntries(J, "abcdefgh", [item], "c")).toMatchObject({ kind: "saved", replayed: false });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ ...saved, replayed: true }, 200)));
+  expect(await confirmEntries(J, "abcdefgh", [item], "c")).toMatchObject({ kind: "saved", replayed: true });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "decision_required", items: [{ index: 0, ref: "p1", code: "decision_required", candidate: entry }] }, 409)));
+  const review = await confirmEntries(J, "abcdefgh", [item], "c");
+  expect(review).toMatchObject({ kind: "review", code: "decision_required" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "decision_required", items: [{ index: 3, code: "decision_required", candidate: null }] }, 409)));
+  await expect(confirmEntries(J, "abcdefgh", [item], "c")).rejects.toThrow("Invalid journal");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "submission_key_payload_changed" }, 409)));
+  await expect(confirmEntries(J, "abcdefgh", [item], "c")).rejects.toBeInstanceOf(CareError);
+});
+it("returns the current entry on a revision conflict and keeps other errors as errors", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "revision_conflict", current: { ...entry, revision: 2 } }, 409)));
+  expect(await correctEntry(J, E, { expected_revision: 1, note: "n" }, "c")).toMatchObject({ kind: "conflict", current: { revision: 2 } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Nothing changed" }, 422)));
+  await expect(correctEntry(J, E, { expected_revision: 1, note: "n" }, "c")).rejects.toBeInstanceOf(CareError);
+});
+it("requires a gapless history for the requested entry", async () => {
+  const revision = { revision: 1, source: "typed_entry", actor: person, revised_at: NOW, occurrence: entry.occurrence, values: entry.values, note: null };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ entry_id: E, revisions: [revision, { ...revision, revision: 2, source: "typed_merge" }] })));
+  expect(await entryHistory(J, E, "c")).toHaveLength(2);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ entry_id: E, revisions: [{ ...revision, revision: 2 }] })));
+  await expect(entryHistory(J, E, "c")).rejects.toThrow("Invalid journal");
+});
+it("formats times in the journal's zone and converts wall-clock times back to instants", () => {
+  expect(localTime("2026-12-22T13:30:00Z", "Europe/Paris")).toBe("14:30");
+  expect(zonedInstant("2026-12-22", "14:30", "Europe/Paris")).toBe("2026-12-22T13:30:00.000Z");
+  expect(zonedInstant("2026-07-01", "14:30", "Europe/Paris")).toBe("2026-07-01T12:30:00.000Z");
+  expect(zonedInstant("2026-12-22", "09:05", "UTC")).toBe("2026-12-22T09:05:00.000Z");
+  expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
+  expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
+  expect(occurrenceLabel({ precision: "unknown", at: null, on: null, source: "explicit" }, "UTC")).toBe("Time unknown");
+  expect(occurrenceLabel({ precision: "date_only", at: null, on: "2026-12-22", source: "explicit" }, "UTC")).toBe("Date only · 2026-12-22");
+  expect(occurrenceLabel({ precision: "exact" }, "UTC")).toBe("now");
+  expect(describeValues({ kind: "bottle", amount_ml: "120", foods: ["pear", "oats"] })).toBe("bottle · 120 ml · pear, oats");
+});
+it("makes unpredictable 32-character submission keys", () => {
+  const keys = new Set(Array.from({ length: 20 }, submissionKey));
+  expect(keys.size).toBe(20);
+  expect([...keys].every(k => /^[a-f0-9]{32}$/.test(k))).toBe(true);
+});

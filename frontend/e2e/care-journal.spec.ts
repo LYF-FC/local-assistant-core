@@ -1,0 +1,178 @@
+import { expect, test } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
+
+test.skip(process.env.BUTLER_CARE_BROWSER_TESTS !== "1", "Requires the fresh synthetic care journal phase");
+
+// Spec 121 on a phone-sized viewport. Real application, real API, the synthetic accounts and journal
+// created by scripts/care-browser-fixtures.py. Two parents use separate browser contexts (separate
+// sessions). No real family data and no audio are involved.
+const PASSWORD = "synthetic-browser-password-only-0123456789";
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+const journal = (page: Page) => page.getByRole("region", { name: "Childcare journal", exact: true });
+const timeline = (page: Page) => page.getByRole("region", { name: "Today's timeline", exact: true });
+const latest = (page: Page) => page.getByRole("region", { name: "Latest entry", exact: true });
+const reviewing = (page: Page) => page.getByRole("region", { name: "Review before saving", exact: true });
+
+async function signIn(page: Page, slug: string): Promise<string> {
+  await page.goto("/");
+  await page.getByLabel("Username", { exact: true }).fill(slug);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  const response = page.waitForResponse(r => r.url().endsWith("/api/v1/auth/login") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  return (await (await response).json()).csrf_token;
+}
+async function openJournal(page: Page) {
+  await page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Childcare journal", exact: true }).click();
+  await expect(journal(page).getByLabel("What happened?", { exact: true })).toBeVisible();
+}
+async function review(page: Page, text: string) {
+  await journal(page).getByLabel("What happened?", { exact: true }).fill(text);
+  await journal(page).getByRole("button", { name: "Review entries", exact: true }).click();
+  await expect(reviewing(page)).toBeVisible();
+}
+async function save(page: Page, expected: string) {
+  const response = page.waitForResponse(r => r.url().endsWith("/api/v1/care/confirm") && r.request().method() === "POST");
+  await journal(page).getByRole("button", { name: expected, exact: true }).click();
+  const result = await response;
+  expect(result.status()).toBe(201);
+}
+async function api(page: Page, csrf: string, path: string, body: object) {
+  return page.evaluate(
+    async ({ csrf, path, body }) => {
+      const response = await fetch(`/api/v1/care${path}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) });
+      return { status: response.status, text: await response.text() };
+    },
+    { csrf, path, body },
+  );
+}
+const fitsTheScreen = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+async function secondParent(browser: Browser, page: Page) {
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width: 390, height: 844 }, hasTouch: true });
+  return { context, page: await context.newPage() };
+}
+
+test("two parents share one typed journal on one phone screen", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  await expect(latest(page)).toContainText("No entry yet.");
+  const url = page.url();
+
+  // One sentence, several events, one review and one Save; the timeline stays on the same screen.
+  await review(page, "Bottle 120 ml, wet diaper");
+  await expect(reviewing(page)).toContainText("Feeding");
+  await expect(reviewing(page)).toContainText("Diaper");
+  await expect(journal(page).getByLabel("What happened?", { exact: true })).toBeVisible();
+  await expect(timeline(page)).toBeVisible();
+  expect(page.url()).toBe(url);
+  expect(await fitsTheScreen(page)).toBe(true);
+  await page.screenshot({ path: "test-results/care-mobile-review.png" });
+  await save(page, "Save confirmed entries (2)");
+  await expect(journal(page).getByRole("status")).toContainText("Saved 2 entries.");
+  await expect(timeline(page).getByRole("button", { name: /Feeding/ })).toHaveCount(1);
+  await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toHaveCount(1);
+  await expect(reviewing(page)).toHaveCount(0);
+
+  // An explicitly backdated entry lands on its own day yet is still the latest activity.
+  await review(page, "Slept 45 min yesterday at 21:00");
+  await expect(reviewing(page)).toContainText("21:00");
+  await save(page, "Save confirmed entries (1)");
+  await expect(timeline(page).getByRole("button", { name: /Sleep/ })).toHaveCount(0);
+  await expect(latest(page)).toContainText("Sleep");
+  await timeline(page).getByRole("button", { name: "Previous day", exact: true }).click();
+  await expect(timeline(page).getByRole("button", { name: /21:00 Sleep/ })).toBeVisible();
+  await timeline(page).getByRole("button", { name: "Today", exact: true }).click();
+  await expect(timeline(page).getByRole("button", { name: /Feeding/ })).toBeVisible();
+
+  // A clear item is saved while an unclear one stays in review with an inline question.
+  await review(page, "Wet diaper. She looked at the snow");
+  await expect(reviewing(page)).toContainText("Needs your choice");
+  await expect(journal(page).getByRole("group", { name: "What should this be saved as?" })).toBeVisible();
+  await save(page, "Save confirmed entries (1)");
+  await expect(reviewing(page)).toContainText("She looked at the snow");
+  await journal(page).getByRole("group", { name: "What should this be saved as?" }).getByRole("button", { name: "Observation", exact: true }).click();
+  await save(page, "Save confirmed entries (1)");
+  await expect(timeline(page).getByRole("button", { name: /Observation · She looked at the snow/ })).toBeVisible();
+  await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toHaveCount(2);
+
+  // A correction appends a revision and the earlier one stays in the history.
+  await timeline(page).getByRole("button", { name: /Feeding/ }).click();
+  const selected = page.getByRole("article", { name: "Selected entry", exact: true });
+  await selected.getByLabel("Note", { exact: true }).fill("browser-care-note-marker");
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(journal(page).getByRole("status")).toContainText("Correction saved");
+  await expect(selected).toContainText("revision 2");
+  await selected.getByRole("button", { name: "Entry history", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Entry history", exact: true })).toContainText("Revision 1");
+  await expect(page.getByRole("region", { name: "Entry history", exact: true })).toContainText("Revision 2");
+
+  // The second parent sees the same journal, is asked about likely duplicates, and both
+  // contributions stay visible.
+  const other = await secondParent(browser, page);
+  try {
+    await signIn(other.page, "browser-care-parent-b");
+    await openJournal(other.page);
+    await expect(timeline(other.page).getByRole("button", { name: /Feeding/ })).toHaveCount(1);
+    await expect(latest(other.page)).toContainText("Observation");
+
+    await review(other.page, "Bottle 120 ml");
+    const duplicate = other.page.getByRole("group", { name: "Possible duplicate", exact: true });
+    await expect(duplicate).toContainText("Synthetic parent A saved Feeding");
+    await expect(other.page.getByRole("button", { name: /^Save confirmed entries/ })).toBeDisabled();
+    await duplicate.getByRole("button", { name: "Same event", exact: true }).click();
+    await save(other.page, "Save confirmed entries (1)");
+    await expect(timeline(other.page).getByRole("button", { name: /Feeding/ })).toHaveCount(1);
+    await expect(timeline(other.page).getByRole("button", { name: /Feeding.*revision 3/ })).toContainText("Synthetic parent A + Synthetic parent B");
+
+    await review(other.page, "Wet diaper");
+    await other.page.getByRole("group", { name: "Possible duplicate", exact: true }).getByRole("button", { name: "Different event", exact: true }).click();
+    await save(other.page, "Save confirmed entries (1)");
+    await expect(timeline(other.page).getByRole("button", { name: /Diaper/ })).toHaveCount(3);
+    expect(await fitsTheScreen(other.page)).toBe(true);
+    await other.page.screenshot({ path: "test-results/care-mobile-second-parent.png" });
+  } finally {
+    await other.context.close();
+  }
+
+  // The first parent sees the second parent's saves after a reload; nothing was kept in the browser.
+  await page.reload();
+  await openJournal(page);
+  await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toHaveCount(3);
+  await expect(timeline(page).getByRole("button", { name: /Feeding.*revision 3/ })).toBeVisible();
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
+});
+
+test("household, administrator and non-member accounts cannot reach the journal", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  const csrf = await signIn(page, "browser-care-parent-a");
+  const listed = await api(page, csrf, "/journals", {});
+  expect(listed.status).toBe(200);
+  const journalId: string = JSON.parse(listed.text).journals[0].id;
+
+  for (const slug of ["browser-care-household", "browser-care-admin", "browser-care-outsider"]) {
+    const stranger = await secondParent(browser, page);
+    try {
+      const token = await signIn(stranger.page, slug);
+      if (slug === "browser-care-outsider") {
+        // Holds the parent scope, so the entry point exists, but no membership: nothing is shown.
+        await stranger.page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Childcare journal", exact: true }).click();
+        await expect(journal(stranger.page)).toContainText("not available to this account");
+        await expect(journal(stranger.page).getByLabel("What happened?", { exact: true })).toHaveCount(0);
+      } else {
+        await expect(stranger.page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Childcare journal", exact: true })).toHaveCount(0);
+      }
+      for (const [path, body] of [
+        ["/timeline", { journal_id: journalId }],
+        ["/draft", { journal_id: journalId, text: "wet diaper", language: "en" }],
+        ["/confirm", { journal_id: journalId, submission_key: "abcdefgh12345678", items: [{ type: "diaper" }] }],
+      ] as const) {
+        const denied = await api(stranger.page, token, path, body);
+        expect(denied.status).toBe(403);
+        expect(JSON.parse(denied.text)).toEqual({ detail: "Access denied" });
+      }
+    } finally {
+      await stranger.context.close();
+    }
+  }
+});
