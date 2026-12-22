@@ -11,6 +11,7 @@ shared migrated database and make the later downgrade tests refuse.
 """
 
 # ruff: noqa: SIM117, UP031  (nested pytest.raises/with blocks and JSON literals are clearer unmerged)
+import json
 import os
 import subprocess
 import threading
@@ -539,21 +540,56 @@ def test_a_held_journal_lock_times_out_closed_and_a_weaker_isolation_is_refused(
 
 
 def test_journal_content_is_absent_from_memory_and_answer_surfaces(fresh_database):
+    secret = "synthetic-pg-journal-secret"  # saved only in the journal; must never be returned
+    probe = (
+        "synthetic-pg-search-probe"  # a caller-chosen term; the response may echo it as metadata
+    )
     with world(fresh_database) as w:
         scoped = w.client("scoped")
-        saved = confirm(
-            scoped,
-            w.main,
-            [{"type": "observation", "values": {"text": "synthetic-pg-search-marker"}}],
-        )
+        saved = confirm(scoped, w.main, [{"type": "observation", "values": {"text": secret}}])
         assert saved.status_code == 201
+        # Negative control: the fixture really stored the secret in the journal, so absence below
+        # means the surfaces do not reach it rather than that nothing was saved.
+        stored = scalar(
+            w.db,
+            "SELECT count(*) FROM care_entry_revisions WHERE snapshot::text LIKE :needle",
+            needle="%" + secret + "%",
+        )
+        assert stored == 1
         for scope in ("parents_child", None):
-            body = {"search": "synthetic-pg-search-marker", **({"scope": scope} if scope else {})}
+            body = {"search": probe, **({"scope": scope} if scope else {})}
             response = scoped.post("/api/v1/memory/query", json=body, headers=scoped.csrf)
-            assert "synthetic-pg-search-marker" not in response.text
-        answer = scoped.post(
+            assert response.status_code == 200, response.text
+            value = response.json()
+            assert value["items"] == [] and value["next_cursor"] is None
+            assert value["filters"]["search"] == probe  # request metadata, echoed by design
+            assert secret not in response.text
+            # Searching for the journal secret itself must not find it either.
+            hunt = scoped.post(
+                "/api/v1/memory/query",
+                json={**body, "search": secret},
+                headers=scoped.csrf,
+            )
+            assert hunt.status_code == 200, hunt.text
+            result = hunt.json()
+            assert result["items"] == [] and result["next_cursor"] is None
+            assert secret not in json.dumps({k: v for k, v in result.items() if k != "filters"})
+        refused = scoped.post(
             "/api/v1/document-answers",
-            json={"scope": "parents_child", "question": "synthetic-pg-search-marker"},
+            json={"scope": "parents_child", "question": secret},
             headers=scoped.csrf,
         )
-        assert "synthetic-pg-search-marker" not in answer.text
+        assert refused.status_code == 422, refused.text
+        assert secret not in refused.text
+        answer = scoped.post(
+            "/api/v1/document-answers",
+            json={"scope": "household_shared", "question": secret},
+            headers=scoped.csrf,
+        )
+        assert answer.status_code == 200, answer.text
+        value = answer.json()
+        assert value["status"] == "no_sources"
+        assert value["sources"] == [] and value["passages"] == []
+        assert value["model_invoked"] is False and value["execution_allowed"] is False
+        assert value["retrieval"]["candidates"] == 0
+        assert secret not in answer.text
