@@ -57,3 +57,9 @@ Read through by the author after the code was written: spec.md, plan.md and task
 - Operational budgets derived from that evidence by A1; the current numbers are ceilings only.
 - A6: master, decision log, register and generated views. A1: review and merge. Owner: acceptance (separate).
 - Not done, by design: activation, family data, heartbeat entry for the OCR worker, owner cancel, partial results.
+
+## Follow-up: browser idempotence test harness fix
+
+The exact-head browser run on eaa4aad failed the third case (repeated click and stale revision) with `response.json: Test ended`: a page-wide response listener read the body of every OCR job POST, including the deliberately stale request made after the test had finished waiting. Candidate behaviour was not at fault. `frontend/e2e/ocr-background.spec.ts` now waits for the one enqueue response with `waitForResponse`, reads its body at once, and drops the listener. After the job is done it asks the status route for the job list (exactly the one enqueued job), sends the stale-revision request (expects 409), and asks the list again (still exactly that one job). No product code changed.
+
+Not run: the browser phase (needs the isolated stack; A5 reruns it), and the TypeScript check of the spec (`npx` needed approval that was not available here). No browser pass is claimed.

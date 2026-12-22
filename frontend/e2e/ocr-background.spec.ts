@@ -85,15 +85,26 @@ test("over the page cap and copy-protected PDFs are refused honestly, with no tr
 test("a repeated click does not start a second job and a stale document cannot be queued", async ({ page }) => {
   const csrf = await login(page);
   const row = await add(page, "scan-2", "Synthetic two page scan");
-  const identities: string[] = [];
-  page.on("response", async r => { if (r.url().endsWith(`/${row.id}/ocr-jobs`) && r.request().method() === "POST") identities.push((await r.json()).id); });
+  // Wait for exactly the one enqueue response this click causes and read its body at once; no page-wide listener outlives
+  // the click, so the deliberately stale request below is never read by a handler that the test has already left.
+  const enqueued = page.waitForResponse(r => r.url().endsWith(`/${row.id}/ocr-jobs`) && r.request().method() === "POST");
   await start(page).click();
+  const queuedResponse = await enqueued;
+  expect(queuedResponse.status()).toBe(201);
+  const queuedJob = await queuedResponse.json();
   await expect(jobStatus(page)).toContainText("Done: 2 pages recognized", { timeout: 120000 });
-  expect(identities.length).toBe(1);
+  const post = (path: string, body: object) => page.evaluate(async ({ id, path, body, csrf }) => {
+    const response = await fetch(`/api/v1/documents/${id}/${path}`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) });
+    return { status: response.status, json: await response.json().catch(() => null) };
+  }, { id: row.id, path, body, csrf });
+  const jobs = async () => {
+    const reply = await post("ocr-jobs/status", { scope: row.scope });
+    expect(reply.status).toBe(200);
+    return (reply.json.jobs as { id: string }[]).map(j => j.id);
+  };
+  expect(await jobs()).toEqual([queuedJob.id]);
   // A request for the old revision is a conflict and creates nothing.
-  const status = await page.evaluate(async ({ row, csrf }) => {
-    const response = await fetch(`/api/v1/documents/${row.id}/ocr-jobs`, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ scope: row.scope, expected_revision: row.revision }) });
-    return response.status;
-  }, { row, csrf });
-  expect(status).toBe(409);
+  const stale = await post("ocr-jobs", { scope: row.scope, expected_revision: row.revision });
+  expect(stale.status).toBe(409);
+  expect(await jobs()).toEqual([queuedJob.id]);
 });
