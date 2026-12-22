@@ -251,6 +251,15 @@ group(
     "/api/v1/filing",
     [
         ("POST", "/request", swept("filing", "mutation:request")),
+        (
+            "POST",
+            "/request-original",
+            credited(
+                "asserts another signed-in user gets 403 or 404, a foreign scope is refused, and no filing row "
+                "or file is created in either case",
+                "test_filing_original.py::test_another_owner_or_scope_cannot_use_the_consent",
+            ),
+        ),
         ("POST", "/cancel", swept("filing", "mutation:cancel")),
         ("POST", "/query", swept("filing", "listing")),
         ("POST", "/history", swept("filing", "read")),

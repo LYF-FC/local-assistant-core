@@ -86,12 +86,34 @@ def lock_plan(db, document_id):
     return source, review
 
 
+def inspect_original(row, source, review):
+    """The exact unchanged original this row is bound to (spec 119), judged without any review or plan.
+
+    The path is derived from the document id, never read from a plan, and the source must still be the exact
+    revision, owner and scope, still unreviewed and still copy-restricted.
+    """
+    if (
+        source.id != row.document_id
+        or source.revision != row.source_revision
+        or source.owner_id != row.owner_id
+        or source.scope_key != row.scope_key
+        or (review is not None and review.state == "reviewed")
+    ):
+        return "plan_changed", None
+    path = filing.canonical_path(filing.original_path(row.document_id))
+    if filing.destination_key(row.scope_key, path) != row.destination_key:
+        return "plan_changed", None
+    return None, (path, source.sha256, source.byte_size)
+
+
 def inspect(row, user, granted, source, review):
     """Return (cancel_reason, effect) for the exact approved plan this row is bound to."""
     if user is None or not user.is_active:
         return "owner_unavailable", None
     if not granted:
         return "scope_unavailable", None
+    if source is not None and filing.is_opaque(row, source):
+        return inspect_original(row, source, review)
     plan = filing.current_plan(source, review)
     if (
         plan is None

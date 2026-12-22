@@ -36,6 +36,7 @@ with SessionLocal.begin() as db:
             ("browser-documents-owner", {"household_shared", "member_a_private"}),
             ("browser-documents-viewer", {"household_shared", "member_a_private"}),
             ("browser-documents-binary", {"household_shared", "member_a_private"}),
+            ("browser-documents-filing", {"household_shared", "member_a_private"}),
             ("browser-tasks-flow", {"household_shared", "member_a_private"}),
             ("browser-reminders-flow", {"household_shared", "member_a_private"}),
             ("browser-reminders-viewer", {"household_shared", "member_a_private"}),

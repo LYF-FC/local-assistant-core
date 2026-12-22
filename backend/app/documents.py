@@ -567,10 +567,14 @@ def operate(db, token, csrf, identifier, body, operation):
     row.updated_at = identity.now_utc()
     db.flush()
     if operation == "forget":
+        from app import filing
         from app.email_intake import forget_for_document as forget_email
         from app.invoice_review import forget_for_document
 
         forget_for_document(db, user, row)
+        # An original filed without any invoice review (spec 119) has no review to scrub it: do it here,
+        # after the review lock and before the version rows, the order every worker uses. Idempotent.
+        filing.scrub_for_document(db, row.id)
         forget_email(db, user, row)
         db.execute(
             update(Version)

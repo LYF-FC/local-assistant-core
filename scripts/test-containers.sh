@@ -120,7 +120,7 @@ PYPDFPARENT
   python3 scripts/pdf-worker-cases.py > "$BUTLER_CI_CA_DIR/pdf-cases.json"
   pdf_compose run --rm -T --no-deps -v "$PWD/scripts/pdf-worker-checks.py:/opt/check.py:ro" -v "$PWD/backend/tests/pdf_fixtures.py:/opt/pdf_fixtures.py:ro" pdf_worker python /opt/check.py < "$BUTLER_CI_CA_DIR/pdf-cases.json"
   pdf_compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
-  BUTLER_PDF_BROWSER_TESTS=1 BUTLER_PDF_BROWSER_CASES="$BUTLER_CI_CA_DIR/pdf-cases.json" bash scripts/test-ci-browser.sh pdf-ingestion.spec.ts binary-pdf-upload.spec.ts
+  BUTLER_PDF_BROWSER_TESTS=1 BUTLER_PDF_BROWSER_CASES="$BUTLER_CI_CA_DIR/pdf-cases.json" bash scripts/test-ci-browser.sh pdf-ingestion.spec.ts binary-pdf-upload.spec.ts original-filing.spec.ts
   pdf_compose down --volumes --remove-orphans
   # Fresh local-only simulated model phase; no existing host runtime is contacted.
   answers_compose up --build -d --wait --wait-timeout 180
