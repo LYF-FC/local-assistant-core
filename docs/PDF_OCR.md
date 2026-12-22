@@ -31,4 +31,3 @@ The candidate adds the `ocr_jobs` table (migration `0056_background_ocr_jobs`, a
 The numbers (12 pages, 120-second worker deadline, 130-second wait, 180-second lease, three attempts, three retries, queue depth 10, one running job) are safety ceilings in `backend/app/upload_limits.py` repeated in `pdf-worker/worker.py`; they are not measured budgets and not final settings. Setup and full-path timings are collected by `scripts/ocr-candidate-evidence.py` against a disposable candidate stack (`infra/core/ocr-background.override.yml`, profile `ocr-candidate`).
 
 Migration `0056` also replaces the database's OCR provenance validator (`butler_pdf_extraction_valid`, migration 0025) without its two-page OCR clause, so a 12-page result can be stored; this needs the owner's explicit confirmation (spec.md, open question 1). Downgrade refuses while any job exists or any OCR result over two pages is retained.
-
