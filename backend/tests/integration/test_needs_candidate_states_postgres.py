@@ -276,7 +276,7 @@ def test_0052_upgrade_downgrade_and_audit_survival(ws):
     )
     # Specs 112 and 114 added 0053 and 0054 on top; this test is about 0052, so step down to it first
     # (no large row and no consented filing exists).
-    assert version() == "0055_filing_opaque_original"
+    assert version() == "0056_background_ocr_jobs"
     migrate("downgrade", "0052_needs_choice_undo")
     assert version() == "0052_needs_choice_undo"
     with owner.begin() as connection:
@@ -333,7 +333,7 @@ def test_0052_upgrade_downgrade_and_audit_survival(ws):
     # Upgrading again keeps the rows and the audit history, and accepts a neutral row again.
     migrate("upgrade", "head")
     migrate("check")
-    assert version() == "0055_filing_opaque_original"
+    assert version() == "0056_background_ocr_jobs"
     with owner.begin() as connection:
         assert connection.execute(state, {"owner": ws.uid}).all() == kept
         assert connection.scalar(audit) == audit_before

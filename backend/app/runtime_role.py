@@ -169,6 +169,18 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 120 (provisional number): background OCR jobs are sealed. The role may add a job and change
+        # only its mutable columns; identity columns, DELETE and TRUNCATE are never granted.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT ON public.ocr_jobs TO {}").format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT UPDATE (state, revision, attempts, retries, reason, outcome, result_revision, pages, "
+                "updated_at, next_attempt_at, lease_expires_at, started_at, finished_at) "
+                "ON public.ocr_jobs TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         # Spec 095: workers overwrite their own latest heartbeat; nothing deletes rows.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.worker_heartbeats TO {}").format(

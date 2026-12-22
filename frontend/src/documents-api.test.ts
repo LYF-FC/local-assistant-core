@@ -48,6 +48,16 @@ it("validates explicit OCR provenance and its two-page bound",async()=>{
  expect(()=>api.parseExtraction({...ocr.extraction,status:"no_text",pages:3,page_spans:[]},0)).toThrow("Invalid document");
  expect(()=>api.parseExtraction({...ocr.extraction,engine:"unknown-ocr"},2)).toThrow("Invalid document");
 });
+it("lets only a marked background OCR result use the 12-page cap",()=>{
+ const twelve=(over:object={})=>({engine:"poppler-tesseract-v1",version:"25.03.0",status:"ready",pages:12,page_spans:Array.from({length:12},(_,i)=>({page:i+1,start_line:i+1,end_line:i+1})),empty_pages:[],...over});
+ expect(api.parseExtraction(twelve({mode:"background"}),12)).toMatchObject({pages:12,mode:"background"});
+ expect(()=>api.parseExtraction(twelve(),12)).toThrow("Invalid document");
+ expect(()=>api.parseExtraction(twelve({mode:"background",pages:13}),13)).toThrow("Invalid document");
+ for(const mode of ["sync","",null,1,true])expect(()=>api.parseExtraction(twelve({mode}),12)).toThrow("Invalid document");
+ expect(()=>api.parseExtraction(twelve({mode:"background",engine:"poppler-text-v1"}),12)).toThrow("Invalid document");
+ const two=twelve({pages:2,page_spans:twelve().page_spans.slice(0,2)});
+ expect(api.parseExtraction(two,2)).not.toHaveProperty("mode");
+});
 
 // Spec 112: raw-byte PDF upload and download above the 128 KiB encoded limit.
 const MIB=1024*1024;

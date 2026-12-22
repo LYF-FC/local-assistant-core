@@ -1664,3 +1664,75 @@ class ConnectorPolicy(Base):
     action_class: Mapped[str] = mapped_column(String(16), nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OcrJob(Base):
+    """One background OCR of one exact document revision (spec 120, provisional number).
+
+    Identifiers, counters and fixed codes only: no text, hash, path or file name. ``revision`` is the fence:
+    every change adds one, and a worker applies its result only to the revision its own claim produced.
+    """
+
+    __tablename__ = "ocr_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "scope_key IN ('household_shared','member_a_private','member_b_private')",
+            name="ck_ocr_job_scope",
+        ),
+        CheckConstraint(
+            "state IN ('queued','running','succeeded','failed','cancelled')",
+            name="ck_ocr_job_state",
+        ),
+        CheckConstraint(
+            "source_revision >= 1 AND revision >= 1 AND attempts BETWEEN 0 AND 3 AND retries BETWEEN 0 AND 3 AND (pages IS NULL OR pages BETWEEN 0 AND 12) AND (result_revision IS NULL OR result_revision > source_revision)",
+            name="ck_ocr_job_counters",
+        ),
+        CheckConstraint(
+            "reason IS NULL OR reason IN ('worker_unavailable','lease_expired','owner_unavailable','scope_unavailable','source_changed','quota','version_limit')",
+            name="ck_ocr_job_reason",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('ready','no_text','encrypted','invalid','resource_limit')",
+            name="ck_ocr_job_outcome",
+        ),
+        CheckConstraint(
+            "(state = 'queued' AND next_attempt_at IS NOT NULL AND lease_expires_at IS NULL AND finished_at IS NULL AND outcome IS NULL AND result_revision IS NULL AND pages IS NULL AND reason IS NULL) OR (state = 'running' AND next_attempt_at IS NULL AND lease_expires_at IS NOT NULL AND started_at IS NOT NULL AND finished_at IS NULL AND attempts >= 1 AND outcome IS NULL AND result_revision IS NULL AND pages IS NULL AND reason IS NULL) OR (state = 'succeeded' AND next_attempt_at IS NULL AND lease_expires_at IS NULL AND finished_at IS NOT NULL AND outcome IS NOT NULL AND result_revision IS NOT NULL AND pages IS NOT NULL AND reason IS NULL) OR (state IN ('failed','cancelled') AND next_attempt_at IS NULL AND lease_expires_at IS NULL AND finished_at IS NOT NULL AND outcome IS NULL AND result_revision IS NULL AND pages IS NULL AND reason IS NOT NULL)",
+            name="ck_ocr_job_timing",
+        ),
+        CheckConstraint(
+            "state <> 'failed' OR reason IN ('worker_unavailable','lease_expired')",
+            name="ck_ocr_job_reason_state",
+        ),
+        Index(
+            "uq_ocr_job_active",
+            "document_id",
+            unique=True,
+            postgresql_where=text("state IN ('queued','running')"),
+            sqlite_where=text("state IN ('queued','running')"),
+        ),
+        Index("ix_ocr_jobs_due", "state", "next_attempt_at", "id"),
+        Index("ix_ocr_jobs_document", "document_id", "created_at", "id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("document_records.id"), nullable=False
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    scope_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    source_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    retries: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(20))
+    outcome: Mapped[str | None] = mapped_column(String(14))
+    result_revision: Mapped[int | None] = mapped_column(Integer)
+    pages: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

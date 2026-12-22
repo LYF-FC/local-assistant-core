@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import document_upload, identity
+from app import document_upload, identity, ocr_jobs
 from app import documents as tasks
 from app.auth_routes import get_db, run
 from app.manual_tasks import History, authority
@@ -188,6 +188,43 @@ def original_download(
             "X-Butler-Revision": str(item["revision"]),
             "X-Butler-Current-Revision": str(item["current_revision"]),
         },
+    )
+
+
+@router.post("/{identifier}/ocr-jobs")
+def ocr_job_submit(
+    identifier: UUID,
+    body: tasks.Expected,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Queue one isolated background OCR (spec 120, provisional number); default off."""
+    return execute(
+        db, request, lambda token, csrf: ocr_jobs.submit(db, token, csrf, identifier, body)
+    )
+
+
+@router.post("/{identifier}/ocr-jobs/status")
+def ocr_job_status(
+    identifier: UUID,
+    body: tasks.Scoped,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: ocr_jobs.status(db, token, csrf, identifier, body)
+    )
+
+
+@router.post("/{identifier}/ocr-jobs/retry")
+def ocr_job_retry(
+    identifier: UUID,
+    body: ocr_jobs.Retry,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(
+        db, request, lambda token, csrf: ocr_jobs.retry(db, token, csrf, identifier, body)
     )
 
 

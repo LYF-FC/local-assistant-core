@@ -237,6 +237,31 @@ group(
         ("POST", "/{identifier}/archive", swept("document-storage", "mutation:archive")),
         ("POST", "/{identifier}/archive/status", swept("document-storage", "read")),
         ("POST", "/{identifier}/extract", swept("document-storage", "mutation:extract")),
+        (
+            "POST",
+            "/{identifier}/ocr-jobs",
+            credited(
+                "spec 120 background OCR (default off): another signed-in user and a foreign scope get 403 or "
+                "404, and no job row is created in either case",
+                "test_ocr_jobs.py::test_another_owner_or_scope_cannot_use_the_jobs",
+            ),
+        ),
+        (
+            "POST",
+            "/{identifier}/ocr-jobs/status",
+            credited(
+                "spec 120 background OCR: the same refusals (another user, foreign scope) for the status read",
+                "test_ocr_jobs.py::test_another_owner_or_scope_cannot_use_the_jobs",
+            ),
+        ),
+        (
+            "POST",
+            "/{identifier}/ocr-jobs/retry",
+            credited(
+                "spec 120 background OCR: the same refusals (another user, foreign scope) for a retry",
+                "test_ocr_jobs.py::test_another_owner_or_scope_cannot_use_the_jobs",
+            ),
+        ),
     ],
 )
 group(
