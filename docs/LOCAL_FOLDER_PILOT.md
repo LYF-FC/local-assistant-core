@@ -187,6 +187,32 @@ as every other check, together with the digest and size of the stored bytes.
   identical file. Forgetting the source scrubs the stored consent digest and keeps the filed copy.
 - To switch the mode off, set it back to `pilot` (or empty) and restart the API and the folder worker.
 
+### Filing the unchanged original of a copy-restricted PDF (spec 119)
+
+A PDF that opens without a password but forbids copying is reported as `encrypted`: Butler extracts no text from it and
+cannot review it as an invoice. In the family-alpha mode its owner may still file its **unchanged original** with one
+explicit action, "File original" (`POST /api/v1/filing/request-original`). It needs migration
+`0055_filing_opaque_original` (the owner approved it for this branch; applying it to a database is a separate rollout step).
+
+- Only the status `encrypted` qualifies, only for an active, unreviewed document of the caller, only in the same marked
+  root. No text, page or metadata is read; nothing is converted, decrypted or changed, so the copy keeps every restriction.
+- The destination is derived, never typed: `invoices/originals/<document id>.pdf`. A different file at that name is a
+  collision and is never overwritten or adopted.
+- The consent is the same one-time envelope as above under another sealed purpose (`family-alpha-opaque-v1`,
+  `opaque-original`): owner, scope, document, exact revision, request revision, SHA-256, size, path and root, plus the
+  activation epoch. An invoice consent and an original consent never authorize each other.
+- A request that ended (`cancelled`, `failed`, `authority_expired`) is never revived by a restore, rollback or a new
+  activation; while authority is current the owner makes a **fresh** request (next request revision, at most three per
+  document revision). A request that is pending, unknown or filed is replayed, never duplicated.
+- Forgetting the document scrubs the request and keeps the filed copy. The migration's downgrade refuses while any such
+  request exists.
+- A disposable real-browser case exercises the whole action on a throwaway family stack with synthetic data only:
+  `bash scripts/original-filing-browser/run.sh --destination <new empty unsynced directory outside the repository>`. It
+  generates the synthetic restricted PDF, marks and activates the folder, presses the real "File original" button, lets the
+  real folder worker file it, compares the copy on the host, stops and starts the whole stack and checks the receipt again.
+  It needs Docker Desktop and cannot share a machine with the Spec 117 harness at the same moment. It is not a hosted-CI
+  step; its result is whatever its own output and run folder show.
+
 ### One dedicated family installation (spec 117): `BUTLER_ENV=family_alpha`
 
 Source engineering only; nothing here deploys, activates or accepts anything. Real filing for the one family installation
@@ -206,6 +232,25 @@ folder is closed (not advertised, no request taken, no claim or publication, the
 Staging and production stay refused: the API will not start under them. All other development/test-only features
 (calendar, reminders, notifications, routines, the generic worker, work adapters, the archive, restore commands) stay
 closed on `family_alpha`. The databases of this environment have no `butler_test` name rule: use a dedicated database.
+
+#### Local accounts on the family installation (spec 118)
+
+`app.manage` accepts `--environment family_alpha` (and still refuses staging and production). There is no public
+bootstrap, default password or invitation endpoint. Run it only in a terminal on the host, through the privileged
+migration container (the one that owns the `users` table, never `butler_runtime`):
+
+```bash
+compose run --rm migrate python -m app.manage --environment family_alpha --database <dedicated database> \
+  create-user --slug <operator> --display-name '<name>' --scope technical_admin
+compose run --rm migrate python -m app.manage --environment family_alpha --database <dedicated database> \
+  create-user --slug <owner> --display-name '<name>' --scope household_shared
+```
+
+The command asks for the password twice without echo and needs an interactive terminal (no password argument). It refuses
+unless `--database` equals the configured database name, the connection reaches that database and its role owns
+`public.users`. It accepts only the scopes `household_shared` and `technical_admin` on `create-user` and `grant-scope`.
+`set-password` (recovery; ends all of the user's sessions), `disable-user`, `enable-user`, `grant-scope` and `revoke-scope`
+work as in development and write the same `admin.*` audit events, now with environment `family_alpha`.
 
 ## Guarantees and limits
 
