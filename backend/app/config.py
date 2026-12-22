@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     filing_folder_mode: str = "pilot"
     filing_folder_label: str = ""
     pdf_socket_directory: Path | None = None
+    # Spec 120 (provisional number): isolated background OCR candidate; development and test only.
+    ocr_background_enabled: bool = False
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
@@ -94,6 +96,12 @@ class Settings(BaseSettings):
     invoice_draft_think: bool | None = None
     invoice_draft_keep_alive_seconds: int | None = None
     invoice_draft_deadline_seconds: int | None = None
+
+    @model_validator(mode="after")
+    def ocr_background_isolated(self):
+        if self.ocr_background_enabled and self.env not in {"development", "test"}:
+            raise ValueError("Background OCR is an isolated development or test candidate")
+        return self
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):

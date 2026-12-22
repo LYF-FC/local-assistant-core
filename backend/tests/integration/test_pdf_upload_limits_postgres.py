@@ -140,7 +140,7 @@ def test_large_original_goes_from_upload_to_folder_receipt_and_the_checks_hold(
     page_one = TEXT + "\nSynthetic large source " + uuid4().hex
     raw, pages = invoice_pdf(page_one, 3 * MIB)
     monkeypatch.setattr(pdf_ingestion, "exchange", parsed_as(pages))
-    assert version(ws) == "0055_filing_opaque_original"
+    assert version(ws) == "0056_background_ocr_jobs"
     assert OLD < len(raw) <= NEW
     # Upload on the restricted runtime role, through the real constraints and seal triggers.
     response = binary_upload(ws, raw)
@@ -226,7 +226,7 @@ def test_large_original_goes_from_upload_to_folder_receipt_and_the_checks_hold(
         )
     refused = alembic(ws, "downgrade", "0052_needs_choice_undo")
     assert refused.returncode != 0 and "Refusing to downgrade" in refused.stdout + refused.stderr
-    assert version(ws) == "0055_filing_opaque_original"
+    assert version(ws) == "0056_background_ocr_jobs"
     with ws.db.owner() as db:
         assert db.scalar(
             select(DocumentRecord.byte_size).where(DocumentRecord.id == row["id"])
@@ -242,7 +242,7 @@ def test_large_original_goes_from_upload_to_folder_receipt_and_the_checks_hold(
     assert forgotten.status_code == 200
     again = alembic(ws, "downgrade", "0052_needs_choice_undo")
     assert again.returncode != 0 and "Refusing to downgrade" in again.stdout + again.stderr
-    assert version(ws) == "0055_filing_opaque_original"
+    assert version(ws) == "0056_background_ocr_jobs"
 
 
 def test_small_rows_survive_the_round_trip_and_the_older_bounds_return(ws):
@@ -271,7 +271,7 @@ def test_small_rows_survive_the_round_trip_and_the_older_bounds_return(ws):
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     checked = alembic(ws, "check")
     assert checked.returncode == 0, checked.stdout + checked.stderr
-    assert version(ws) == "0055_filing_opaque_original"
+    assert version(ws) == "0056_background_ocr_jobs"
     with ws.db.owner() as db:
         kept = db.get(DocumentRecord, row["id"])
         assert kept.byte_size == len(small) and kept.sha256 == sha(small)

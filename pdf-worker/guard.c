@@ -18,8 +18,15 @@ static void rule(scmp_filter_ctx ctx, const char *name) {
     int call = seccomp_syscall_resolve_name(name);
     if (call >= 0 && seccomp_rule_add(ctx, SCMP_ACT_ALLOW, call, 0)) _exit(125);
 }
+/* "render1" .. "render12": the page number as fixed text, or NULL. Never builds an argument from input. */
+static const char *render_page(const char *mode) {
+    static const char *pages[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
+    if (strncmp(mode, "render", 6)) return NULL;
+    for (size_t i = 0; i < sizeof(pages)/sizeof(pages[0]); i++) if (!strcmp(mode + 6, pages[i])) return pages[i];
+    return NULL;
+}
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1], "render2") && strcmp(argv[1], "render1") && strcmp(argv[1], "ocr") && strcmp(argv[1], "info") && strcmp(argv[1], "text") && strcmp(argv[1], "version") && strcmp(argv[1], "probe") && strcmp(argv[1], "probe_cpu") && strcmp(argv[1], "probe_memory") && strcmp(argv[1], "probe_output"))) return 125;
+    if (argc != 2 || (!render_page(argv[1]) && strcmp(argv[1], "ocr") && strcmp(argv[1], "info") && strcmp(argv[1], "text") && strcmp(argv[1], "version") && strcmp(argv[1], "probe") && strcmp(argv[1], "probe_cpu") && strcmp(argv[1], "probe_memory") && strcmp(argv[1], "probe_output"))) return 125;
     limit(RLIMIT_CPU, 3);
     limit(RLIMIT_AS, 256UL * 1024 * 1024);
     limit(RLIMIT_FSIZE, 0);
@@ -77,8 +84,8 @@ int main(int argc, char **argv) {
         puts("confined");
         return 0;
     }
-    if (!strcmp(argv[1], "render1") || !strcmp(argv[1], "render2")) {
-        char *page = !strcmp(argv[1], "render1") ? "1" : "2";
+    if (render_page(argv[1])) {
+        char *page = (char *)render_page(argv[1]);
         char *args[] = {"/usr/bin/pdftoppm", "-f", page, "-l", page, "-singlefile", "-gray", "-scale-to", "1600", "-", NULL};
         execv(args[0], args);
     } else if (!strcmp(argv[1], "ocr")) {

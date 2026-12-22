@@ -25,6 +25,11 @@ MAX_TEXT = 32000
 MAX_OUTPUT = 131072
 MAX_RESPONSE = 262144
 MAX_PAGES = 12
+# Repeat backend/app/upload_limits.py (OCR_SYNC_PAGES, OCR_BACKGROUND_PAGES, OCR_BACKGROUND_SECONDS); a test compares them.
+OCR_SYNC_PAGES = 2
+OCR_SYNC_SECONDS = 18
+OCR_BACKGROUND_PAGES = 12
+OCR_BACKGROUND_SECONDS = 120
 
 
 class BoundedFailure(Exception):
@@ -93,7 +98,9 @@ def command(mode, original=b"", output_limit=MAX_OUTPUT, *, deadline=None):
         )
 
 
-def extract(original, version, *, ocr=False):
+def extract(
+    original, version, *, ocr=False, ocr_pages=OCR_SYNC_PAGES, ocr_seconds=OCR_SYNC_SECONDS
+):
     result = {
         "schema_version": 1,
         "source_sha256": hashlib.sha256(original).hexdigest(),
@@ -107,7 +114,7 @@ def extract(original, version, *, ocr=False):
     }
     if not 1 <= len(original) <= MAX_INPUT or not original.startswith(b"%PDF-"):
         return result
-    deadline = time.monotonic() + 18 if ocr else None
+    deadline = time.monotonic() + ocr_seconds if ocr else None
     try:
         code, info, error = command("info", original, 8192, deadline=deadline)
         if code != 0:
@@ -131,7 +138,7 @@ def extract(original, version, *, ocr=False):
             result["status"] = "encrypted"
             return result
         if ocr:
-            if pages > 2:
+            if pages > ocr_pages:
                 result["status"] = "resource_limit"
                 return result
             parts = []
@@ -213,8 +220,19 @@ class Handler(socketserver.BaseRequestHandler):
             if not 1 <= size <= MAX_INPUT + 4:
                 return
             original = receive(self.request, size)
-            ocr = original.startswith(b"OCR1")
-            result = extract(original[4:] if ocr else original, self.server.parser_version, ocr=ocr)
+            ocr = original.startswith((b"OCR1", b"OCR2"))
+            # OCR2 (spec 120) is the isolated background mode; OCR1 and plain text requests behave as before.
+            long = original.startswith(b"OCR2")
+            result = extract(
+                original[4:] if ocr else original,
+                self.server.parser_version,
+                ocr=ocr,
+                **(
+                    {"ocr_pages": OCR_BACKGROUND_PAGES, "ocr_seconds": OCR_BACKGROUND_SECONDS}
+                    if long
+                    else {}
+                ),
+            )
             payload = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
             if len(payload) <= MAX_RESPONSE:
                 self.request.sendall(struct.pack("!I", len(payload)) + payload)
