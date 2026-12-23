@@ -43,3 +43,9 @@
 - 5.13 Fix: scoped 512 KiB file / 1 MiB two-route proxy bound, consistent in `care_docx`, `care_types`, `Caddyfile`, `care-api.ts`; 413 message in the client.
 - 5.14 Tests: over-200 KiB compressed fixture, cap and expansion, authenticated route checks, bounds cross-check, frontend, browser (written, in the existing care-import spec already run by `scripts/test-containers.sh`).
 - 5.15 `make check` where it can run; record in convergence.md; PostgreSQL and browser runs are A5's.
+
+## Fix slice 3: recorded mobile preview failures
+
+- 5.16 Preview wrapper becomes a named `section` (region); browser spec unchanged.
+- 5.17 Static vitest check `care-import-regions.test.ts`.
+- 5.18 `make check` where it can run; convergence.md records what was and was not run; the isolated browser re-run and PostgreSQL belong to A1/A5.

@@ -93,7 +93,7 @@ export default function CareImport({ journalId, csrf, timezone, onDone, onFailur
   return <section aria-label="Import a note" className="care-import"><h3>Import a note</h3>
     <p className="hint">Choose a Word (.docx) note. Review it here before anything is saved. The file itself is not kept; each saved entry keeps its original line.</p>
     <label>Note file<input ref={input} aria-label="Note file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e => void choose(e)} /></label>
-    {preview && <div aria-label="Import preview">
+    {preview && <section aria-label="Import preview">
       <p role="status">{preview.counts.new + preview.counts.possible_duplicate + preview.counts.review} to review · {preview.counts.already_imported} already imported{preview.counts.not_in_file ? ` · ${preview.counts.not_in_file} saved earlier and not in this note (kept)` : ""}</p>
       <ul className="memory-list">{shown.map(row => <li key={row.item.ref}>
         <label><input type="checkbox" aria-label={`Import line ${row.item.paragraph}`} checked={row.include} onChange={e => patch(row.item.ref, { include: e.target.checked })} /> <strong>{row.item.type ? title(row.item.type) : "Needs your choice"}</strong> · {row.item.date ?? "date to choose"}{row.item.time ? ` ${row.item.time}` : ""}{describeValues(row.item.values) && ` · ${describeValues(row.item.values)}`}</label>
@@ -115,8 +115,8 @@ export default function CareImport({ journalId, csrf, timezone, onDone, onFailur
       <button type="button" disabled={busy || count === 0} onClick={() => void confirm()}>Import selected{count ? ` (${count})` : ""}</button>
       <button type="button" disabled={busy} onClick={reset}>Cancel</button>
       <p className="hint">Times use {timezone}. Lines you leave unchecked are not saved and stay only in your file.</p>
-    </div>}
-    {message && <p role="status">{message}</p>}
+    </section>}
+    {message &&<p role="status">{message}</p>}
   </section>;
 }
 

@@ -74,3 +74,7 @@ Residual design risks: the any-actor duplicate window is noisy for dense notes (
 4. **Tests.** A fixture that is an actual deflate-compressed archive over 200 KiB (a seeded pseudo-random image part); route tests through the real app and login for preview, confirm, repeat, just over the cap and far over it, and for unauthenticated, foreign-origin and non-member callers with the large body; a test that reads the Caddyfile and the client source and checks the three bounds against each other; frontend unit tests for the bounds and 413; the browser test gains the over-200 KiB flow through the real proxy and 413 on both routes and on another route.
 
 Not changed: archive schema, grants, migration, any real file, any deployment.
+
+### Fix plan 3: the import preview as a named region
+
+Change the preview wrapper in `frontend/src/CareImport.tsx` from `div aria-label` to `section aria-label="Import preview"`; no stylesheet rule targets that wrapper by element. Add `frontend/src/care-import-regions.test.ts`, a static check that the component uses the section and that the browser spec still selects the region by its exact name. `frontend/e2e/care-import.spec.ts` stays as it is. The recorded browser suite is re-run in the isolated harness by A1/A5; this worktree cannot start it.

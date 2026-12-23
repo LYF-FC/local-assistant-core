@@ -135,3 +135,29 @@ Run here under CPython 3.12.16 unless said otherwise:
 - Q16: whether 512 KiB / 1 MiB is the right size and a dedicated proxy handle the right design, against the stored-source alternative. Awaits owner review; the proxy file is changed but nothing is deployed.
 - Q9–Q15 and the storage proposal: unchanged and still open.
 - A choice list with many long duplicate decisions can exceed the client's 1,000,000-character budget before 600 choices; the screen then asks the parent to import fewer lines.
+
+## Fix slice 3: recorded mobile preview failures (tasks 5.16–5.18)
+
+The spec clarification, plan and tasks were written in the same session as the one-line code change. The brief came from the coordinator under standing delegation (the "slice brief"); the owner has not answered the open questions above.
+
+### Implemented
+
+| Item | Result |
+|---|---|
+| Preview landmark | `frontend/src/CareImport.tsx`: the preview wrapper changed from `div aria-label="Import preview"` to `section aria-label="Import preview"`, so it is exposed as a region. Cause of the two recorded failures at d2fab60b (1 passed, 2 failed): both waited on `getByRole("region", { name: "Import preview", exact: true })`, which a bare labelled `div` does not match. The spec file is unchanged and no selector was loosened. No other bare labelled `div` without a role exists in `frontend/src`. |
+| Static check | `frontend/src/care-import-regions.test.ts`: the component contains the section exactly once and closes it, no `div` with that label remains, and the browser spec still selects the region by exact name. |
+
+### Tested, at which level
+
+- Frontend: `npm test` in `frontend/` (all vitest files, including the new one) and `npm run typecheck`. The new test reads source text; it does not render the component, so it shows the markup but not the accessibility tree.
+- `make check`: see the handoff for the result of this run.
+
+### Not run
+
+- The browser suite. A real browser, the container stack and A1's isolated harness are not available in this worktree, so the fix is not shown to make the two failed tests pass. The recorded run stopped each failing test at its first preview check (care-import.spec.ts line 100), so every step after it (answers, import, repeat, duplicate resolution, history, the 413 checks and the 200 KiB flow) has never been observed in a browser at all; further failures there are possible. The care phase of `scripts/test-containers.sh` already runs `care-import.spec.ts`, so no new switch-on was needed.
+- PostgreSQL: no case added or run.
+
+### Open
+
+- The browser re-run on the corrected head by A1/A5 is required before any claim that the import browser tests pass.
+- Q9–Q16 and the storage proposal are unchanged and still open.
