@@ -19,6 +19,7 @@ dependencies = [
   "tzdata>=2026.6,<2027",
   "python-dateutil>=2.9.0.post0,<5",
   "authlib>=1.6,<2",
+  "joserfc>=1.8,<2",
 ]
 
 [project.optional-dependencies]
