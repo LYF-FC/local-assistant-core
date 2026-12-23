@@ -7,9 +7,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app import care_import, identity
 from app import care_journal as care
 from app import care_types as t
-from app import identity
 from app.auth_routes import get_db, run
 
 router = APIRouter(prefix="/api/v1/care", tags=["childcare journal"])
@@ -77,3 +77,17 @@ def correct(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: care.correct(db, token, csrf, entry_id, body))
+
+
+@router.post("/import/preview")
+def import_preview(
+    body: t.ImportPreviewRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_import.preview(db, token, csrf, body))
+
+
+@router.post("/import/confirm")
+def import_confirm(
+    body: t.ImportConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_import.confirm(db, token, csrf, body))

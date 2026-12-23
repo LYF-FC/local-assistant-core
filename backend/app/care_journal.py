@@ -179,6 +179,17 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
     ]
 
 
+def public_provenance(value) -> dict | None:
+    """The part of an import provenance record a parent sees: where in the note, never the line key."""
+    if not isinstance(value, dict) or value.get("kind") != "note_import":
+        return None
+    return {
+        "kind": "note_import",
+        "paragraph": value.get("paragraph"),
+        "reading": value.get("reading"),
+    }
+
+
 def load_pair(db, journal_id, entry_id):
     row = db.execute(pairs(journal_id).where(CareEntry.entry_id == entry_id)).first()
     return None if row is None else (row[0], row[1])
@@ -188,21 +199,28 @@ def one_view(db, journal_id, pair) -> dict:
     return entry_views(db, journal_id, [pair])[0]
 
 
-def snapshot_of(entry_type: str, values: dict, note) -> dict:
+def snapshot_of(entry_type: str, values: dict, note, provenance: dict | None = None) -> dict:
     snapshot = {"type": entry_type, "values": values}
     if note is not None:
         snapshot["note"] = note
+    if provenance is not None:
+        snapshot["provenance"] = provenance
     return snapshot
 
 
 # --- duplicates -------------------------------------------------------------------------------
 
 
-def find_candidate(db, journal_id, user_id, entry_type: str, resolved: t.Resolved):
-    """Best likely duplicate: another parent's entry of the same type close in time (open question Q1)."""
-    base = pairs(journal_id).where(
-        CareEntry.entry_type == entry_type, CareEntry.actor_id != user_id
-    )
+def find_candidate(
+    db, journal_id, user_id, entry_type: str, resolved: t.Resolved, *, any_actor: bool = False
+):
+    """Best likely duplicate: another parent's entry of the same type close in time (open question Q1).
+
+    A note import (open question Q11) also considers the importing parent's own entries.
+    """
+    base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
+    if not any_actor:
+        base = base.where(CareEntry.actor_id != user_id)
     if resolved.precision == "exact" and resolved.at is not None:
         window = timedelta(minutes=t.MERGE_WINDOW_MINUTES)
         rows = db.execute(
@@ -456,6 +474,23 @@ def receipt_payload(db, receipt: CareConfirmationReceipt, *, replayed: bool) -> 
     }
 
 
+def replay(db, session, user, journal_id, key: str, digest: str, now):
+    """The stored receipt for a retry, a 409 when the key was used for another payload, else ``None``."""
+    receipt = db.get(CareConfirmationReceipt, (journal_id, user.id, key), populate_existing=True)
+    if receipt is None:
+        return None
+    if not hmac.compare_digest(receipt.payload_digest, digest):
+        return identity.Result(
+            409,
+            {
+                "detail": "This submission key was already used for a different request",
+                "code": "submission_key_payload_changed",
+            },
+        )
+    session.last_seen_at = now
+    return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+
+
 def confirm(db, token, csrf, body: t.ConfirmRequest):
     current = authority(db, token, csrf, body.journal_id, write=True)
     if isinstance(current, identity.Result):
@@ -463,24 +498,36 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     user, session = current
     now = identity.now_utc()
     digest = t.payload_digest(body.journal_id, [item.canonical() for item in body.items])
-    receipt = db.get(
-        CareConfirmationReceipt,
-        (body.journal_id, user.id, body.submission_key),
-        populate_existing=True,
+    stored = replay(db, session, user, body.journal_id, body.submission_key, digest, now)
+    if stored is not None:
+        return stored
+    return apply_items(
+        db, user, session, body.journal_id, body.submission_key, digest, body.items, now
     )
-    if receipt is not None:
-        if not hmac.compare_digest(receipt.payload_digest, digest):
-            return identity.Result(
-                409,
-                {
-                    "detail": "This submission key was already used for a different request",
-                    "code": "submission_key_payload_changed",
-                },
-            )
-        session.last_seen_at = now
-        return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+
+
+def apply_items(
+    db,
+    user,
+    session,
+    journal_id,
+    key: str,
+    digest: str,
+    items: list[t.ConfirmItem],
+    now,
+    *,
+    provenance: list[dict | None] | None = None,
+    any_actor: bool = False,
+    event: str = "care.entries_confirmed",
+    extra: dict | None = None,
+):
+    """Judge every item against committed entries and write all of them, a receipt and one audit row.
+
+    Call with the journal lock held and access already proved. ``provenance`` lines up with ``items``.
+    """
+    provenance = provenance or [None] * len(items)
     plans, problems, merging = [], [], set()
-    for index, item in enumerate(body.items):
+    for index, item in enumerate(items):
         resolved = t.resolve_occurrence(item.occurrence, now)
         if t.future_problem(item.type, resolved, now):
             return identity.Result(
@@ -491,10 +538,12 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     "index": index,
                 },
             )
-        candidate = find_candidate(db, body.journal_id, user.id, item.type, resolved)
+        candidate = find_candidate(
+            db, journal_id, user.id, item.type, resolved, any_actor=any_actor
+        )
         problem, plan = judge(item, resolved, candidate)
         if problem:
-            problems.append(problem_view(db, body.journal_id, index, item, problem))
+            problems.append(problem_view(db, journal_id, index, item, problem))
             continue
         if plan["kind"] == "merge":
             target = plan["candidate"][0].entry_id
@@ -507,7 +556,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     },
                 )
             merging.add(target)
-        plans.append((item, resolved, plan))
+        plans.append((item, resolved, plan, provenance[index]))
     if problems:
         return identity.Result(
             409,
@@ -518,12 +567,12 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             },
         )
     entry_ids, merged_ids = [], []
-    for item, resolved, plan in plans:
+    for item, resolved, plan, proof in plans:
         if plan["kind"] == "new":
             entry_id = uuid.uuid4()
             db.add(
                 CareEntry(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     entry_type=item.type,
                     occurrence_precision=resolved.precision,
@@ -537,7 +586,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             db.flush()
             db.add(
                 CareEntryRevision(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     revision=1,
                     actor_id=user.id,
@@ -547,7 +596,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     occurred_at=resolved.at,
                     occurred_on=resolved.on,
                     occurrence_source=resolved.source,
-                    snapshot=snapshot_of(item.type, item.values, item.note),
+                    snapshot=snapshot_of(item.type, item.values, item.note, proof),
                 )
             )
         else:
@@ -557,7 +606,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             entry_id = head.entry_id
             db.add(
                 CareEntryRevision(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     revision=rev.revision + 1,
                     actor_id=user.id,
@@ -567,7 +616,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     occurred_at=kept.at,
                     occurred_on=kept.on,
                     occurrence_source=kept.source,
-                    snapshot=snapshot_of(head.entry_type, values, note),
+                    snapshot=snapshot_of(head.entry_type, values, note, proof),
                 )
             )
             db.flush()
@@ -576,9 +625,9 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
         db.flush()
         entry_ids.append(entry_id)
     receipt = CareConfirmationReceipt(
-        journal_id=body.journal_id,
+        journal_id=journal_id,
         parent_id=user.id,
-        submission_key=body.submission_key,
+        submission_key=key,
         payload_digest=digest,
         entry_ids=[str(e) for e in entry_ids],
         confirmed_at=now,
@@ -589,10 +638,11 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     audit(
         db,
         user,
-        "care.entries_confirmed",
-        body.journal_id,
+        event,
+        journal_id,
         entities=entry_ids,
         merged=len(merged_ids),
+        **(extra or {}),
     )
     return identity.Result(201, receipt_payload(db, receipt, replayed=False))
 
@@ -643,6 +693,7 @@ def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
                     "occurrence": occurrence_view(r),
                     "values": r.snapshot.get("values", {}),
                     "note": r.snapshot.get("note"),
+                    "provenance": public_provenance(r.snapshot.get("provenance")),
                 }
                 for r in revisions
             ],

@@ -554,6 +554,24 @@ group(
                 "test_care_journal.py::test_corrections_append_history_merge_only_supplied_fields_and_guard_the_revision",
             ),
         ),
+        (
+            "POST",
+            "/import/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_only_active_members_with_the_parent_scope_can_import",
+            ),
+        ),
+        (
+            "POST",
+            "/import/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_revocation_denies_an_existing_session_before_and_after_a_preview",
+            ),
+        ),
     ],
 )
 group(

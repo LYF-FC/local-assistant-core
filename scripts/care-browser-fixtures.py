@@ -61,9 +61,20 @@ with SessionLocal.begin() as db:
             f"{row.metadata_json} {row.before_json} {row.after_json}"
             for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("care.%")))
         )
-        for marker in ("browser-care-note-marker", "She looked at the snow"):
+        for marker in ("browser-care-note-marker", "She looked at the snow", "carrot", "08:30 bottle", "line_key"):
             if marker in audit:
                 raise RuntimeError("Journal content reached the audit trail")
+        # The note import test (care-import.spec.ts) ran after the typed test: four lines, one appended line
+        # and one merged edit carry import provenance, and the confirmation was audited.
+        imported = sum(
+            1
+            for snapshot in db.scalars(select(CareEntryRevision.snapshot))
+            if isinstance(snapshot.get("provenance"), dict) and snapshot["provenance"].get("kind") == "note_import"
+        )
+        if imported < 6:
+            raise RuntimeError(f"Expected at least 6 imported revisions, found {imported}")
+        if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.import_confirmed")):
+            raise RuntimeError("The note import was not audited")
         if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.access_denied")):
             raise RuntimeError("Denied access was not audited")
         for slug in ("browser-care-household", "browser-care-admin", "browser-care-outsider"):

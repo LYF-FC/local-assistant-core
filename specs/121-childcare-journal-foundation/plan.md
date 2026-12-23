@@ -34,3 +34,34 @@ Test levels and what each can prove:
 5. Browser test in Chromium over the real stack.
 
 Residual design risks for review: Q3 (scope-revocation race), Q4 (occurrence columns on revisions), PL/pgSQL trigger text that only PostgreSQL can verify, and the re-threading of the revision onto 0056, which was done by hand and still needs the PostgreSQL round trip.
+
+## Implementation plan for the note import slice (Spec 121 task 5, first part)
+
+No migration, no table, no grant and no new dependency. Everything is application code over the five reviewed tables. The source-preservation question is a proposal only ([import-storage-proposal.md](import-storage-proposal.md)).
+
+| Unit | Responsibility |
+|---|---|
+| `app/care_docx.py` | Pure: bounded, hardened `.docx` bytes → list of paragraph strings, with closed error codes. |
+| `app/care_note.py` | Pure: paragraphs → dated lines. Date headings (clear, ambiguous, unreadable), time prefix, the local proposer for type and values, line keys, review kinds. |
+| `app/care_types.py` (addition) | Request models for preview and confirm (base64 content, choices). |
+| `app/care_journal.py` (refactor; typed capture behaviour unchanged) | Split `confirm` into a replay check and an apply step that takes optional per-item provenance and an any-actor duplicate search; `snapshot_of` accepts provenance; history shows it. |
+| `app/care_import.py` | Service: authority, parse, already-imported lookup, classification, preview, confirm (re-parse inside the lock, validate choices, build items, apply). |
+| `app/care_routes.py` | `/import/preview`, `/import/confirm`. |
+| `tests/mvp_leakage_inventory.py` | Classify the two new routes (credited to the care access test). |
+| `frontend/src/care-api.ts`, `CarePanel.tsx`, `styles.css` | Validated client for the two routes; an "Import a note" section on the journal Home with file choice, preview, per-line answers and one confirm. |
+| `frontend/e2e/care-import.spec.ts`, `scripts/test-containers.sh` | Browser test on a phone viewport with a synthetic DOCX built in the test; wired into the existing care phase so hosted CI runs it. |
+| `tests/integration/test_care_import_postgres.py` | PostgreSQL cases in fresh `ws` databases (receipts and revisions can never be deleted). |
+
+Order: these documents; pure modules and unit tests; refactor and service with SQLite route tests; routes and inventory; frontend client, panel and tests; browser spec and CI wiring; PostgreSQL tests written; `make check`; convergence.
+
+Design decisions:
+
+- **Stateless preview, authoritative confirm.** Nothing from the preview is stored or trusted. Confirm re-parses the file in the transaction after the journal lock and builds the confirmation items itself; the client chooses lines and answers questions only.
+- **Reuse, not a second write path.** Imported entries go through the same apply step as typed confirmation: same locking, receipt, duplicate decision, conflict review, audit and revision rules.
+- **Already-imported lookup** reads the revision snapshots of the journal for the provenance line key (works on SQLite and PostgreSQL). It is a scan; acceptable for a two-parent journal, noted as a residual risk.
+- **XML safety.** Reject any `<!DOCTYPE` or `<!ENTITY` before parsing, read at most the cap, parse with the standard library, refuse encrypted members.
+- **Original not kept**, stated in the UI; see clarification 1.
+
+Test levels: (1) unit tests of the zip and XML bounds and hostile inputs, the date and line rules, key stability; (2) SQLite route tests through the real app and real login: access matrix, replay, overlap, reorder, edit, removal, ambiguous date, existing food history, negative visibility, no reminder rows; (3) PostgreSQL integration (written, not run here); (4) frontend unit tests, type-check, build; (5) Chromium browser test on a phone viewport (written and wired, not run here).
+
+Residual design risks: the any-actor duplicate window is noisy for dense notes (Q11); the real note's shape is unknown (Q12); the lookup scan; the revision `source` wording (clarification 2).

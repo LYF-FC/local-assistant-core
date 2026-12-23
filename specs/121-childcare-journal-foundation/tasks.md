@@ -25,3 +25,17 @@
 - 3.13 Browser fixture, spec and CI wiring.
 - 3.14 `make check`, fixes, convergence.
 - 3.15 Reconcile after β: merge main `423f0ec` (0056), rename the revision to `0057_care_journal` on `0056_background_ocr_jobs`, update every pinned head, record in convergence.md.
+
+## Task 5 broken down (note import, first part); results are recorded in convergence.md
+
+- 5.1 Spec (slice brief, clarifications, open questions), plan, tasks, checklist and storage proposal written before code, then cross-checked.
+- 5.2 `care_docx.py` with unit tests including hostile archives.
+- 5.3 `care_note.py` with unit tests for dates, times, keys and review kinds.
+- 5.4 Refactor `care_journal.confirm` into replay check plus apply step; provenance in snapshots and history; existing typed tests unchanged and green.
+- 5.5 `care_import.py` service and routes; leakage inventory entries.
+- 5.6 SQLite route tests: access matrix, preview writes nothing, import, replay, appended, reordered, edited and removed lines, ambiguous date, existing food history, unrelated lines, hostile and empty files, no reminder or task rows, audit content.
+- 5.7 Frontend client, journal Home section, styles, vitest.
+- 5.8 Browser spec and CI wiring in the existing care phase.
+- 5.9 PostgreSQL integration tests in fresh databases (written for the A5 step).
+- 5.10 `make check`, fixes, convergence.
+- 5.11 Owner decisions Q9–Q15 and the source-storage proposal (no implementation).

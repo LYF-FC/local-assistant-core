@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, shiftDay, submissionKey, zonedInstant } from "./care-api";
+import CareImport from "./CareImport";
 import type { ConfirmItem, Conflict, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
@@ -158,6 +159,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
         <button type="submit" disabled={busy || !text.trim()}>Review entries</button></div>
     </form>
+    <CareImport key={journalId} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
     {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
         {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>
@@ -202,6 +204,6 @@ function Correction({ entry, timezone, busy, history, onCorrect, onHistory, onCl
       <label>Note<input aria-label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
       <button type="submit">Save correction</button></fieldset></form>
     <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
-    {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {describeValues(r.values) || "no details"}</li>)}</ul></section>}
+    {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {describeValues(r.values) || "no details"}{r.imported_paragraph !== null && ` · imported from note, line ${r.imported_paragraph}`}</li>)}</ul></section>}
   </article>;
 }

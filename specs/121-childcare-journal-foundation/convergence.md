@@ -56,3 +56,45 @@ Regressions this slice caused and fixed: `tests/test_calendar_schema.py::test_mi
 Merged main `423f0ec5e4a498d6c11c9b73911c63f605a3326a` (contains migration 0056, PR #167) into this branch. Nine files conflicted; all were head pins except `app/models.py`, where both sides appended models (`OcrJob` and the five `care_*` models) and both were kept. The revision file was renamed to `0057_care_journal.py` with `down_revision = "0056_background_ocr_jobs"`; the schema, grants (`app/runtime_role.py`), parent-only access and the existing β settings, seals and guards are unchanged. The head pins now name `0057_care_journal` in `tests/test_calendar_schema.py`, `test_filing_alpha_postgres.py`, `test_filing_original_postgres.py`, `test_recovery_staging_postgres.py`, `test_needs_candidate_states_postgres.py`, `test_pdf_upload_limits_postgres.py`, `test_ocr_jobs_postgres.py`, `test_care_journal_postgres.py` (whose downgrade target is now 0056), `test_care_types.py`, `scripts/test-db-restore.sh` and `scripts/original-filing-browser/run.sh`.
 
 Tested at which level: see the handoff for the commands run. PostgreSQL and browser tests were not run here; the round trip 0056 ↔ 0057 is unverified until A5.
+
+## Note import, first part (task 5, slice brief 2)
+
+Written spec-first: [spec.md](spec.md) (slice brief 2, clarifications, open questions Q9–Q16), plan, tasks, checklist and [import-storage-proposal.md](import-storage-proposal.md), then checked against the code below. The brief was released by standing delegation; no schema, grant, real note or activation was approved by it.
+
+### Implemented (synthetic `.docx` only)
+
+| Task | Result |
+|---|---|
+| 5.2 reader | `app/care_docx.py`: stdlib only, size/member/expanded-size/paragraph bounds, DOCTYPE and entity refusal, encrypted member refusal, only `word/document.xml`. |
+| 5.3 parser | `app/care_note.py`: date headings (clear, day/month ambiguous, unreadable), time prefix, local proposer for type and typed values (foods kept), stable line keys, review kinds. |
+| 5.4 refactor | `care_journal.confirm` split into `replay` and `apply_items`; optional provenance in the snapshot, optional any-actor duplicate search, import audit event. Typed capture behaviour unchanged (existing care tests pass). |
+| 5.5 service and routes | `app/care_import.py`, `/api/v1/care/import/preview` and `/import/confirm`; leakage inventory entries. Confirm re-parses the file inside the journal lock and accepts only choices naming its lines. |
+| 5.7 frontend | `care-api.ts` client and validators, `CareImport.tsx` on the journal Home, history shows "imported from note, line N". |
+| 5.8 browser | `frontend/e2e/care-import.spec.ts`, assertions added to `scripts/care-browser-fixtures.py`, and a second run in the existing care phase of `scripts/test-containers.sh` so hosted CI runs it. |
+| 5.9 PostgreSQL | `tests/integration/test_care_import_postgres.py` (9 tests, fresh databases). |
+
+No migration, table, column, grant or dependency was added.
+
+### Deliberately not implemented, awaiting owner decisions
+
+- **Immutable original source.** Not kept: nothing in the five reviewed tables can hold it. The exact proposal (table, CHECK change, one SELECT/INSERT grant, seven negative tests) is in [import-storage-proposal.md](import-storage-proposal.md) and awaits owner approval. The screen says the file is not kept.
+- **Request size (Q16).** The proxy bounds ordinary API bodies at 64 KB, so the screen allows files up to 40 KiB; the proxy was not changed.
+- Q9–Q15 (latest-entry effect, duplicate window, real note shape, parent-only lines, caps, food history) stay open with the provisional choices in spec.md. The real note shape is unknown; the format is an assumption.
+
+### Tested, at which level
+
+- Unit: `tests/test_care_docx.py` (13: order, tables, not-zip, missing part, DTD/entity, entity bomb, oversize and inflated, encrypted, too many members/paragraphs) and `tests/test_care_note.py` (27: date layouts, ambiguity, unreadable dates, times, review kinds, key stability under reorder/append/layout change, repeats, future).
+- SQLite routes through the real app and login, `tests/test_care_import.py` (33): preview writes nothing and audits counts only; import with provenance; replay under the same key and a new key; changed payload under a used key; appended, reordered, trimmed and re-laid-out snapshots; edited line asks (decision required, conflict review, stale, different); existing typed food entry kept without silent overwrite; historical medicine creates no reminder or task rows; ambiguous date, unrecognised line, repeated line need explicit choices; blocked lines refused; choice tampering; hostile files; household/administrator/other-journal/scope-only identities, missing CSRF, foreign origin, revocation; audit and other-journal visibility.
+- Frontend: client validators and requests (`care-api.test.ts`), type-check, whole `npm test`.
+- Existing care, leakage-inventory and portability tests still pass.
+
+### Not run
+
+- Every PostgreSQL case, including `test_care_import_postgres.py`: real triggers on imported rows, runtime grants, revocation-first ordering, simultaneous imports, lock timeout, downgrade refusal. Written, never executed.
+- The browser test and its recording. Written and wired, never executed; it was also not type-checked (the e2e folder is outside `tsc -b`), so selectors may need adjusting on first run.
+- Restore rehearsal for imported entries.
+- A full `make check`: see the handoff; the backend step with coverage did not finish here.
+
+### What remains
+
+A4 review of the refactor, parser and hostile-input handling; A5 PostgreSQL and browser runs; owner decisions Q9–Q16 and on the storage proposal; the A6 records.
