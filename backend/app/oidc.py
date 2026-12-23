@@ -6,6 +6,7 @@ channel is the project's own ``httpx`` (HTTPS only, no redirects, bounded). Auth
 fixed reason code; nothing the provider sent is put into a message.
 """
 
+import ssl
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit
 
@@ -36,8 +37,15 @@ class ProviderError(Exception):
 
 def new_client() -> httpx.Client:
     """The back-channel client. Tests replace this factory with a mock transport."""
+    verify: ssl.SSLContext | bool = True
+    if settings.oidc_ca_file:
+        # Development and test only (checked in config): trust exactly this authority, nothing else.
+        try:
+            verify = ssl.create_default_context(cafile=settings.oidc_ca_file)
+        except (OSError, ssl.SSLError):
+            raise ProviderError("provider_unavailable") from None
     return httpx.Client(
-        timeout=TIMEOUT_SECONDS, follow_redirects=False, verify=True, trust_env=False
+        timeout=TIMEOUT_SECONDS, follow_redirects=False, verify=verify, trust_env=False
     )
 
 

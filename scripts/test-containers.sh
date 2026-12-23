@@ -20,6 +20,7 @@ export BUTLER_SPEECH_ENABLED=false
 compose() { docker compose -f infra/core/compose.yml "$@"; }
 pdf_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml "$@"; }
 ocr_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml -f infra/core/ocr-background.override.yml --profile ocr-candidate "$@"; }
+oidc_compose() { docker compose -f infra/core/compose.yml -f infra/core/oidc-fake-provider.override.yml "$@"; }
 answers_compose() { docker compose -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml "$@"; }
 archive_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml "$@"; }
 synthetic_compose() { docker compose -f infra/core/compose.yml -f infra/core/work-synthetic.override.yml "$@"; }
@@ -29,6 +30,7 @@ cleanup() {
   set +e
   if [[ "$status" != 0 ]]; then compose logs --no-color --tail 80; fi
   answers_compose down --volumes --remove-orphans
+  oidc_compose down --volumes --remove-orphans
   ocr_compose down --volumes --remove-orphans
   pdf_compose down --volumes --remove-orphans
   archive_compose down --volumes --remove-orphans
@@ -50,6 +52,10 @@ STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/a
 # Export only the public CA; never export the volume or a private key.
 compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
 curl --fail --silent --cacert "$BUTLER_CI_CA_FILE" "$BUTLER_E2E_ORIGIN/api/v1/health"
+# Spec 122 (provisional number): OIDC sign-in is off by default, so every route answers 404.
+for OIDC_PATH in status login callback browser enroll; do
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$BUTLER_CI_CA_FILE" "$BUTLER_E2E_ORIGIN/api/v1/auth/oidc/$OIDC_PATH")" == 404 ]]
+done
 # The TLS CA is deliberately not trusted by the system curl store.
 if curl --fail --silent "$BUTLER_E2E_ORIGIN/api/v1/health" >/dev/null 2>&1; then
   echo 'Unexpected global trust of synthetic CA' >&2; exit 1
@@ -148,6 +154,18 @@ PYPDFPARENT
   python3 scripts/ocr-candidate-evidence.py wait --origin "$BUTLER_E2E_ORIGIN" --document "$BUTLER_OCR_DOCUMENT" --timeout 240
   BUTLER_OCR_BACKGROUND_BROWSER_TESTS=1 BUTLER_OCR_BROWSER_CASES="$BUTLER_CI_CA_DIR/ocr-cases.json" bash scripts/test-ci-browser.sh ocr-background.spec.ts
   ocr_compose down --volumes --remove-orphans
+  # Spec 122 (provisional number): OIDC sign-in with a fake provider behind its own throwaway TLS authority. The API is
+  # started with the feature on and trusts only that authority; the browser imports its public certificate separately.
+  oidc_compose up --build -d --wait --wait-timeout 240
+  oidc_compose run --rm -T migrate python - seed < scripts/oidc-browser-fixtures.py
+  oidc_compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  BUTLER_OIDC_PROVIDER_CA="$BUTLER_CI_CA_DIR/oidc-provider.crt"
+  oidc_compose cp fake_idp:/var/lib/butler-synthetic-filing/ca.crt "$BUTLER_OIDC_PROVIDER_CA"
+  # The private authority option is refused outside development and test.
+  BUTLER_OIDC_REFUSAL=$(oidc_compose run --rm -T --no-deps -e BUTLER_ENV=family_alpha api python -c 'import app.config' 2>&1 || true)
+  [[ "$BUTLER_OIDC_REFUSAL" == *"development or test option"* ]] || { echo 'OIDC authority file was not refused in the family environment' >&2; exit 1; }
+  BUTLER_OIDC_BROWSER_TESTS=1 BUTLER_CI_EXTRA_CA_FILE="$BUTLER_OIDC_PROVIDER_CA" bash scripts/test-ci-browser.sh oidc-sign-in.spec.ts
+  oidc_compose down --volumes --remove-orphans
   # Fresh local-only simulated model phase; no existing host runtime is contacted.
   answers_compose up --build -d --wait --wait-timeout 180
   if answers_compose run --rm -T --no-deps api python - seed < scripts/browser-fixtures.py >/dev/null 2>&1; then

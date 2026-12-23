@@ -128,7 +128,8 @@ BEGIN
   IF NEW.id <> OLD.id OR NEW.state_hash <> OLD.state_hash OR NEW.nonce_hash <> OLD.nonce_hash
      OR NEW.binding_hash <> OLD.binding_hash OR NEW.purpose <> OLD.purpose
      OR NEW.environment <> OLD.environment OR NEW.enrollment_id IS DISTINCT FROM OLD.enrollment_id
-     OR NEW.browser_id IS DISTINCT FROM OLD.browser_id OR NEW.created_at <> OLD.created_at
+     OR NEW.browser_id IS DISTINCT FROM OLD.browser_id
+     OR NEW.prior_session_hash IS DISTINCT FROM OLD.prior_session_hash OR NEW.created_at <> OLD.created_at
      OR NEW.expires_at <> OLD.expires_at THEN
     RAISE EXCEPTION 'OIDC transaction identity is immutable' USING ERRCODE = '23514';
   END IF;
@@ -240,6 +241,7 @@ def upgrade():
         sa.Column("environment", sa.String(32), nullable=False),
         sa.Column("enrollment_id", sa.Uuid(), sa.ForeignKey("oidc_enrollments.id"), nullable=True),
         sa.Column("browser_id", sa.Uuid(), sa.ForeignKey("oidc_browsers.id"), nullable=True),
+        sa.Column("prior_session_hash", sa.String(64), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("consumed_at", sa.DateTime(timezone=True), nullable=True),

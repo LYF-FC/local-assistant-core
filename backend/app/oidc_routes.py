@@ -12,7 +12,7 @@ from typing import Annotated
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -140,6 +140,28 @@ def discover_or_none() -> tuple[oidc.Provider | None, str | None]:
         return None, error.reason
 
 
+@router.get("/status")
+def status(request: Request, db: Annotated[Session, Depends(get_db)]):
+    """What the sign-in page needs: that the feature is on, and this browser's own approval state."""
+    try:
+        refusal = guarded(db, request, unsafe=False, name="oidc-status")
+        if refusal is not None:
+            return refusal
+        browser = transact(
+            db, lambda: oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
+        )
+        state = browser.state if browser else "unknown"
+        if (
+            browser
+            and state == "pending"
+            and identity.aware(browser.expires_at) <= identity.now_utc()
+        ):
+            state = "unknown"
+        return JSONResponse({"enabled": True, "browser": state})
+    except Unavailable:
+        return unavailable_page()
+
+
 @router.get("/login")
 def login(request: Request, db: Annotated[Session, Depends(get_db)]):
     try:
@@ -157,7 +179,12 @@ def login(request: Request, db: Annotated[Session, Depends(get_db)]):
 
         def start():
             begun = oidc_pairing.begin_transaction(
-                db, "login", identity.now_utc(), browser=browser, pkce=provider.pkce
+                db,
+                "login",
+                identity.now_utc(),
+                browser=browser,
+                prior_token=request.cookies.get(identity.COOKIE),
+                pkce=provider.pkce,
             )
             identity.audit(db, "oidc.login_started", "success", user=None, entity=str(browser.id))
             return begun
@@ -240,7 +267,13 @@ def finish_login(db: Session, request: Request, used, who: oidc.Identity) -> Res
             return decided
         user, link, browser = decided
         return oidc_pairing.open_session(
-            db, user, link, browser, request.cookies.get(identity.COOKIE), identity.now_utc()
+            db,
+            user,
+            link,
+            browser,
+            request.cookies.get(identity.COOKIE),
+            used.prior_session_hash,
+            identity.now_utc(),
         )
 
     outcome = transact(db, open_it)

@@ -21,3 +21,24 @@ Written before the code. Each step names what it touches.
 - No new session type. `oidc_sessions` only labels an ordinary `auth_sessions` row, so revocation, expiry, idle limit, CSRF and scope checks are the existing ones.
 - Plain HTML forms posted to the API instead of a frontend change, so the enrolment code never sits in a URL and the single-page application is untouched.
 - `httpx` and not the deprecated Authlib integration; `joserfc` and not the deprecated `authlib.jose`.
+
+## Second slice (task `t_cea3092d`): sign-in screen, browser phase, logs, older sessions
+
+Written before the code of this slice. Each step names what it touches.
+
+11. **Older sessions.** `models.py` and the provisional `r122_oidc_pairing.py`: nullable `prior_session_hash` on `oidc_transactions`, part of the seal trigger's immutable identity. `oidc_pairing.begin_transaction` stores the hash of the session cookie seen at `GET /login`; `consume_transaction` returns it; `open_session` revokes, in the sign-in's own transaction, the held session, the cookie that reached the callback and every earlier session of the same approved browser. A refused callback never calls `open_session`. No new privilege: `INSERT` on transactions already covers the column.
+12. **Access logs.** New `backend/app/log_redaction.py`: a filter on `uvicorn.access` that rewrites `/api/v1/auth/` targets to path plus `?[redacted]`; installed from `create_app`. The browser phase searches the container logs for every code and state it saw.
+13. **Status and sign-in screen.** `oidc_routes.py`: `GET /status` (own rate-limit key, 404 while off, reads only the caller's own device row). Frontend: `oidc-api.ts` (+ test), `OidcSignIn.tsx`, a hook in `App.tsx`, styles. Plain links so the Strict cookie travels with the click.
+14. **Private authority option.** `config.py`: `oidc_ca_file`, development and test only, absolute `.pem`/`.crt` path; `oidc.new_client` builds an SSL context that trusts exactly that file. Needed only so the disposable API can trust the throwaway authority of the fake provider.
+15. **Fake provider and stack.** `scripts/oidc-fake-provider.py` (HTTPS, throwaway authority, single-use codes, PKCE, client secret, selectable token defects), `infra/core/oidc-fake-provider.override.yml` (API with the feature on, provider container on the internal network and a loopback port, public certificate through a volume), `scripts/oidc-browser-fixtures.py` (two parents, an operator, a limit reset).
+16. **Browser phase.** `frontend/e2e/oidc-sign-in.spec.ts`; `scripts/test-containers.sh` (default-off check on the main stack, then the isolated phase, cleanup); `scripts/test-ci-browser.sh` (optional second public certificate in the browser trust store, removed afterwards).
+17. **Local stand-ins.** `test_oidc_fake_provider.py` (the fake script on loopback TLS against the real back channel), `test_oidc_rotation.py`, config tests, PostgreSQL tests for the same boundaries (written, not run here). The two PostgreSQL tests that failed in the earlier harness run are corrected (see convergence).
+18. **Docs and check.** `spec.md` updated in place (sections, questions 7, 8, 10-13), `docs/OIDC_ACCOUNT_LINKING.md`, `make check`, `convergence.md`.
+
+### Decisions and why (second slice)
+
+- Revoke at the **start-time hash**, not at the start. Revoking when `GET /login` runs would sign a person out of a working session because a provider attempt failed or was abandoned. The hash waits on the single-use transaction and is used only on success.
+- Also revoke every earlier session of the same approved browser. It covers the browser that started the sign-in without a cookie (typed address with the cookie already gone, or a new tab after expiry) and keeps one live OIDC session per approved browser.
+- Redact in the application, assert in the container. A filter protects the one log Butler owns; the browser phase proves it on the real stack. A proxy in front of a real host is outside this slice and is said so.
+- Plain links rather than scripted fetches for the sign-in actions: it keeps the credentials out of the page and lets the `Strict` cookie accompany the navigation.
+- The fake provider is a real TLS server, not a request interceptor, so the browser and the API container exercise certificate verification, redirects and the back channel for real.

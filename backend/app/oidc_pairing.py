@@ -180,6 +180,7 @@ def begin_transaction(
     *,
     browser: OidcBrowser | None = None,
     enrollment: OidcEnrollment | None = None,
+    prior_token: str | None = None,
     pkce: bool,
 ) -> Begun:
     state, nonce, cookie = new_secret(), new_secret(), new_secret(32)
@@ -194,6 +195,9 @@ def begin_transaction(
             environment=settings.env,
             enrollment_id=enrollment.id if enrollment else None,
             browser_id=browser.id if browser else None,
+            prior_session_hash=(
+                identity.digest(prior_token) if prior_token and len(prior_token) <= 128 else None
+            ),
             created_at=now,
             expires_at=now + TRANSACTION_LIFETIME,
         )
@@ -209,6 +213,7 @@ class Consumed:
     verifier: str | None
     enrollment_id: object
     browser_id: object
+    prior_session_hash: str | None
 
 
 def consume_transaction(
@@ -235,7 +240,14 @@ def consume_transaction(
     verifier = row.code_verifier
     row.consumed_at, row.code_verifier = now, None
     db.flush()
-    return Consumed(row.purpose, row.nonce_hash, verifier, row.enrollment_id, row.browser_id)
+    return Consumed(
+        row.purpose,
+        row.nonce_hash,
+        verifier,
+        row.enrollment_id,
+        row.browser_id,
+        row.prior_session_hash,
+    )
 
 
 # --- enrolment (operator: create and confirm; runtime: start and record) ----------------------------------
@@ -428,9 +440,26 @@ def open_session(
     link: OidcLink,
     browser: OidcBrowser,
     old_token: str | None,
+    prior_session_hash: str | None,
     now: datetime,
 ) -> str:
+    """Open the session and end every older one this browser could still be holding.
+
+    Three older sessions are revoked, all in the same transaction as the new one: the session whose cookie reached
+    the callback (only when provider and Butler share a site), the session the browser held when it started the
+    sign-in (the Strict cookie does not travel on the provider's redirect), and every session earlier opened from
+    this approved browser. A refused or failed callback never reaches this function, so it revokes nothing.
+    """
     token, _csrf, session = identity.start_session(db, user, now, old_token)
+    earlier = select(OidcSession.session_id).where(OidcSession.browser_id == browser.id)
+    stale = AuthSession.id.in_(earlier)
+    if prior_session_hash:
+        stale = stale | (AuthSession.token_hash == prior_session_hash)
+    db.execute(
+        update(AuthSession)
+        .where(stale, AuthSession.id != session.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
     db.add(
         OidcSession(session_id=session.id, link_id=link.id, browser_id=browser.id, created_at=now)
     )

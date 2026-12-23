@@ -1853,6 +1853,9 @@ class OidcTransaction(Base):
     browser_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("oidc_browsers.id"), nullable=True
     )
+    # Hash of the session cookie the browser held when it started the sign-in (the Strict cookie is not sent on the
+    # provider's cross-site redirect, so the start is the only moment it can be seen). Revoked on success only.
+    prior_session_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

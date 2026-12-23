@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     oidc_client_id: str = ""
     oidc_client_secret: SecretStr = SecretStr("")
     oidc_require_pkce: bool = True
+    # A private certificate authority file for the provider back channel. Development and test only: the disposable
+    # browser stack uses it to trust its fake provider. A real provider with a private authority is an owner decision.
+    oidc_ca_file: str = ""
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
@@ -112,6 +115,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def oidc_configuration(self):
+        if self.oidc_ca_file and (
+            not self.oidc_enabled
+            or self.env not in {"development", "test"}
+            or not re.fullmatch(r"/[A-Za-z0-9_./-]{1,200}\.(?:pem|crt)", self.oidc_ca_file)
+            or ".." in self.oidc_ca_file
+        ):
+            raise ValueError("An OIDC certificate authority file is a development or test option")
         if not self.oidc_enabled:
             return self
         if self.env not in {"development", "test", "family_alpha"}:

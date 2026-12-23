@@ -1,6 +1,6 @@
 """Spec 122 (provisional number) on a disposable PostgreSQL: migration r122_oidc_pairing, seals, grants, races.
 
-WRITTEN, NOT RUN where this was authored (no PostgreSQL there). Every test uses the fresh-database ``ws`` or
+Not run in the A3 sessions that wrote it (no PostgreSQL or Docker there). Every test uses the fresh-database ``ws`` or
 ``fresh_database`` fixtures: links, enrolments and browsers can never be deleted (the seal triggers forbid it),
 and audit rows can never be deleted, so none of them may reach the shared migrated database, whose later
 downgrade tests would then refuse. The provider is the in-process fake from ``oidc_support`` (no socket); the
@@ -253,13 +253,16 @@ def test_the_seals_hold_even_for_the_owner_connection(ws, parents):
 
     def refused(statement, **values):
         with (
-            pytest.raises(DBAPIError, match="sealed|immutable|only be revoked|transition|starts"),
+            pytest.raises(
+                DBAPIError, match="sealed|immutable|only be revoked|transition|starts|foreign key"
+            ),
             engine.begin() as connection,
         ):
             connection.execute(text(statement), values)
 
     refused("DELETE FROM oidc_links")
-    refused("TRUNCATE oidc_links")
+    refused("TRUNCATE oidc_links")  # referenced by a foreign key, so refused even before the seal
+    refused("TRUNCATE oidc_links CASCADE")  # the seal itself, which fires for every cascaded table
     refused("UPDATE oidc_links SET subject = 'changed' WHERE id = :i", i=link_id)
     refused("UPDATE oidc_links SET user_id = :b WHERE id = :i", i=link_id, b=b)
     refused(
@@ -309,6 +312,7 @@ def test_the_seals_hold_even_for_the_owner_connection(ws, parents):
     refused("UPDATE oidc_browsers SET state = 'pending' WHERE pairing_code = 'SEALTES2'")
     refused("DELETE FROM oidc_browsers")
     refused("TRUNCATE oidc_browsers")
+    refused("TRUNCATE oidc_browsers CASCADE")
     # Enrolments: start open, closed transitions, never deleted.
     refused(
         "INSERT INTO oidc_enrollments (id, user_id, environment, code_hash, state, created_at, expires_at) "
@@ -329,6 +333,7 @@ def test_the_seals_hold_even_for_the_owner_connection(ws, parents):
     )
     refused("DELETE FROM oidc_enrollments")
     refused("TRUNCATE oidc_enrollments")
+    refused("TRUNCATE oidc_enrollments CASCADE")
 
 
 def test_a_transaction_is_consumed_once_and_its_identity_is_fixed(ws):
@@ -415,6 +420,50 @@ def test_revocation_survives_a_restart_and_provider_loss_fails_closed(ws, parent
         assert laptop.get("/api/v1/auth/me").status_code == 401
         assert laptop.post("/api/v1/auth/session", json={}).status_code == 401
         assert sign_in(laptop, provider, SUBJECT_A).status_code == 403
+
+
+def test_an_older_session_is_revoked_across_the_callback_on_the_restricted_role(
+    ws, parents, provider
+):
+    """The Strict cookie is not sent on the provider redirect; the start of the sign-in remembers its hash."""
+    laptop = make_client("SyntheticDesktop/1.0", "198.51.100.10")
+    probe = make_client("SyntheticProbe/1.0", "198.51.100.99")
+
+    def alive(token):
+        header = {"Cookie": f"{identity.COOKIE}={token}"}
+        return probe.get("/api/v1/auth/me", headers=header).status_code
+
+    def password_login():
+        body = {"slug": "pg-parent-a", "password": SYNTHETIC_PASSWORD}
+        assert laptop.post("/api/v1/auth/login", json=body).status_code == 200
+        return laptop.cookies.get(identity.COOKIE)
+
+    with laptop, probe:
+        link_parent(ws, laptop, provider, "pg-parent-a", SUBJECT_A, "Laptop A")
+        # A refused callback (wrong nonce) revokes nothing.
+        first = password_login()
+        start = laptop.get("/api/v1/auth/oidc/login")
+        laptop.cookies.delete(identity.COOKIE)  # not sent on the cross-site redirect back
+        provider.tamper = {"claims": {"nonce": "wrong"}}
+        refused = laptop.get(provider.authorize(start.headers["location"], SUBJECT_A))
+        provider.tamper = {}
+        assert refused.status_code == 403 and alive(first) == 200
+        # A good sign-in started while a session is held ends that session with the new one's creation.
+        second = password_login()
+        start = laptop.get("/api/v1/auth/oidc/login")
+        laptop.cookies.delete(identity.COOKIE)
+        done = laptop.get(provider.authorize(start.headers["location"], SUBJECT_A))
+        assert done.status_code == 303
+        assert alive(second) == 401 and alive(first) == 200  # only the session held at the start
+        assert laptop.get("/api/v1/auth/me").status_code == 200
+        assert (
+            scalar(
+                ws.db.owner_engine,
+                "SELECT count(*) FROM auth_sessions WHERE token_hash = :h AND revoked_at IS NOT NULL",
+                h=identity.digest(second),
+            )
+            == 1
+        )
 
 
 def test_turning_the_feature_off_closes_the_routes_and_keeps_the_data(
@@ -520,7 +569,7 @@ def test_one_subject_pending_for_two_accounts_can_be_linked_only_once(ws, parent
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcome = sorted(pool.map(confirm, ids))
-    assert outcome[1] == "linked" and outcome[0] in {"subject_already_linked", "link_conflict"}
+    assert outcome[0] == "linked" and outcome[1] in {"subject_already_linked", "link_conflict"}
     assert (
         scalar(
             ws.db.owner_engine,

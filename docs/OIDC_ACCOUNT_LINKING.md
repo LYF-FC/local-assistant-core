@@ -14,6 +14,7 @@ An optional second way to sign in. The local slug and password sign-in is unchan
 | `BUTLER_OIDC_ISSUER` | Exact HTTPS issuer, e.g. `https://idp.example.test`. Discovery is read from `<issuer>/.well-known/openid-configuration` and its `issuer` must match exactly. |
 | `BUTLER_OIDC_CLIENT_ID`, `BUTLER_OIDC_CLIENT_SECRET` | The client registered for this installation only. Keep the secret in private runtime configuration; never in Git. |
 | `BUTLER_OIDC_REQUIRE_PKCE` | `true` unless set. With it, a provider that does not advertise S256 is refused. |
+| `BUTLER_OIDC_CA_FILE` | Disposable test stacks only: an absolute `.pem` or `.crt` path whose authority is the only one trusted for the provider. Refused outside `development` and `test`. A real provider behind a private authority is an open owner decision. |
 
 The redirect URI is not a setting. It is `BUTLER_AUTH_ORIGIN` plus `/api/v1/auth/oidc/callback`, exactly, with no trailing slash (for the sample origin: `https://butler.example.test/api/v1/auth/oidc/callback`). Register exactly that value with the provider. A synthetic or preview installation uses its own origin, its own provider client and secret, its own database and its own cookies; none are shared with the stable installation.
 
@@ -25,11 +26,13 @@ All operator steps run on the privileged table-owning connection, as `app.manage
 python -m app.oidc_admin --environment <env> <action> ...
 ```
 
-1. **Approve the browser.** On the person's own phone or laptop, open `/api/v1/auth/oidc/browser` and press the button. The page shows a short code and the browser keeps a device cookie. Read the code to the operator, who runs `approve-browser --code <code> --slug <account> --label <text>`. `browsers` lists pending and approved browsers. A browser is approved for exactly one account.
+1. **Approve the browser.** On the person's own phone or laptop, open the Butler sign-in page and use "Request approval for this browser" under "Household provider" (the same page as `/api/v1/auth/oidc/browser`) and press the button. The page shows a short code and the browser keeps a device cookie. Read the code to the operator, who runs `approve-browser --code <code> --slug <account> --label <text>`. `browsers` lists pending and approved browsers. A browser is approved for exactly one account.
 2. **Start the link.** `enroll --slug <account>` prints a single-use code, valid 15 minutes, bound to that account and environment. Give it to the person.
-3. **Person signs in at the provider.** They open `/api/v1/auth/oidc/enroll`, enter the code and sign in to their own provider account. This records a pending pairing and nothing else: no session, no link, no new account.
+3. **Person signs in at the provider.** They use "Link my account" on the sign-in page (`/api/v1/auth/oidc/enroll`), enter the code and sign in to their own provider account. This records a pending pairing and nothing else: no session, no link, no new account.
 4. **Confirm.** `pairings` shows the pending pairings (account, the name the provider reported, a digest of the subject). Check it is the right person, then `confirm-link --enrollment <id>`. An account that already has a link is refused unless `--replace` is given, which also ends every session opened through the old link. A subject already linked elsewhere is always refused.
-5. **Sign in.** On an approved browser, open `/api/v1/auth/oidc/login`. A successful callback redirects to `/`, where the application bootstraps its CSRF value exactly as after a password sign-in.
+5. **Sign in.** On an approved browser the sign-in page shows "Sign in with the household provider" (`/api/v1/auth/oidc/login`). A successful callback redirects to `/`, where the application bootstraps its CSRF value exactly as after a password sign-in.
+
+Older sessions: starting a sign-in remembers (as a hash) the session the browser holds. When the sign-in succeeds, that session, any session of the cookie that reached the callback, and every earlier session opened through the same approved browser are revoked together with the new session's creation, so the browser keeps exactly one live provider session. A refused or failed sign-in revokes nothing.
 
 Ending access: `revoke-link --slug <account>` ends the link and every session opened through it; `revoke-browser --id <id>` ends that browser's approval and its sessions. A revoked browser stays revoked: clearing its cookies produces a new pending browser that needs a new approval.
 
@@ -43,6 +46,7 @@ Turn `BUTLER_OIDC_ENABLED` off. The routes close at once; links and approvals st
 
 ## Known limits
 
-- The authorization code is visible in the deployment's access log as the callback's query string. It is single use and useless without the PKCE verifier and the client secret, but keep access logs private.
+- Butler's own access log shows the callback path as `/api/v1/auth/oidc/callback?[redacted]`; the code and state are not logged. A reverse proxy in front of Butler must be configured not to log the query string of that path: that is a host setting not covered here and to be checked in the host rehearsal. The code is single use and useless without the PKCE verifier and the client secret in any case.
 - No `acr` or `amr` (MFA) claim is checked; whether the real provider enforces MFA is unverified.
-- There is no sign-in button and no web operator page; both are open questions in the spec.
+- The sign-in screen offers plain links only. There is no web operator page; that is an open question in the spec.
+- The browser phase (desktop and phone against a fake provider in disposable containers) is in `frontend/e2e/oidc-sign-in.spec.ts`; see `specs/122-oidc-local-pairing/convergence.md` for what was and was not run.

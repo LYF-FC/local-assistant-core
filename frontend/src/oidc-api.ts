@@ -1,0 +1,21 @@
+// Spec 122 (provisional number): what the sign-in screen needs to know about provider sign-in. The pages that do the
+// work are served by the API and reached by plain navigation, so the Strict session cookie travels with the click.
+export type OidcBrowserState = "unknown" | "pending" | "approved" | "revoked";
+export type OidcStatus = { browser: OidcBrowserState };
+export const OIDC_LOGIN_PATH = "/api/v1/auth/oidc/login";
+export const OIDC_BROWSER_PATH = "/api/v1/auth/oidc/browser";
+export const OIDC_ENROLL_PATH = "/api/v1/auth/oidc/enroll";
+const states: readonly string[] = ["unknown", "pending", "approved", "revoked"];
+
+/** The feature answers 404 while it is off, and any failure also hides it: local sign-in is always available. */
+export async function getOidcStatus(signal?: AbortSignal): Promise<OidcStatus | null> {
+  try {
+    const response = await fetch("/api/v1/auth/oidc/status", { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+    if (!response.ok) return null;
+    const body: unknown = await response.json();
+    if (typeof body !== "object" || body === null) return null;
+    const value = body as Record<string, unknown>;
+    if (value.enabled !== true || typeof value.browser !== "string" || !states.includes(value.browser)) return null;
+    return { browser: value.browser as OidcBrowserState };
+  } catch { return null; }
+}

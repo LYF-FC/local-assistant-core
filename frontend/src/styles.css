@@ -238,6 +238,13 @@ footer {
 .auth-panel :disabled { opacity: .6; cursor: default; }
 .auth-panel input:focus-visible, .auth-panel button:focus-visible { outline: 3px solid #645a40; outline-offset: 3px; }
 .auth-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.oidc-signin { max-width: 480px; padding: 24px; margin: 0 0 24px; border: 1px solid #c9c3b6; border-radius: 4px; background: #faf8f2; }
+.oidc-signin h3 { margin-top: 0; }
+.oidc-actions { display: flex; flex-direction: column; gap: 12px; }
+.oidc-button { display: block; min-height: 44px; padding: 12px 18px; border: 1px solid #22221f; border-radius: 4px; color: #22221f; background: #faf8f2; text-align: center; text-decoration: none; }
+.oidc-primary { background: #22221f; color: #f5f1e8; }
+.oidc-button:focus-visible { outline: 3px solid #645a40; outline-offset: 3px; }
+@media (max-width: 640px) { .oidc-signin { padding: 16px; max-width: none; } }
 
 .memory-panel { padding: 28px 0; border-top: 1px solid #c9c3b6; }
 .memory-panel .section-heading { align-items: center; }

@@ -19,6 +19,7 @@ from app.finance_routes import router as finance_router
 from app.installation_routes import router as installation_router
 from app.invoice_routes import router as invoice_router
 from app.job_routes import router as job_router
+from app.log_redaction import install as install_log_redaction
 from app.memory_routes import router as memory_router
 from app.needs_routes import router as needs_router
 from app.notification_routes import router as notification_router
@@ -38,6 +39,7 @@ def require_identity_foundation() -> None:
 
 
 def create_app() -> FastAPI:
+    install_log_redaction()
     if settings.env in {"staging", "production"}:
         raise RuntimeError(
             "This foundation is development/test only; production gates are incomplete"

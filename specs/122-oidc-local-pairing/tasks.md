@@ -18,3 +18,22 @@
 - [x] T14 `make check` and the exact results.
 - [x] T15 `convergence.md`.
 - [ ] T16 Hosted CI of the PostgreSQL module and any browser recording: not possible here; not done.
+
+## Second slice (task `t_cea3092d`)
+
+Written before the code of this slice; ticked after.
+
+- [x] T17 `prior_session_hash` on the model, the provisional migration and the seal trigger; start-time capture; revocation in `open_session`.
+- [x] T18 `log_redaction.py` and its installation.
+- [x] T19 `GET /status`.
+- [x] T20 Frontend: `oidc-api.ts`, `OidcSignIn.tsx`, `App.tsx`, styles, unit test.
+- [x] T21 `oidc_ca_file` setting and client.
+- [x] T22 `scripts/oidc-fake-provider.py`.
+- [x] T23 Compose override and fixtures.
+- [x] T24 `frontend/e2e/oidc-sign-in.spec.ts` (desktop and phone).
+- [x] T25 `scripts/test-containers.sh` phase and default-off check; `scripts/test-ci-browser.sh` second certificate.
+- [x] T26 Local tests: fake provider over loopback TLS, rotation, status, redaction, configuration.
+- [x] T27 PostgreSQL tests: rotation on the restricted role; the two earlier failures corrected.
+- [x] T28 Update `spec.md` and `docs/OIDC_ACCOUNT_LINKING.md`; cross-check spec, plan, tasks, code.
+- [x] T29 `make check`, exact results; `convergence.md`.
+- [ ] T30 Execute the browser phase and the PostgreSQL module: not possible where this was written (no Docker). Awaits hosted CI or A5.
