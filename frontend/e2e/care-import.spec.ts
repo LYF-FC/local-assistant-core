@@ -80,6 +80,8 @@ function noise(length: number): Buffer {
 // "Yesterday" in the journal's zone, so the lines are in the past whenever the test runs and show after one "Previous day".
 const yesterday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() - 24 * 3600 * 1000));
 const NOTE = (day: string) => [day, "08:30 bottle 120 ml", "09:10 wet diaper", "12:15 ate carrot and chicken", "05/06/2026", "07:45 vitamin D 2 drops"];
+// The note with one more line inserted at the end of the clear date's section (before the ambiguous date heading).
+const withLineUnder = (day: string, line: string) => [day, "08:30 bottle 120 ml", "09:10 wet diaper", "12:15 ate carrot and chicken", line, "05/06/2026", "07:45 vitamin D 2 drops"];
 
 async function signIn(page: Page, slug: string): Promise<string> {
   await page.goto("/");
@@ -154,8 +156,16 @@ test("a parent previews, answers, imports and repeats a synthetic note on the jo
   await expect(previewing(page)).toContainText("0 to review · 4 already imported");
   await expect(importer(page).getByRole("button", { name: /^Import selected/ })).toBeDisabled();
 
-  // An updated snapshot with one appended line imports only that line.
+  // A line added after a date that is still unconfirmed is never guessed: it is a review line and cannot be imported
+  // until the parent chooses a reading, and nothing is saved by looking at it.
   await choose(page, [...NOTE(day), "16:00 sleep 30 min"]);
+  await expect(previewing(page)).toContainText("1 to review · 4 already imported");
+  await expect(previewing(page)).toContainText("the date could be read two ways");
+  await expect(importer(page).getByRole("button", { name: /^Import selected/ })).toBeDisabled();
+
+  // An updated snapshot with one line added under the clear date heading imports only that line. The new line is placed
+  // explicitly before the ambiguous date, so its date is the one the note states and the others keep their identity.
+  await choose(page, withLineUnder(day, "16:00 sleep 30 min"));
   await expect(previewing(page)).toContainText("1 to review · 4 already imported");
   await runImport(page, 201, "Import selected (1)");
   await expect(journal(page).getByRole("status").first()).toContainText("Imported 1 entry.");

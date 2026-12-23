@@ -49,3 +49,9 @@
 - 5.16 Preview wrapper becomes a named `section` (region); browser spec unchanged.
 - 5.17 Static vitest check `care-import-regions.test.ts`.
 - 5.18 `make check` where it can run; convergence.md records what was and was not run; the isolated browser re-run and PostgreSQL belong to A1/A5.
+
+## Fix slice 4: browser replay fixture and date headings
+
+- 5.19 Browser spec only: the line added to the updated snapshot is placed under the unambiguous date heading, not appended after the ambiguous `05/06/2026`.
+- 5.20 A separate assertion keeps the safeguard: the same line appended after the unconfirmed date is a review line ("the date could be read two ways") and Import selected stays disabled.
+- 5.21 `make check` where it can run; convergence.md records the rest.

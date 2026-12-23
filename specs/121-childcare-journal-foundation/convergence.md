@@ -161,3 +161,22 @@ The spec clarification, plan and tasks were written in the same session as the o
 
 - The browser re-run on the corrected head by A1/A5 is required before any claim that the import browser tests pass.
 - Q9–Q16 and the storage proposal are unchanged and still open.
+
+## Fix slice 4: browser replay fixture and date headings (tasks 5.19–5.21)
+
+### Implemented
+- `frontend/e2e/care-import.spec.ts` only. The recorded run (A1, head b69422) passed the two typed cases and the access and size cases, and failed the first import case at the "updated snapshot" step: `NOTE(day)` ends with the ambiguous date `05/06/2026`, so a line appended at the end sits under that date, becomes a review line and leaves "Import selected (1)" absent. The application behaved as specified.
+- The fixture now inserts the new line under the unambiguous date (`withLineUnder`, before the ambiguous heading). Line keys do not depend on position (clarification 3), so the other four lines stay "already imported".
+- A new assertion before it: the same line appended after the unconfirmed date gives "1 to review · 4 already imported", the "date could be read two ways" reason and a disabled Import selected.
+- No application code, date rule or the contextual whole-note design was changed.
+
+### Tested, at which level
+- `make frontend` (vitest and build) and `make policy` passed here. The e2e folder is outside `tsc -b`, so the spec was not type-checked.
+
+### Not run
+- The browser suite, so the fix is not shown to pass. The recorded log shows only the first import case failing; cases 2 and 3 passed, and steps after line 160 of case 1 (duplicate resolution, history, refusal of a non-Word file) have never been observed and may fail.
+- PostgreSQL tests.
+- The backend half of `make check` failed in this environment: 51 failed, 652 errors, among them `tests/test_recovery_staging.py`, whose fixture's recovery-set generation exits 1. This slice changes no backend file, and I did not compare against the base commit, so I cannot say whether the failures exist there too.
+
+### Open
+- A1/A5 must re-run the import browser tests on the resulting head.
