@@ -181,6 +181,33 @@ def configure(connection, password: str) -> None:
                 "ON public.ocr_jobs TO {}"
             ).format(sql.Identifier(ROLE))
         )
+        # Spec 122 (provisional number): OIDC sign-in. The role records pending facts and opens sessions for an
+        # existing link; it can never insert or change a link, approve or revoke a browser, or insert an
+        # enrolment (those are the privileged local operator connection). No DELETE or TRUNCATE anywhere.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT ON public.oidc_links, public.oidc_browsers, public.oidc_enrollments TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL("GRANT INSERT ON public.oidc_browsers TO {}").format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT UPDATE (state, pending_issuer, pending_subject, pending_hint, recorded_at) "
+                "ON public.oidc_enrollments TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT ON public.oidc_transactions, public.oidc_sessions TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT UPDATE (consumed_at, code_verifier) ON public.oidc_transactions TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         # Spec 095: workers overwrite their own latest heartbeat; nothing deletes rows.
         cursor.execute(
             sql.SQL("GRANT SELECT, INSERT, UPDATE ON public.worker_heartbeats TO {}").format(

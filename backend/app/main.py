@@ -22,6 +22,7 @@ from app.job_routes import router as job_router
 from app.memory_routes import router as memory_router
 from app.needs_routes import router as needs_router
 from app.notification_routes import router as notification_router
+from app.oidc_routes import router as oidc_router
 from app.operations_routes import router as operations_router
 from app.policy_routes import router as policy_router
 from app.reminder_routes import router as reminder_router
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(auth_router)
+    application.include_router(oidc_router)
     application.include_router(approval_router)
     application.include_router(job_router)
     application.include_router(memory_router)

@@ -24,7 +24,7 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0056_background_ocr_jobs"
+HEAD = "r122_oidc_pairing"
 PREVIOUS = "0053_pdf_upload_limits"
 ALPHA = "family_alpha"
 

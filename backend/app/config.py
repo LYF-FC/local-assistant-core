@@ -76,6 +76,13 @@ class Settings(BaseSettings):
     pdf_socket_directory: Path | None = None
     # Spec 120 (provisional number): isolated background OCR candidate; development and test only.
     ocr_background_enabled: bool = False
+    # Spec 122 (provisional number): OIDC sign-in with locally confirmed links. Off by default; the redirect URI is
+    # always BUTLER_AUTH_ORIGIN plus the exact callback path, never configured separately.
+    oidc_enabled: bool = False
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_require_pkce: bool = True
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
@@ -102,6 +109,36 @@ class Settings(BaseSettings):
         if self.ocr_background_enabled and self.env not in {"development", "test"}:
             raise ValueError("Background OCR is an isolated development or test candidate")
         return self
+
+    @model_validator(mode="after")
+    def oidc_configuration(self):
+        if not self.oidc_enabled:
+            return self
+        if self.env not in {"development", "test", "family_alpha"}:
+            raise ValueError("OIDC sign-in is not available in this environment")
+        parsed = urlsplit(self.oidc_issuer)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or self.oidc_issuer != self.oidc_issuer.strip()
+            or len(self.oidc_issuer) > 512
+        ):
+            raise ValueError("OIDC sign-in requires an exact HTTPS issuer")
+        _ = parsed.port
+        client_id = self.oidc_client_id
+        if not re.fullmatch(r"[\x21-\x7e]{1,128}", client_id):
+            raise ValueError("OIDC sign-in requires a client identifier")
+        if not self.oidc_client_secret.get_secret_value():
+            raise ValueError("OIDC sign-in requires a client secret")
+        return self
+
+    @property
+    def oidc_redirect_uri(self) -> str:
+        return self.auth_origin + "/api/v1/auth/oidc/callback"
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
