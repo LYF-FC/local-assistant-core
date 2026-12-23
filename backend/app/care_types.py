@@ -188,7 +188,8 @@ VALUE_MODELS: dict[str, type[_Values]] = {
     "vaccine": Vaccine,
     "appointment": Appointment,
 }
-assert set(VALUE_MODELS) == set(ENTRY_TYPES)
+if set(VALUE_MODELS) != set(ENTRY_TYPES):
+    raise RuntimeError("VALUE_MODELS must cover exactly ENTRY_TYPES")
 
 
 def canonical_decimal(value: Decimal) -> str:

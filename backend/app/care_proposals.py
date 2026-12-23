@@ -508,5 +508,6 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 "followups": followups_for(entry_type, values),
             }
         )
-    assert all(p["type"] in {None, *ENTRY_TYPES} for p in proposals)
+    if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):
+        raise RuntimeError("care proposal produced an entry type outside ENTRY_TYPES")
     return proposals
