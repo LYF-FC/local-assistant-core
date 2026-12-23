@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
+import { deflateRawSync } from "node:zlib";
 
 test.skip(process.env.BUTLER_CARE_BROWSER_TESTS !== "1", "Requires the fresh synthetic care journal phase");
 
@@ -28,23 +29,28 @@ const CRC = (() => {
     return (crc ^ 0xffffffff) >>> 0;
   };
 })();
-function zip(files: Record<string, string>): Buffer {
+// Text parts are really deflate-compressed (method 8); a "word/media/" part is stored as given, so a pseudo-random
+// image part keeps the whole file as large on disk as a real note with pictures.
+function zip(files: Record<string, string | Buffer>): Buffer {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const data = Buffer.from(text, "utf8");
+  for (const [name, content] of Object.entries(files)) {
+    const data = typeof content === "string" ? Buffer.from(content, "utf8") : content;
+    const stored = name.startsWith("word/media/");
+    const packed = stored ? data : deflateRawSync(data);
+    const method = stored ? 0 : 8;
     const label = Buffer.from(name, "utf8");
     const crc = CRC(data);
     const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x21, 12);
-    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(label.length, 26);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(method, 8); local.writeUInt16LE(0x21, 12);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(label.length, 26);
     const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(0x21, 14);
-    entry.writeUInt32LE(crc, 16); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(label.length, 28); entry.writeUInt32LE(offset, 42);
-    parts.push(local, label, data);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(method, 10); entry.writeUInt16LE(0x21, 14);
+    entry.writeUInt32LE(crc, 16); entry.writeUInt32LE(packed.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(label.length, 28); entry.writeUInt32LE(offset, 42);
+    parts.push(local, label, packed);
     central.push(entry, label);
-    offset += local.length + label.length + data.length;
+    offset += local.length + label.length + packed.length;
   }
   const directory = Buffer.concat(central);
   const end = Buffer.alloc(22);
@@ -53,15 +59,24 @@ function zip(files: Record<string, string>): Buffer {
   return Buffer.concat([...parts, directory, end]);
 }
 const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-function docx(paragraphs: string[]): Buffer {
+function docx(paragraphs: string[], media: Buffer | null = null): Buffer {
   const body = paragraphs.map(p => `<w:p><w:r><w:t>${escapeXml(p)}</w:t></w:r></w:p>`).join("");
   return zip({
     "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>',
     "_rels/.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
     "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+    ...(media ? { "word/media/synthetic-image1.bin": media } : {}),
   });
 }
-const file = (paragraphs: string[]) => ({ name: "synthetic-note.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: docx(paragraphs) });
+const MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const file = (paragraphs: string[], media: Buffer | null = null) => ({ name: "synthetic-note.docx", mimeType: MIME, buffer: docx(paragraphs, media) });
+// Deterministic pseudo-random bytes (a linear congruential generator): incompressible, no real content.
+function noise(length: number): Buffer {
+  const bytes = Buffer.alloc(length);
+  let state = 121;
+  for (let i = 0; i < length; i++) { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; bytes[i] = state >>> 24; }
+  return bytes;
+}
 // "Yesterday" in the journal's zone, so the lines are in the past whenever the test runs and show after one "Previous day".
 const yesterday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() - 24 * 3600 * 1000));
 const NOTE = (day: string) => [day, "08:30 bottle 120 ml", "09:10 wet diaper", "12:15 ate carrot and chicken", "05/06/2026", "07:45 vitamin D 2 drops"];
@@ -78,9 +93,9 @@ async function openJournal(page: Page) {
   await page.getByRole("navigation", { name: "Local records" }).getByRole("button", { name: "Childcare journal", exact: true }).click();
   await expect(importer(page).getByLabel("Note file", { exact: true })).toBeVisible();
 }
-async function choose(page: Page, paragraphs: string[]) {
+async function choose(page: Page, paragraphs: string[], media: Buffer | null = null) {
   const response = page.waitForResponse(r => r.url().endsWith("/api/v1/care/import/preview") && r.request().method() === "POST");
-  await importer(page).getByLabel("Note file", { exact: true }).setInputFiles(file(paragraphs));
+  await importer(page).getByLabel("Note file", { exact: true }).setInputFiles(file(paragraphs, media));
   expect((await response).status()).toBe(200);
   await expect(previewing(page)).toBeVisible();
 }
@@ -196,4 +211,43 @@ test("household, administrator and non-member accounts cannot import into the jo
       await other.context.close();
     }
   }
+});
+
+test("a note of an actual size over 200 KiB is previewed and imported through the real proxy, and larger bodies are refused", async ({ page }) => {
+  test.setTimeout(150000);
+  const csrf = await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  const note = ["2026-02-03", "08:00 bottle 90 ml", "10:30 wet diaper"];
+  const size = file(note, noise(230 * 1024)).buffer.length;
+  expect(size).toBeGreaterThan(200 * 1024);
+  expect(size).toBeLessThan(512 * 1024);
+
+  // Over the old 64 KB bound, inside the 1 MiB bound that applies to the two import routes only.
+  await choose(page, note, noise(230 * 1024));
+  await expect(previewing(page)).toContainText("2 to review · 0 already imported");
+  await runImport(page, 201, "Import selected (2)");
+  await expect(journal(page).getByRole("status").first()).toContainText("Imported 2 entries.");
+  await choose(page, note, noise(230 * 1024));
+  await expect(previewing(page)).toContainText("0 to review · 2 already imported");
+  expect(await fitsTheScreen(page)).toBe(true);
+
+  // A file over the 512 KiB bound is refused on the phone before any request is sent.
+  let sent = 0;
+  page.on("request", r => { if (r.url().includes("/api/v1/care/import/")) sent++; });
+  await importer(page).getByLabel("Note file", { exact: true }).setInputFiles({ name: "synthetic-note.docx", mimeType: MIME, buffer: noise(520 * 1024) });
+  await expect(importer(page).getByRole("status")).toContainText("too large for this installation (512 KB at most)");
+  expect(sent).toBe(0);
+
+  // The proxy answers 413 to a body over 1 MiB on the import routes and over 64 KB on any other care route.
+  const huge = "A".repeat(1100 * 1024);
+  const journalId: string = JSON.parse((await api(page, csrf, "/journals", {})).text).journals[0].id;
+  expect((await api(page, csrf, "/import/preview", { journal_id: journalId, content_base64: huge })).status).toBe(413);
+  expect((await api(page, csrf, "/import/confirm", { journal_id: journalId, submission_key: "abcdefgh12345678", content_base64: huge, choices: [{ ref: "a".repeat(64) }] })).status).toBe(413);
+  expect((await api(page, csrf, "/journals", { padding: "x".repeat(70 * 1024) })).status).toBe(413);
+
+  // A 413 reaching the page is shown in plain words and saves nothing.
+  await page.route("**/api/v1/care/import/preview", route => route.fulfill({ status: 413, body: "" }));
+  await importer(page).getByLabel("Note file", { exact: true }).setInputFiles(file(note));
+  await expect(importer(page).getByRole("status")).toContainText("too large for this installation");
+  await expect(previewing(page)).toHaveCount(0);
 });

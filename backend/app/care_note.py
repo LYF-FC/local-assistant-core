@@ -51,12 +51,15 @@ class NoteError(Exception):
         self.code = code
 
 
+Day = date  # the Heading field named ``date`` would shadow the type inside its own class body
+
+
 @dataclass(frozen=True)
 class Heading:
     kind: str  # clear | ambiguous | unreadable
     token: str
-    date: date | None = None
-    readings: tuple[date, date] | None = None  # (day-first, month-first)
+    date: Day | None = None
+    readings: tuple[Day, Day] | None = None  # (day-first, month-first)
 
 
 @dataclass

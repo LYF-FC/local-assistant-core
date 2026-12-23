@@ -65,3 +65,12 @@ Design decisions:
 Test levels: (1) unit tests of the zip and XML bounds and hostile inputs, the date and line rules, key stability; (2) SQLite route tests through the real app and real login: access matrix, replay, overlap, reorder, edit, removal, ambiguous date, existing food history, negative visibility, no reminder rows; (3) PostgreSQL integration (written, not run here); (4) frontend unit tests, type-check, build; (5) Chromium browser test on a phone viewport (written and wired, not run here).
 
 Residual design risks: the any-actor duplicate window is noisy for dense notes (Q11); the real note's shape is unknown (Q12); the lookup scan; the revision `source` wording (clarification 2).
+
+### Fix plan: Python 3.12 start-up and the scoped upload bound
+
+1. **Start-up.** `care_note.Heading` has a field named `date`; in the class body Python 3.12 evaluates the annotation `date | None` after the default `None` is bound to the name `date`, so the type was `None | None` and the import failed. Fix: a module alias `Day = date` used only in the `Heading` annotations. Nothing else changes. Verified by importing `app.main` and reading the OpenAPI paths under CPython 3.12.16.
+2. **One bound in three places.** File 512 KiB: `care_docx.MAX_FILE_BYTES`; schema `care_types.MAX_BASE64` 700,000; proxy 1 MiB for exactly the two import routes (a new `@care_note_import` handle before the general one in `infra/core/Caddyfile`; the 64KB general handle and the 8MiB and 192KB document handles are unchanged); client `MAX_NOTE_BYTES` 512 KiB and `MAX_REQUEST_CHARS` 1,000,000. The 8 MiB expansion cap, member, paragraph, DOCTYPE and entity guards are unchanged.
+3. **413.** The proxy answers 413 with no JSON body; the client maps it to the same plain too-large message as the server's `too_large`, never echoing a body.
+4. **Tests.** A fixture that is an actual deflate-compressed archive over 200 KiB (a seeded pseudo-random image part); route tests through the real app and login for preview, confirm, repeat, just over the cap and far over it, and for unauthenticated, foreign-origin and non-member callers with the large body; a test that reads the Caddyfile and the client source and checks the three bounds against each other; frontend unit tests for the bounds and 413; the browser test gains the over-200 KiB flow through the real proxy and 413 on both routes and on another route.
+
+Not changed: archive schema, grants, migration, any real file, any deployment.

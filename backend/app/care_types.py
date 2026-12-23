@@ -392,7 +392,7 @@ class CorrectRequest(JournalOnly):
         return self
 
 
-MAX_BASE64 = 2_800_000  # base64 of the 2 MiB file cap, with a little slack
+MAX_BASE64 = 700_000  # base64 of the 512 KiB file cap (699,052 characters), with a little slack
 LineRef = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 

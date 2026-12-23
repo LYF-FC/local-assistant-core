@@ -11,7 +11,10 @@ import re
 import zipfile
 from xml.etree import ElementTree
 
-MAX_FILE_BYTES = 2 * 1024 * 1024
+# Sized for a shared note with a few images (a typical one is about 200 KiB). The file is sent as base64
+# twice (preview and confirmation), so the proxy bound for these two routes is 1 MiB; see
+# ``infra/core/Caddyfile`` and ``frontend/src/care-api.ts``, which must stay consistent with this.
+MAX_FILE_BYTES = 512 * 1024
 MAX_XML_BYTES = 8 * 1024 * 1024
 MAX_MEMBERS = 500
 MAX_PARAGRAPHS = 5000

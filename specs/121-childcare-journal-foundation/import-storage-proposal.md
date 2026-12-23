@@ -31,7 +31,7 @@ No function grant and no change to existing grants. The runtime role must remain
 
 ## Request size (spec question Q16)
 
-Today the file travels twice (preview and confirmation) inside a JSON body, and the proxy bounds such a body at 64 KB, so the screen allows 40 KiB. With the table above, the file would be uploaded once to a source row and the confirmation would name the source id, which removes the repeat. If the owner prefers to keep the stateless design instead, the alternative is a dedicated proxy handle like the Spec 112 upload route, scoped to `POST /api/v1/care/import/*` with a bound of 3 MiB. Both are infrastructure or schema decisions and neither is applied here.
+Today the file travels twice (preview and confirmation) inside a JSON body, and the general proxy bound is 64 KB. The fix slice since gave the two import routes a dedicated 1 MiB bound (a 512 KiB file), see spec item 8 and Q16. With the table above, the file would be uploaded once to a source row and the confirmation would name the source id, which removes the repeat. If the owner prefers to keep the stateless design instead, the alternative is a dedicated proxy handle like the Spec 112 upload route, scoped to the two `POST /api/v1/care/import/` routes. That alternative is what the fix slice implemented in the proxy configuration file, with a 1 MiB bound rather than 3 MiB; the table above still awaits owner approval and is not applied.
 
 ## Open points for the owner
 

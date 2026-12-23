@@ -2,6 +2,7 @@
 
 import base64
 import io
+import random
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -42,6 +43,15 @@ def docx(paragraphs, *, xml=None, table=False, members=None, encrypted=False) ->
             archive.writestr(name, data)
     data = buffer.getvalue()
     return mark_encrypted(data) if encrypted else data
+
+
+def large_docx(paragraphs, *, media_bytes: int, seed: int = 121) -> bytes:
+    """A real deflate-compressed archive made large by a seeded pseudo-random (incompressible) image part.
+
+    The size is what an actual shared note with a few pictures weighs on disk, not a padded request.
+    """
+    media = random.Random(seed).randbytes(media_bytes)
+    return docx(paragraphs, members={"word/media/synthetic-image1.bin": media})
 
 
 def mark_encrypted(data: bytes) -> bytes:

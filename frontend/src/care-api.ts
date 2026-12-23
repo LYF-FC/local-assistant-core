@@ -205,10 +205,11 @@ export function submissionKey(): string {
 }
 
 // --- note import (Spec 121): a synthetic .docx chosen by the parent, previewed, then confirmed ----------------
-// The server accepts up to 2 MiB, but the reverse proxy (infra/core/Caddyfile) bounds an ordinary API body at
-// 64 KB and the file travels as base64 in the preview and again in the confirmation. Stay safely below it.
-export const MAX_NOTE_BYTES = 40 * 1024;
-export const MAX_REQUEST_CHARS = 60_000;
+// One bound, three places: the server reads at most 512 KiB (care_docx.MAX_FILE_BYTES), the reverse proxy gives
+// only the two import routes a 1 MiB request body (infra/core/Caddyfile; every other route keeps 64 KB), and the
+// file travels as base64 (about 683 KiB) in the preview and again, with the choices, in the confirmation.
+export const MAX_NOTE_BYTES = 512 * 1024;
+export const MAX_REQUEST_CHARS = 1_000_000;
 export type ImportState = "new" | "already_imported" | "possible_duplicate" | "review";
 export type ImportRequirement = "reading" | "as_observation" | "allow_repeat";
 export type ImportItem = { ref: string; paragraph: number; text: string; state: ImportState; review: string | null; blocked: boolean; requires: ImportRequirement[]; type: EntryType | null; values: Values; date: string | null; readings: { dmy: string; mdy: string } | null; time: string | null; possible_duplicate: Entry | null };
@@ -218,7 +219,7 @@ export type ImportChoice = { ref: string; reading?: "dmy" | "mdy"; as_observatio
 export type ImportDone = { kind: "saved"; replayed: boolean; imported: number; already_imported: number; entries: Entry[] };
 const importStates: ImportState[] = ["new", "already_imported", "possible_duplicate", "review"];
 const requirements: ImportRequirement[] = ["reading", "as_observation", "allow_repeat"];
-const importMessages: Record<string, string> = { not_docx: "That is not a readable Word (.docx) file.", too_large: "That file is too large for this installation (40 KB at most). Remove images or split the note.", unsafe_document: "That file was refused for safety.", no_text: "That file has no lines to import.", too_many_lines: "That note has too many lines for one import.", invalid_choice: "A chosen line cannot be imported as requested. Preview the file again." };
+const importMessages: Record<string, string> = { not_docx: "That is not a readable Word (.docx) file.", too_large: "That file is too large for this installation (512 KB at most). Remove images or split the note.", unsafe_document: "That file was refused for safety.", no_text: "That file has no lines to import.", too_many_lines: "That note has too many lines for one import.", invalid_choice: "A chosen line cannot be imported as requested. Preview the file again." };
 
 export async function readNote(file: Blob): Promise<string> {
   if (file.size < 1 || file.size > MAX_NOTE_BYTES) throw new CareError(422, { code: file.size < 1 ? "no_text" : "too_large" });
@@ -228,6 +229,7 @@ export async function readNote(file: Blob): Promise<string> {
   return btoa(binary);
 }
 export function importMessage(error: unknown): string | null {
+  if (error instanceof CareError && error.status === 413) return importMessages.too_large;
   if (error instanceof CareError && error.status === 422 && object(error.body) && typeof error.body.code === "string") return importMessages[error.body.code] ?? null;
   return null;
 }

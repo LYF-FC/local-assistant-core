@@ -17,6 +17,31 @@ def parse(paragraphs, journal=JOURNAL):
     return n.parse(paragraphs, journal, ZONE, NOW)
 
 
+def test_a_dataclass_field_named_date_does_not_shadow_the_date_type_in_its_annotation():
+    # CPython 3.12 binds the default (None) to the name `date` before it evaluates the annotation `date | None`,
+    # so the module failed to import there; 3.14 defers annotations and hides it. Check the source instead of
+    # relying on the interpreter that runs the suite: no annotation inside a class may use a name that the same
+    # class has already bound as a field.
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(n))
+    for cls in (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)):
+        bound = set()
+        for statement in cls.body:
+            if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                used = {x.id for x in ast.walk(statement.annotation) if isinstance(x, ast.Name)}
+                assert not used & bound, (cls.name, used & bound)
+                if statement.value is not None:
+                    bound.add(statement.target.id)
+        # the field itself must not be named like a type its own annotation uses
+        for statement in cls.body:
+            if isinstance(statement, ast.AnnAssign) and statement.value is not None:
+                used = {x.id for x in ast.walk(statement.annotation) if isinstance(x, ast.Name)}
+                assert statement.target.id not in used, (cls.name, statement.target.id)
+    assert n.Heading("clear", "2026-03-14", date(2026, 3, 14)).date == date(2026, 3, 14)
+
+
 @pytest.mark.parametrize(
     "text",
     [

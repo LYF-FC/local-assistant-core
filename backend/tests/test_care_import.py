@@ -8,11 +8,12 @@ import json
 import uuid
 
 import pytest
-from care_note_fixtures import NOTE_V1, b64, docx
+from care_note_fixtures import NOTE_V1, b64, docx, large_docx
 from conftest import SYNTHETIC_PASSWORD
 from sqlalchemy import func, select
 from test_care_journal import PEOPLE, Actor, Clock, confirm, timeline
 
+from app import care_docx
 from app import care_provisioning as ops
 from app.manage import provision
 from app.models import (
@@ -484,7 +485,7 @@ def test_choices_must_name_distinct_lines_of_that_very_file(world):
         (docx([], xml='<!DOCTYPE x [<!ENTITY e "x">]><w:document/>'), "unsafe_document"),
         (docx(["", " "]), "no_text"),
         (docx(["2026-03-14", "2026-03-15"]), "no_text"),
-        (b"x" * (2 * 1024 * 1024 + 1), "too_large"),
+        (b"x" * (care_docx.MAX_FILE_BYTES + 1), "too_large"),
     ],
 )
 def test_hostile_or_empty_files_are_refused_with_a_closed_code_and_write_nothing(world, data, code):
@@ -511,6 +512,58 @@ def test_a_malformed_body_is_a_422_before_anything_is_read(world):
     ):
         assert a.post("/import/preview", body).status_code == 422
     assert rows(world, CareEntry) == 0
+
+
+# --- size: an actual compressed file over 200 KiB -----------------------------------------------
+
+
+def test_an_actual_compressed_file_over_200_kib_is_previewed_and_confirmed(world):
+    a = world.actor("parent-a")
+    big = large_docx(NOTE_V1, media_bytes=210 * 1024)
+    assert 200 * 1024 < len(big) < care_docx.MAX_FILE_BYTES  # compressed size, not a padded request
+    assert len(b64(big)) > 64 * 1024  # the old proxy bound could never have carried it
+    seen = preview(a, world, data=big)
+    assert seen.status_code == 200 and seen.json()["counts"]["new"] == 5
+    done = do_import(a, world, None, [{"ref": r} for r in refs(seen, "new")], data=big)
+    assert done.status_code == 201 and done.json()["imported"] == 5
+    assert rows(world, CareEntry) == 5
+    again = preview(a, world, data=big)
+    assert again.json()["counts"]["already_imported"] == 5
+
+
+def test_a_file_just_over_the_cap_is_refused_with_a_code_and_far_over_by_the_schema(world):
+    a = world.actor("parent-a")
+    real = large_docx(NOTE_V1, media_bytes=400 * 1024)
+    just_over = real + b"\0" * (
+        care_docx.MAX_FILE_BYTES + 1 - len(real)
+    )  # a valid zip with trailing bytes
+    assert len(just_over) == care_docx.MAX_FILE_BYTES + 1
+    for response in (
+        preview(a, world, data=just_over),
+        do_import(a, world, None, [{"ref": "a" * 64}], data=just_over),
+    ):
+        assert response.status_code == 422 and response.json()["code"] == "too_large"
+    way_over = b"x" * (
+        2 * 1024 * 1024
+    )  # base64 beyond the schema bound: refused before it is decoded
+    for response in (
+        preview(a, world, data=way_over),
+        do_import(a, world, None, [{"ref": "a" * 64}], data=way_over),
+    ):
+        assert response.status_code == 422 and "code" not in response.json()
+    assert rows(world, CareEntry) == rows(world, CareConfirmationReceipt) == 0
+
+
+def test_a_large_body_is_still_authenticated_and_scoped_first(world, auth_client):
+    big = large_docx(NOTE_V1, media_bytes=210 * 1024)
+    body = {"journal_id": world.ids["main"], "content_base64": b64(big)}
+    assert auth_client.post("/api/v1/care/import/preview", json=body).status_code in {401, 403}
+    assert world.actor("parent-a").post("/import/preview", body, headers={}).status_code == 403
+    for slug in ("parent-c", "parent-x", "household"):
+        stranger = world.actor(slug)
+        assert preview(stranger, world, data=big).status_code == 403
+        assert do_import(stranger, world, None, [{"ref": "a" * 64}], data=big).status_code == 403
+    assert rows(world, CareEntry) == rows(world, CareConfirmationReceipt) == 0
 
 
 # --- negative visibility ----------------------------------------------------------------------

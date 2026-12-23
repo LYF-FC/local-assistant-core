@@ -4,7 +4,7 @@ import io
 import zipfile
 
 import pytest
-from care_note_fixtures import document_xml, docx
+from care_note_fixtures import document_xml, docx, large_docx
 
 from app import care_docx
 
@@ -67,6 +67,17 @@ def test_an_oversize_file_or_expanded_document_is_refused_without_inflating_it()
     data = docx([], xml=huge)
     assert len(data) < care_docx.MAX_FILE_BYTES  # a few kilobytes that would inflate to megabytes
     assert code(data) == "unsafe_document"
+
+
+def test_a_compressed_file_over_200_kib_is_read_and_its_expansion_stays_capped():
+    big = large_docx(["kept"], media_bytes=210 * 1024)
+    assert 200 * 1024 < len(big) < care_docx.MAX_FILE_BYTES
+    assert care_docx.paragraphs(big) == ["kept"]
+    # Inside the byte cap but inflating past the expansion cap is still refused, with the image part present.
+    xml = document_xml(["a"]) + " " * (care_docx.MAX_XML_BYTES + 10)
+    inflating = docx([], xml=xml, members={"word/media/synthetic-image1.bin": big[:150_000]})
+    assert len(inflating) < care_docx.MAX_FILE_BYTES
+    assert code(inflating) == "unsafe_document"
 
 
 def test_an_encrypted_member_and_too_many_members_or_paragraphs_are_refused():

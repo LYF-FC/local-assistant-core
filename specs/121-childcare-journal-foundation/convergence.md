@@ -78,7 +78,7 @@ No migration, table, column, grant or dependency was added.
 ### Deliberately not implemented, awaiting owner decisions
 
 - **Immutable original source.** Not kept: nothing in the five reviewed tables can hold it. The exact proposal (table, CHECK change, one SELECT/INSERT grant, seven negative tests) is in [import-storage-proposal.md](import-storage-proposal.md) and awaits owner approval. The screen says the file is not kept.
-- **Request size (Q16).** The proxy bounds ordinary API bodies at 64 KB, so the screen allows files up to 40 KiB; the proxy was not changed.
+- **Request size (Q16).** Superseded by the fix section below: the two import routes now have their own 1 MiB proxy bound and a 512 KiB file cap. Whether that is the right size and design still awaits owner review.
 - Q9–Q15 (latest-entry effect, duplicate window, real note shape, parent-only lines, caps, food history) stay open with the provisional choices in spec.md. The real note shape is unknown; the format is an assumption.
 
 ### Tested, at which level
@@ -98,3 +98,40 @@ No migration, table, column, grant or dependency was added.
 ### What remains
 
 A4 review of the refactor, parser and hostile-input handling; A5 PostgreSQL and browser runs; owner decisions Q9–Q16 and on the storage proposal; the A6 records.
+
+## Fix slice: Python 3.12 start-up and the scoped upload bound (task 5.12–5.15)
+
+The spec text, plan and tasks above were updated in the same working session as the code; the code and tests were not strictly written after them. The brief for this fix came from the coordinator under standing delegation (the "slice brief"); the owner has not answered the questions below.
+
+### Implemented
+
+| Item | Result |
+|---|---|
+| Python 3.12 start-up | `care_note.Heading` had a field `date` whose own annotation `date | None` is evaluated after the default `None` is bound to that name, so `import app.care_note` raised `TypeError` on 3.12 (3.14 defers annotations and hides it). Fix: a module alias `Day = date` used in the two `Heading` annotations. |
+| Scoped bound | File cap 512 KiB (`care_docx.MAX_FILE_BYTES`, was 2 MiB), schema bound `care_types.MAX_BASE64` 700,000 (was 2,800,000), proxy handle `@care_note_import` of 1 MiB for exactly `POST /api/v1/care/import/preview` and `/import/confirm` in `infra/core/Caddyfile`, client `MAX_NOTE_BYTES` 512 KiB and `MAX_REQUEST_CHARS` 1,000,000 (were 40 KiB and 60,000). The general 64KB handle and the document handles are unchanged; the 8 MiB expansion cap and the member, paragraph, DOCTYPE, entity and encryption guards are unchanged. |
+| 413 | The client shows the plain too-large message for a 413 with or without a body, on preview and confirm. |
+| Not done | No migration, table, grant, archive schema, real file, family deployment, push or merge. Batch confirmation and the stateless preview are unchanged. |
+
+### Tested, at which level
+
+Run here under CPython 3.12.16 unless said otherwise:
+
+- Start-up: `from app.main import app` with the test environment, then the OpenAPI paths include `/api/v1/care/import/preview` and `/api/v1/care/import/confirm`. Reverting the alias reproduces the original `TypeError` under 3.12 (checked once).
+- Unit: `tests/test_care_note.py` (a source check that no class annotation uses a name its own class has already bound; I only reasoned about, did not run it against, the pre-fix source on a 3.14+ interpreter) and `tests/test_care_docx.py` (an actual deflate-compressed archive over 200 KiB made large by a seeded incompressible image part; expansion past 8 MiB still refused with that image part present).
+- SQLite routes through the real app and login, `tests/test_care_import.py`: the over-200 KiB file previews, confirms, writes five entries and repeats as already imported; a valid archive one byte over the cap gets 422 `too_large`; 2 MiB gets the schema 422 before decoding; the large body is refused 403 or 401 for no session, missing CSRF and three of the identities of the existing access matrix (a scope-only account, a member of another journal, a household account), with nothing written.
+- Bounds: `tests/test_care_import_limits.py` reads the Caddyfile and `care-api.ts` and checks proxy, schema, server and client bounds against each other, that the new handle names exactly the two routes and that the 64KB general bound occurs once; `tests/test_binary_upload.py` lists the handles in order.
+- Frontend: `care-api.test.ts` for the 512 KiB bound, the 210 KiB encoding and 413 on preview and confirm; the whole `npm test` and `npm run typecheck`.
+- The proxy itself (Caddy) was not run here: the 413 answer of the real proxy is asserted only by the browser test below.
+
+### Not run
+
+- PostgreSQL: `tests/integration/test_care_import_postgres.py` and the rest of the suite. This fix adds no PostgreSQL case; the files above run on SQLite. A5 should run the PostgreSQL suite.
+- The browser test `frontend/e2e/care-import.spec.ts`: a third test (over-200 KiB file through the real proxy, over-512 KiB refusal on the phone, 413 from the proxy on both import routes and on another care route, 413 shown in plain words) is written and runs in the existing care phase of `scripts/test-containers.sh`. It was not run and the e2e folder was not type-checked.
+- The 0056 ↔ 0057 round trip and the restore rehearsal.
+- The real note: only its size was reported to me; its layout is still unknown (Q12).
+
+### Open
+
+- Q16: whether 512 KiB / 1 MiB is the right size and a dedicated proxy handle the right design, against the stored-source alternative. Awaits owner review; the proxy file is changed but nothing is deployed.
+- Q9–Q15 and the storage proposal: unchanged and still open.
+- A choice list with many long duplicate decisions can exceed the client's 1,000,000-character budget before 600 choices; the screen then asks the parent to import fewer lines.
