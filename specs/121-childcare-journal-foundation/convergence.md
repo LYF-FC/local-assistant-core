@@ -153,3 +153,27 @@ Tested at which level:
 - Not run at all: the command through the migration container, and any run against the family installation. It was not activated or touched; it ran on SQLite test stores only.
 
 Not changed or still open: who runs the command on the family installation, with which account and runbook, and when (Q6); the real parent accounts; migration `0057` and its grants, which still await owner approval. No schema, grant, route or dependency change was made. `list` prints the account names and ids of members, which is operator data, not journal content.
+
+## Refused, forgotten, weekday and worded-duration gaps (task 3.21, handoff items C1, C2, C3 second pass)
+
+Source: A1Claude's second probe of c2d889f. Starting commit b524d08. Spec item 25 describes the behaviour.
+
+| Probe wording | Reproduced | Result |
+|---|---|---|
+| refused, missed, forgot (EN, FR, ES), spat out or vomited a dose or feed | Yes: the new tests failed at the starting commit (62 of 154 in the file failed in total) | Asks, observation first, no type chosen |
+| weekday (`lundi vaccin`) | Yes: saved as now | Resolves to the most recent past day and asks; ambiguous, next, appointment and conflicting cases show "Not understood" |
+| `une heure et demie`, `hora y media` | Yes: duration dropped, status clear | Read as 90 minutes; unreadable hour words are shown as not understood |
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_proposals.py`, `tests/test_care_journal.py`, `tests/test_care_types.py` and `tests/test_care_provisioning_cli.py` with `--allow-unix-socket`, 308 passed (unit level for the proposer; SQLite route tests for the rest, unchanged). `ruff check` and `ruff format --check` on `backend/app` and `backend/tests`. Results of `make check` are in the handoff.
+- Not run: PostgreSQL and browser tests (no code they cover changed). A1Claude's probe script was not re-run against this commit; the wordings from the brief are covered by the new unit tests, but a fresh probe with other wording may still find gaps.
+
+Behaviour a reviewer should know:
+
+- Every weekday item asks, even when the most recent day is almost certainly right; this is the "prefer asking" rule. The same weekday as today offers today and a week ago.
+- `skipped`, `missed`, `saut*` and similar words make any fragment containing them ask, including ones that are not about a dose ("missed her nap").
+- A weekday for an appointment is not resolved (it may be ahead); it shows as not understood.
+- "Ago" with number words (`hace una hora`) is shown as not understood, not read.
+
+Open: the vocabulary is a small list (Q2); the owner has not answered how much more wording to cover. No migration, grant or schema change; nothing here needs owner approval beyond the existing open questions.

@@ -313,6 +313,27 @@ _MONTHS = (
     "|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre"
     "|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|noviembre|diciembre"
 )
+WEEKDAYS = {
+    **{
+        n: i
+        for i, n in enumerate(
+            ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        )
+    },
+    **{
+        n: i
+        for i, n in enumerate(
+            ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+        )
+    },
+    **{
+        n: i
+        for i, n in enumerate(
+            ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+        )
+    },
+}
+_WD = "|".join(WEEKDAYS)
 # A time-like word or number that no rule above understood. It is never ignored (C1).
 TIME_HINT = re.compile(
     r"(?<![\w.,:/])\d{1,2}\s*(?:hours?|hrs?|heures?|horas?|h)(?![a-z])(?:\s*\d{2}(?![\d:]))?"
@@ -325,6 +346,8 @@ TIME_HINT = re.compile(
     r"|\b(?:ago|il y a|hace|tonight|tomorrow|demain|noon|midnight|midi|minuit|mediodia"
     r"|medianoche|anoche|morning|afternoon|evening|night|matin|soir|nuit|apres-midi|manana"
     r"|tarde|noche|yesterday|hier|ayer|today|hoy)\b"
+    rf"|\b(?:{_WD})\b"
+    r"|\b(?:hours?|heures?|horas?|half|demie?|media)\b"
 )
 LEFTOVER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*")
 UNITLESS_TEMPERATURE = re.compile(
@@ -334,7 +357,45 @@ NEGATION = re.compile(
     r"\b(?:no|non|not|never|none|nothing|without|nunca|nada|ningun[oa]?|ni|sin|sans|jamais"
     r"|aucun[e]?|ne)\b|\bn['’]|\b\w+n['’]t\b|(?<!premier )(?<!premiers )(?<!premiere )\bpas\b"
 )
+# A refused, missed or forgotten dose or feed did not happen as written: it is never "given".
+NOT_DONE = re.compile(
+    r"\b(?:refus\w*|declin\w*|reject\w*|rejet\w*|forg[eo]t\w*|miss(?:ed|es|ing)?|skip\w*|omit\w*"
+    r"|oubli\w*|manqu\w*|saut(?:e|ee|er|es)|rechaz\w*|rehus\w*|olvid\w*|se nego|nego a"
+    r"|salt(?:o|aron|ar))\b"
+)
+# Spat out or thrown up: counts only next to a medicine or feed (vomiting alone is a symptom).
+GIVEN_BACK = re.compile(
+    r"\b(?:spat|spit\w*|threw up|throw(?:s|ing)? up|vomit\w*|vomi|cracher?|crache\w*|recrach\w*"
+    r"|rendu|escup\w*|devolv\w*|devolvi\w*|regurgit\w*)\b"
+)
 NO_TIME = {"precision": "unknown"}
+WEEKDAY = re.compile(rf"\b(?P<day>{_WD})\b")
+# "next Monday", "this Monday", "lundi prochain", "el proximo lunes": not a past day, not resolved.
+WEEKDAY_NOT_PAST = re.compile(
+    rf"\b(?:next|this|ce|cet|este|proximo|prochain)\s+(?:{_WD})\b"
+    rf"|\b(?:{_WD})\s+(?:next|prochain|proximo)\b"
+)
+NUMBER_WORDS = {
+    **dict.fromkeys(("a", "an", "one", "un", "une", "una", "uno"), 1),
+    **dict.fromkeys(("two", "deux", "dos"), 2),
+    **dict.fromkeys(("three", "trois", "tres"), 3),
+    **dict.fromkeys(("four", "quatre", "cuatro"), 4),
+    **dict.fromkeys(("five", "cinq", "cinco"), 5),
+    **dict.fromkeys(("six", "seis"), 6),
+    **dict.fromkeys(("seven", "sept", "siete"), 7),
+    **dict.fromkeys(("eight", "huit", "ocho"), 8),
+    **dict.fromkeys(("nine", "neuf", "nueve"), 9),
+    **dict.fromkeys(("ten", "dix", "diez"), 10),
+}
+_NW = "|".join(sorted(NUMBER_WORDS, key=len, reverse=True))
+_HOUR = r"(?:hours?|heures?|horas?)"
+# "an hour and a half", "2 heures et demie", "hora y media", "une heure et quart": folded text.
+WORD_HOURS_PART = re.compile(
+    rf"(?<![\w.,:/])(?:(?P<n>\d{{1,2}}|{_NW})\s+)?{_HOUR}(?![a-z])\s+(?:and|et|y)\s+"
+    r"(?:(?P<half>a half|half|demie?|media)|(?P<quarter>a quarter|quart|cuarto))(?![a-z])"
+)
+HALF_HOUR = re.compile(r"(?<![\w.,:/])(?:half an hour|half hour|demi[- ]heure|media hora)(?![a-z])")
+WORD_HOURS = re.compile(rf"(?<![\w.,:/])(?P<n>{_NW})\s+{_HOUR}(?![a-z])")
 ML = re.compile(r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*ml\b", re.IGNORECASE)
 MEDICINE_AMOUNT = re.compile(
     r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*(?P<u>ml|mg|g|drops?|gouttes?|gotas?)\b",
@@ -474,12 +535,24 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
     dates, date_span = read_dates(fw, today)
     if date_span is not None:
         eat(date_span)
+    weekdays: list[int] = []
+    # An appointment may lie ahead, so a bare weekday is not read for it; "next Monday" is never read.
+    if entry_type != "appointment" and WEEKDAY_NOT_PAST.search(fw) is None:
+        for match in WEEKDAY.finditer(fw):
+            weekdays.append(WEEKDAYS[match["day"]])
+            eat(match.span())
 
     exact = {"precision": "exact"}
-    if not (clock or offsets or ago or dates):
+    if not (clock or offsets or ago or dates or weekdays):
         return exact, None, "".join(blank), []
     understood = [t for t in texts if t]
-    if len(offsets) > 1 or (ago and (clock or offsets or dates)) or (offsets and dates):
+    if (
+        len(offsets) > 1
+        or len(weekdays) > 1
+        or (ago and (clock or offsets or dates or weekdays))
+        or (offsets and dates)
+        or (weekdays and (offsets or dates))
+    ):
         return exact, None, "".join(blank), understood
 
     def on(day: date) -> dict:
@@ -507,6 +580,20 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             occurrence = on(today - timedelta(days=ago[1]))
         else:
             occurrence = {"precision": "exact", "at": iso_utc(now - timedelta(minutes=ago[1]))}
+    elif weekdays:
+        back = (today.weekday() - weekdays[0]) % 7
+        days = [today - timedelta(days=back or 7)]
+        if back == 0:
+            days.insert(0, today)
+        options = [(label(o), o) for o in map(on, days) if not is_future(o)]
+        if not options or not all(occurrence_is_valid(o) for _, o in options):
+            return exact, None, blanked, understood
+        prompt = (
+            "Today is that weekday. Which day did you mean?"
+            if back == 0
+            else ("That weekday is read as the most recent one. Which day did you mean?")
+        )
+        return exact, choose_when(prompt, [*options, *NOW_OR_NO_TIME]), blanked, []
     elif dates:
         usable: list[tuple[dict, bool]] = []
         for day, written in dates:
@@ -549,6 +636,19 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
     return occurrence, None, blanked, []
 
 
+def worded_duration(folded: str) -> tuple[int, tuple[int, int]] | None:
+    """Read "an hour and a half", "hora y media", "half an hour", "two hours" (folded text)."""
+    if (m := WORD_HOURS_PART.search(folded)) is not None:
+        raw = m["n"]
+        hours = 1 if raw is None else int(raw) if raw.isdigit() else NUMBER_WORDS[raw]
+        return hours * 60 + (30 if m["half"] else 15), m.span()
+    if (m := HALF_HOUR.search(folded)) is not None:
+        return 30, m.span()
+    if (m := WORD_HOURS.search(folded)) is not None:
+        return NUMBER_WORDS[m["n"]] * 60, m.span()
+    return None
+
+
 def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
     """Extract values. ``used`` maps each value to the (start, end) of the text it came from."""
     values: dict = {}
@@ -585,13 +685,17 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
             values["phase"] = "ended"
         elif has(folded, SLEEP_STARTED):
             values["phase"] = "started"
-        for pattern in SLEEP_DURATION:
-            if (m := pattern.search(folded)) is not None:
-                groups = m.groupdict()
-                hours = int(groups.get("h") or 0)
-                values["duration_min"] = hours * 60 + int(groups.get("m") or groups.get("m3") or 0)
-                used["duration_min"] = m.span()
-                break
+        if (found := worded_duration(folded)) is not None:
+            values["duration_min"], used["duration_min"] = found
+        else:
+            for pattern in SLEEP_DURATION:
+                if (m := pattern.search(folded)) is not None:
+                    groups = m.groupdict()
+                    hours = int(groups.get("h") or 0)
+                    minutes = int(groups.get("m") or groups.get("m3") or 0)
+                    values["duration_min"] = hours * 60 + minutes
+                    used["duration_min"] = m.span()
+                    break
     elif entry_type == "hygiene":
         for kind, words in HYGIENE_KIND.items():
             if has(folded, words):
@@ -771,7 +875,14 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
     for index, fragment in enumerate(fragments(text), start=1):
         folded = fold(fragment)
         matches = classify(folded)
-        negated = NEGATION.search(folded) is not None
+        negated = (
+            NEGATION.search(folded) is not None
+            or NOT_DONE.search(folded) is not None
+            or (
+                GIVEN_BACK.search(folded) is not None
+                and bool({"medicine", "feeding"} & set(matches))
+            )
+        )
         base = {"ref": f"p{index}", "source_text": fragment[:500], "note": None, "followups": []}
         if negated or len(matches) != 1:
             options = type_options(matches, negated)

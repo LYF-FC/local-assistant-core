@@ -337,3 +337,142 @@ def test_c8_an_implausible_unitless_temperature_asks_for_value_and_unit(text):
     assert [f["field"] for f in p["followups"]] == ["value", "unit"]
     assert p["followups"][1]["options"] == ["C", "F"]
     assert "unit" in p["question"]["prompt"].lower()
+
+
+# --- Refused, forgotten and weekday gaps (probe of c2d889f) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "she refused her paracetamol",
+        "forgot paracetamol",
+        "missed the vitamin D",
+        "skipped her medicine",
+        "declined the bottle",
+        "refuses her milk",
+        "spat out the paracetamol",
+        "she spit up her bottle",
+        "threw up her Calpol",
+        "vomited the bottle",
+        "oublié le doliprane",
+        "j'ai oublié la vitamine D",
+        "a refusé son biberon",
+        "elle a refusé le doliprane",
+        "a recraché son sirop",
+        "a vomi son biberon",
+        "a sauté son biberon",
+        "rechazó el biberón",
+        "se negó a tomar el jarabe",
+        "olvidó la vitamina D",
+        "escupió el medicamento",
+        "vomitó el biberón",
+        "se saltó la toma de leche",
+    ],
+)
+def test_refused_forgotten_or_spat_out_asks_with_observation_first(text):
+    p = only(text)
+    assert p["status"] == "needs_decision" and p["type"] is None and p["values"] == {}
+    assert p["question"]["kind"] == "choose_type"
+    assert p["question"]["options"][0] == "observation"
+
+
+def test_vomiting_alone_and_ordinary_doses_are_still_clear():
+    p = only("vomited at 14:00")
+    assert p["type"] == "symptom" and p["status"] == "clear"
+    assert only("gave paracetamol 2.5 ml at 8:00")["status"] == "clear"
+    assert only("a pris son doliprane à 8h")["status"] == "clear"
+
+
+@pytest.mark.parametrize(
+    ("text", "day"),
+    [
+        ("vaccine monday", "2026-12-21"),
+        ("lundi vaccin", "2026-12-21"),
+        ("vacuna el lunes", "2026-12-21"),
+        ("vaccine last Sunday", "2026-12-20"),
+        ("vaccin dimanche dernier", "2026-12-20"),
+        ("vacuna el domingo pasado", "2026-12-20"),
+        ("paracetamol on Wednesday", "2026-12-16"),
+        ("Doliprane mercredi", "2026-12-16"),
+        ("vitamina D el sábado", "2026-12-19"),
+    ],
+)
+def test_a_weekday_resolves_to_the_most_recent_one_and_asks_to_confirm(text, day):
+    p = only(text)
+    assert p["status"] == "needs_decision" and p["question"]["kind"] == "choose_occurrence"
+    first = p["question"]["options"][0]["occurrence"]
+    assert first == {"precision": "date_only", "on": day}
+    assert "Not understood" not in p["question"]["prompt"]
+    labels = [o["label"] for o in p["question"]["options"]]
+    assert labels[-2:] == ["Now (entry time)", "Time unknown"]
+
+
+def test_a_weekday_with_a_clock_time_is_exact_on_that_day():
+    p = only("vaccine monday at 10:00")
+    assert p["question"]["options"][0]["occurrence"] == {
+        "precision": "exact",
+        "at": "2026-12-21T09:00:00Z",
+    }
+
+
+def test_todays_weekday_offers_today_and_a_week_ago():
+    p = only("vaccine tuesday")
+    days = [o["occurrence"].get("on") for o in p["question"]["options"][:2]]
+    assert days == ["2026-12-22", "2026-12-15"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "vaccine next monday",
+        "vaccin lundi prochain",
+        "vacuna el próximo lunes",
+        "vaccine monday and friday",
+        "vaccine monday yesterday",
+        "vaccine monday 20/12",
+        "appointment monday",
+        "rdv lundi",
+    ],
+)
+def test_an_unresolvable_weekday_is_shown_as_not_understood(text):
+    p = only(text)
+    assert p["status"] == "needs_decision"
+    assert p["question"]["prompt"].startswith("Not understood")
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes"),
+    [
+        ("dormi une heure et demie", 90),
+        ("durmió hora y media", 90),
+        ("slept an hour and a half", 90),
+        ("slept 2 hours and a half", 150),
+        ("dormi deux heures et demie", 150),
+        ("durmió dos horas y media", 150),
+        ("slept half an hour", 30),
+        ("sieste d'une demi-heure", 30),
+        ("durmió media hora", 30),
+        ("dormi une heure", 60),
+        ("slept an hour", 60),
+        ("durmió una hora", 60),
+        ("slept two hours", 120),
+        ("slept an hour and a quarter", 75),
+        ("dormi une heure et quart", 75),
+        ("durmió una hora y cuarto", 75),
+    ],
+)
+def test_worded_durations_are_read(text, minutes):
+    p = only(text)
+    assert p["type"] == "sleep" and p["status"] == "clear"
+    assert p["values"] == {"duration_min": minutes}
+
+
+@pytest.mark.parametrize(
+    "text", ["slept a few hours", "dormi quelques heures", "durmió algunas horas", "slept hours"]
+)
+def test_a_duration_word_nothing_understood_is_shown_as_not_understood(text):
+    p = only(text)
+    assert p["status"] == "needs_decision"
+    assert p["question"]["prompt"].startswith("Not understood")
+    assert p["values"] == {}
