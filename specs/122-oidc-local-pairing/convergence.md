@@ -71,3 +71,28 @@ Hosted run 51559151696 failed in two places; the log facts below come from the t
 | PostgreSQL job incl. backup and restore | | **not run** |
 
 **Remains**: hosted CI on the new head must show all jobs green; if `oidc-sign-in.spec.ts` fails later, other unrun browser assumptions listed above still apply. Migration and grants still await owner approval. Status records are updated in the A6 step.
+
+## Real-installation settings slice (task `t_3961fa49`, from head `02a1ab98`)
+
+Items O1 and O3 of the owner handoff of 24 December 2026, Hermes parts only.
+
+**Reproduced first.** Both items reproduced at the starting commit with failing tests (`test_oidc_redirect_origin.py`, `test_oidc_compose.py`: 11 failed, 4 passed by design: blank-setting fallback and "no CA option in Compose" already held). Nothing failed to reproduce.
+
+**Implemented**
+
+- O3: optional `BUTLER_OIDC_REDIRECT_ORIGIN` (exact HTTPS origin, validated like `auth_origin`); `oidc_redirect_uri` uses it, else `auth_origin`. `request_guard` unchanged, so a second accepted origin and password-sign-in separation remain for WP-A.
+- O1: six `BUTLER_OIDC_*` entries on the `api` service of `infra/core/compose.yml`, off or empty by default, no values or secrets in the file; `BUTLER_OIDC_CA_FILE` not passed. `docs/OIDC_ACCOUNT_LINKING.md`, `.env.example` and `spec.md` updated; the spec states that the real network path is not covered.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process | the two new modules, `test_oidc_config.py`, `test_oidc_boundaries.py`, `test_repository_compose_tags.py` | 165 passed |
+| `make check` backend | ruff and format passed (after formatting my two new files); pytest: 3847 passed, 51 failed, 652 errors, 1493 deselected | failure counts equal the earlier slices' (3832 + my 15 new cases = 3847); I did not list the failing files or run the base commit, so "same failures" is an inference from counts |
+| `make -k policy` | repository policy, CI scope, owner and readiness scripts, recording | passed |
+| Frontend | not changed, `npm` tests and build not run | not run |
+| Real Compose stack, real provider, browser phase, PostgreSQL | | **not run** (no Docker or browser here) |
+
+The Compose file was checked only as data (YAML parsing and the repository policy); it was not started. No new browser test was added, so nothing needs switching on in `scripts/test-containers.sh`.
+
+**Remains**: the relay and real network path, the second origin, login limits (WP-A, WP-B), the real-provider check (O2), the migration rename after PR #168 merges, migration and grants awaiting owner approval, open questions 1-14 in `spec.md`. Status records are updated in the A6 step.

@@ -44,3 +44,12 @@ Written before the code of this slice; ticked after.
 - [x] T32 Regression test `test_a_form_page_lets_the_browser_send_its_own_origin_on_the_post` (in-process; it checks the header, not a real browser).
 - [x] T33 Raise the postgres job `timeout-minutes` to 45 in `.github/workflows/ci.yml`.
 - [ ] T34 Run `oidc-sign-in.spec.ts` three times in a row and the PostgreSQL job: not possible here (no Docker or browser). Awaits hosted CI.
+
+## Real-installation settings slice (task `t_3961fa49`)
+
+- [x] T35 Failing tests at the starting commit: `test_oidc_redirect_origin.py`, `test_oidc_compose.py` (11 failed, 4 passed by design).
+- [x] T36 `oidc_redirect_origin` setting, validation and `oidc_redirect_uri` fallback.
+- [x] T37 `BUTLER_OIDC_*` in `infra/core/compose.yml` (`api` only), off by default, no values.
+- [x] T38 `docs/OIDC_ACCOUNT_LINKING.md`, `.env.example`, `spec.md` (real network path not covered).
+- [x] T39 `make check`; `convergence.md`.
+- [ ] T40 Real network path, real provider, second origin, relay: not in this slice (WP-A, O2). Migration rename waits for PR #168.

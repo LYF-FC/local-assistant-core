@@ -16,7 +16,9 @@ An optional second way to sign in. The local slug and password sign-in is unchan
 | `BUTLER_OIDC_REQUIRE_PKCE` | `true` unless set. With it, a provider that does not advertise S256 is refused. |
 | `BUTLER_OIDC_CA_FILE` | Disposable test stacks only: an absolute `.pem` or `.crt` path whose authority is the only one trusted for the provider. Refused outside `development` and `test`. A real provider behind a private authority is an open owner decision. |
 
-The redirect URI is not a setting. It is `BUTLER_AUTH_ORIGIN` plus `/api/v1/auth/oidc/callback`, exactly, with no trailing slash (for the sample origin: `https://butler.example.test/api/v1/auth/oidc/callback`). Register exactly that value with the provider. A synthetic or preview installation uses its own origin, its own provider client and secret, its own database and its own cookies; none are shared with the stable installation.
+| `BUTLER_OIDC_REDIRECT_ORIGIN` | Blank unless set. An exact HTTPS origin (no path, query or credentials) used only to build the redirect URI. It does not change which host the application accepts (that stays `BUTLER_AUTH_ORIGIN`). |
+
+The redirect URI is `BUTLER_OIDC_REDIRECT_ORIGIN` (when set, otherwise `BUTLER_AUTH_ORIGIN`) plus `/api/v1/auth/oidc/callback`, exactly, with no trailing slash (for the sample origin: `https://butler.example.test/api/v1/auth/oidc/callback`). The settings above are passed to the API by `infra/core/compose.yml` from the installation's private environment, all off or empty by default; the file holds no value, and the secret is never in Git. `BUTLER_OIDC_CA_FILE` is not passed to a real installation. This Compose wiring does not give the API a route to the provider: a real installation's networks are internal, so the real network path is not covered here (see spec 122). Register exactly that value with the provider. A synthetic or preview installation uses its own origin, its own provider client and secret, its own database and its own cookies; none are shared with the stable installation.
 
 ## Operator procedure
 

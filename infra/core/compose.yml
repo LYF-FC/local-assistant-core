@@ -74,6 +74,14 @@ services:
       BUTLER_SPEECH_MODEL: ${BUTLER_SPEECH_MODEL:-phonon:40m-multilingual}
       BUTLER_SPEECH_VOICE: ${BUTLER_SPEECH_VOICE:-default}
       BUTLER_AUTH_ORIGIN: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}
+      # Spec 122: household provider sign-in. Off unless the installation's private environment turns it on; the
+      # client secret is read from that environment and is never written in this file.
+      BUTLER_OIDC_ENABLED: ${BUTLER_OIDC_ENABLED:-false}
+      BUTLER_OIDC_ISSUER: ${BUTLER_OIDC_ISSUER:-}
+      BUTLER_OIDC_CLIENT_ID: ${BUTLER_OIDC_CLIENT_ID:-}
+      BUTLER_OIDC_CLIENT_SECRET: ${BUTLER_OIDC_CLIENT_SECRET:-}
+      BUTLER_OIDC_REQUIRE_PKCE: ${BUTLER_OIDC_REQUIRE_PKCE:-true}
+      BUTLER_OIDC_REDIRECT_ORIGIN: ${BUTLER_OIDC_REDIRECT_ORIGIN:-}
     depends_on:
       role_setup:
         condition: service_completed_successfully

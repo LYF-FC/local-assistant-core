@@ -47,3 +47,12 @@ Written before the code of this slice. Each step names what it touches.
 
 - Cause of the browser failure: the API-wide `Referrer-Policy: no-referrer` makes Chromium post `Origin: null` from a same-origin form. Chosen fix: `oidc_routes.page(..., form=True)` sets `same-origin` on the two form pages; the security middleware in `main.py` uses `setdefault` so a route's own policy survives. Rejected: accepting `Origin: null` (weakens the guard); `same-origin` everywhere (changes unrelated routes); changing the test (the app was wrong).
 - Postgres wall: three options were weighed: shorten the integration run (cannot be done safely or measured here), a separate backup/restore job (duplicates setup and the service container, and the restore script needs the same database), or raise the job's `timeout-minutes` from 30 to 45. Chosen: raise it. The restore step's own duration is not known to me (it never completed); 45 leaves about 17 minutes beyond the observed integration time for setup and restore.
+
+## Real-installation settings slice (task `t_3961fa49`)
+
+Written before the code. Two reproductions first (failing tests at `02a1ab98`), then the smallest change.
+
+19. **O3 redirect origin.** `config.py`: field `oidc_redirect_origin: str = ""`, validated by the same function as `auth_origin` when not blank; `oidc_redirect_uri` uses it, falling back to `auth_origin`. `request_guard` and every caller of `oidc_redirect_uri` (`oidc.py`) are untouched. Rejected: removing the fallback (breaks every current installation and test, and the fake-provider stack, for no gain); changing `request_guard` (that is WP-A's second origin).
+20. **O1 Compose.** `infra/core/compose.yml`, `api` service only: six `BUTLER_OIDC_*` entries as `${NAME:-default}` with off or empty defaults. Not passed to workers (they never sign anyone in) and not `BUTLER_OIDC_CA_FILE`. A test reads the file as data and fails if any entry has a literal value, if the secret has a default, or if another service receives one.
+21. **Docs.** `docs/OIDC_ACCOUNT_LINKING.md`, `spec.md` (redirect sentence and a new section stating the real network path is not covered), `.env.example` (commented, empty names only).
+22. **Check.** Targeted tests, then `make check`; compare the failure counts with the earlier slices and say what was and was not measured.

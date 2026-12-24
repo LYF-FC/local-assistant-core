@@ -77,8 +77,10 @@ class Settings(BaseSettings):
     # Spec 120 (provisional number): isolated background OCR candidate; development and test only.
     ocr_background_enabled: bool = False
     # Spec 122 (provisional number): OIDC sign-in with locally confirmed links. Off by default; the redirect URI is
-    # always BUTLER_AUTH_ORIGIN plus the exact callback path, never configured separately.
+    # the exact callback path on BUTLER_OIDC_REDIRECT_ORIGIN, or on BUTLER_AUTH_ORIGIN while that is blank. The request
+    # guard keeps accepting only BUTLER_AUTH_ORIGIN; this setting never widens what the application accepts.
     oidc_enabled: bool = False
+    oidc_redirect_origin: str = ""
     oidc_issuer: str = ""
     oidc_client_id: str = ""
     oidc_client_secret: SecretStr = SecretStr("")
@@ -148,7 +150,7 @@ class Settings(BaseSettings):
 
     @property
     def oidc_redirect_uri(self) -> str:
-        return self.auth_origin + "/api/v1/auth/oidc/callback"
+        return (self.oidc_redirect_origin or self.auth_origin) + "/api/v1/auth/oidc/callback"
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
@@ -256,6 +258,11 @@ class Settings(BaseSettings):
     def invoice_runtime_only(cls, value: str) -> str:
         # The exact spec 082 relay address is accepted here and nowhere else.
         return value if value == INVOICE_RELAY_URL else local_runtime_address(value)
+
+    @field_validator("oidc_redirect_origin")
+    @classmethod
+    def valid_oidc_redirect_origin(cls, value: str) -> str:
+        return value and cls.valid_auth_origin(value)
 
     @field_validator("auth_origin")
     @classmethod
