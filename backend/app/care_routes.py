@@ -77,3 +77,13 @@ def correct(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: care.correct(db, token, csrf, entry_id, body))
+
+
+@router.post("/entries/{entry_id}/void")
+def void(
+    entry_id: UUID,
+    body: t.VoidRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return execute(db, request, lambda token, csrf: care.void(db, token, csrf, entry_id, body))

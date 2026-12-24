@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, or_, select, text
 
 from app import care_proposals, identity
 from app import care_types as t
@@ -30,6 +30,7 @@ from app.models import (
 
 SCOPE = "parents_child"
 LIST_LIMIT = 200
+VOID = "typed_void"
 
 
 def iso(value: datetime) -> str:
@@ -110,8 +111,9 @@ def audit(db, user, event, journal_id, *, entities=None, **extra):
 # --- views ------------------------------------------------------------------------------------
 
 
-def pairs(journal_id: uuid.UUID):
-    return (
+def pairs(journal_id: uuid.UUID, *, voided: bool = False):
+    """Each entry with its current revision. A voided entry is left out unless ``voided`` is set."""
+    query = (
         select(CareEntry, CareEntryRevision)
         .join(
             CareEntryRevision,
@@ -123,6 +125,7 @@ def pairs(journal_id: uuid.UUID):
         )
         .where(CareEntry.journal_id == journal_id)
     )
+    return query if voided else query.where(CareEntryRevision.source != VOID)
 
 
 def occurrence_view(rev: CareEntryRevision) -> dict:
@@ -170,6 +173,8 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
             "occurrence": occurrence_view(rev),
             "values": rev.snapshot.get("values", {}),
             "note": rev.snapshot.get("note"),
+            "voided": rev.source == VOID,
+            "void_reason": rev.snapshot.get("void_reason"),
             "entered_at": iso(head.confirmed_at),
             "updated_at": iso(rev.revised_at),
             "actor": people.get(head.actor_id),
@@ -179,8 +184,9 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
     ]
 
 
-def load_pair(db, journal_id, entry_id):
-    row = db.execute(pairs(journal_id).where(CareEntry.entry_id == entry_id)).first()
+def load_pair(db, journal_id, entry_id, *, voided: bool = False):
+    query = pairs(journal_id, voided=voided).where(CareEntry.entry_id == entry_id)
+    row = db.execute(query).first()
     return None if row is None else (row[0], row[1])
 
 
@@ -388,6 +394,32 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
     newest = db.execute(
         base.order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id.desc()).limit(1)
     ).first()
+    # Voided entries sit where they were recorded, apart from the live ones, so either parent can
+    # open their history.
+    gone = db.execute(
+        pairs(journal.id, voided=True)
+        .where(
+            CareEntryRevision.source == VOID,
+            or_(
+                and_(
+                    CareEntryRevision.occurrence_precision == "exact",
+                    CareEntryRevision.occurred_at >= start,
+                    CareEntryRevision.occurred_at < end,
+                ),
+                and_(
+                    CareEntryRevision.occurrence_precision == "date_only",
+                    CareEntryRevision.occurred_on == day,
+                ),
+                and_(
+                    CareEntryRevision.occurrence_precision == "unknown",
+                    CareEntry.confirmed_at >= start,
+                    CareEntry.confirmed_at < end,
+                ),
+            ),
+        )
+        .order_by(CareEntryRevision.revised_at, CareEntry.entry_id)
+        .limit(LIST_LIMIT)
+    ).all()
     session.last_seen_at = now
     audit(db, user, "care.timeline_read", journal.id)
     return identity.Result(
@@ -400,6 +432,7 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
             "entries": entry_views(db, journal.id, exact),
             "date_only": entry_views(db, journal.id, dated),
             "uncertain": entry_views(db, journal.id, unknown),
+            "voided": entry_views(db, journal.id, gone),
             "latest": entry_views(db, journal.id, [newest])[0] if newest else None,
         },
     )
@@ -635,7 +668,7 @@ def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
     if isinstance(current, identity.Result):
         return current
     user, session = current
-    if load_pair(db, body.journal_id, entry_id) is None:
+    if load_pair(db, body.journal_id, entry_id, voided=True) is None:
         return identity.Result(404, {"detail": "Not found"})
     revisions = list(
         db.scalars(
@@ -663,6 +696,8 @@ def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
                     "occurrence": occurrence_view(r),
                     "values": r.snapshot.get("values", {}),
                     "note": r.snapshot.get("note"),
+                    "voided": r.source == VOID,
+                    "void_reason": r.snapshot.get("void_reason"),
                 }
                 for r in revisions
             ],
@@ -670,33 +705,52 @@ def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
     )
 
 
-def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
-    current = authority(db, token, csrf, body.journal_id, write=True)
-    if isinstance(current, identity.Result):
-        return current
-    user, session = current
-    pair = load_pair(db, body.journal_id, entry_id)
-    if pair is None:
-        return identity.Result(404, {"detail": "Not found"})
-    head, rev = pair
-    if rev.revision != body.expected_revision:
+def stale_or_voided(db, session, user, journal_id, entry_id, pair, expected_revision):
+    """Refuse a voided entry or an out-of-date revision; ``None`` means go ahead."""
+    rev = pair[1]
+    if rev.source == VOID:
+        return identity.Result(409, {"detail": "This entry was voided", "code": "entry_voided"})
+    if rev.revision != expected_revision:
         session.last_seen_at = identity.now_utc()
-        audit(db, user, "care.revision_conflict_read", body.journal_id, entities=[entry_id])
+        audit(db, user, "care.revision_conflict_read", journal_id, entities=[entry_id])
         return identity.Result(
             409,
             {
                 "detail": "This entry changed. Review the current version.",
                 "code": "revision_conflict",
-                "current": one_view(db, body.journal_id, pair),
+                "current": one_view(db, journal_id, pair),
             },
         )
+    return None
+
+
+def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    pair = load_pair(db, body.journal_id, entry_id, voided=True)
+    if pair is None:
+        return identity.Result(404, {"detail": "Not found"})
+    head, rev = pair
+    refused = stale_or_voided(
+        db, session, user, body.journal_id, entry_id, pair, body.expected_revision
+    )
+    if refused is not None:
+        return refused
     now = identity.now_utc()
     existing = rev.snapshot.get("values", {})
+    cleared = set(body.clear_values or ())
+    if not cleared <= t.field_names(head.entry_type):
+        return identity.Result(422, {"detail": "Invalid request"})
+    kept = {k: v for k, v in existing.items() if k not in cleared}
     try:
-        values = t.canonical_values(head.entry_type, {**existing, **(body.values or {})})
+        values = t.canonical_values(head.entry_type, {**kept, **(body.values or {})})
     except ValueError:
         return identity.Result(422, {"detail": "Invalid request"})
-    note = body.note if body.note is not None else rev.snapshot.get("note")
+    note = None if body.clear_note else rev.snapshot.get("note")
+    if body.note is not None:
+        note = body.note
     occurrence = resolved_from(rev)
     if body.occurrence is not None:
         occurrence = t.resolve_occurrence(body.occurrence, now, correction=True)
@@ -731,3 +785,49 @@ def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
     return identity.Result(
         200, one_view(db, body.journal_id, load_pair(db, body.journal_id, entry_id))
     )
+
+
+def void(db, token, csrf, entry_id: uuid.UUID, body: t.VoidRequest):
+    """Withdraw an entry by appending a final revision. Nothing is deleted; history keeps it all."""
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    pair = load_pair(db, body.journal_id, entry_id, voided=True)
+    if pair is None:
+        return identity.Result(404, {"detail": "Not found"})
+    head, rev = pair
+    refused = stale_or_voided(
+        db, session, user, body.journal_id, entry_id, pair, body.expected_revision
+    )
+    if refused is not None:
+        return refused
+    now = identity.now_utc()
+    number = rev.revision + 1
+    # The void keeps what it withdrew (values and note) so the timeline of voided entries can say what
+    # they were; the earlier revisions are untouched.
+    snapshot = snapshot_of(
+        head.entry_type, rev.snapshot.get("values", {}), rev.snapshot.get("note")
+    )
+    snapshot.update(voided=True, void_reason=body.reason)
+    db.add(
+        CareEntryRevision(
+            journal_id=body.journal_id,
+            entry_id=entry_id,
+            revision=number,
+            actor_id=user.id,
+            revised_at=now,
+            source=VOID,
+            occurrence_precision=rev.occurrence_precision,
+            occurred_at=rev.occurred_at,
+            occurred_on=rev.occurred_on,
+            occurrence_source=rev.occurrence_source,
+            snapshot=snapshot,
+        )
+    )
+    db.flush()
+    head.current_revision = number
+    db.flush()
+    session.last_seen_at = now
+    audit(db, user, "care.entry_voided", body.journal_id, entities=[entry_id], revision=number)
+    return identity.Result(200, {"entry_id": str(entry_id), "voided": True, "revision": number})

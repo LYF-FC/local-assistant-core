@@ -54,6 +54,11 @@ with SessionLocal.begin() as db:
         # Two parents each saved at least once, a merge and a "different" decision both happened.
         if not (entries >= 6 and revisions > entries and receipts >= 4 and merged >= 1):
             raise RuntimeError(f"Unexpected journal state: {entries} entries, {revisions} revisions, {receipts} receipts, {merged} merges")
+        voids = db.scalar(
+            select(func.count()).select_from(CareEntryRevision).where(CareEntryRevision.source == "typed_void")
+        )
+        if voids != 1:
+            raise RuntimeError(f"Expected exactly one voided entry from the browser run, found {voids}")
         authors = db.scalar(select(func.count(func.distinct(CareEntryRevision.actor_id))))
         if authors != 2:
             raise RuntimeError("Both synthetic parents should have contributed")
@@ -61,7 +66,7 @@ with SessionLocal.begin() as db:
             f"{row.metadata_json} {row.before_json} {row.after_json}"
             for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("care.%")))
         )
-        for marker in ("browser-care-note-marker", "She looked at the snow"):
+        for marker in ("browser-care-note-marker", "She looked at the snow", "browser-care-void-marker", "synthetic-syrup"):
             if marker in audit:
                 raise RuntimeError("Journal content reached the audit trail")
         if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.access_denied")):

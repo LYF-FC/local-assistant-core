@@ -384,15 +384,32 @@ class TimelineRequest(JournalOnly):
 
 
 class CorrectRequest(JournalOnly):
+    """``clear_values`` and ``clear_note`` are the only way to remove something; omitted stays as is."""
+
     expected_revision: int = Field(strict=True, ge=1)
     occurrence: OccurrenceInput | None = None
     values: dict | None = None
     note: Long | None = None
+    clear_values: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    clear_note: Literal[True] | None = None
 
     @model_validator(mode="after")
     def something(self):
-        if self.occurrence is None and not self.values and self.note is None:
+        if (
+            self.occurrence is None
+            and not self.values
+            and self.note is None
+            and self.clear_values is None
+            and self.clear_note is None
+        ):
             raise ValueError("Nothing to correct")
+        if self.clear_note is not None and self.note is not None:
+            raise ValueError("A note cannot be both set and cleared")
+        if self.clear_values is not None:
+            if len(set(self.clear_values)) != len(self.clear_values):
+                raise ValueError("A value is cleared once")
+            if set(self.clear_values) & set(self.values or {}):
+                raise ValueError("A value cannot be both set and cleared")
         if (
             self.occurrence is not None
             and self.occurrence.precision == "exact"
@@ -400,6 +417,11 @@ class CorrectRequest(JournalOnly):
         ):
             raise ValueError("A corrected exact time must be given")
         return self
+
+
+class VoidRequest(JournalOnly):
+    expected_revision: int = Field(strict=True, ge=1)
+    reason: Medium
 
 
 def canonical_json(value: object) -> bytes:

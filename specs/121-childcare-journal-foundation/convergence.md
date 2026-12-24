@@ -68,7 +68,7 @@ Tested at which level: see the handoff for the commands run. PostgreSQL and brow
 | F6 | Occurrence instants and dates and the timeline day are bounded to 2000-01-01 through 2100-12-31; extreme values are 422. Tests at route and pure level. |
 | F3 | Stale statements corrected here, in the 0057 docstring, the spec and the PostgreSQL test header. |
 
-Not done from the review: F4 (clearing a wrong value, voiding an entry, adding an omitted value), F5 (restored-backup revocation test) and the Q3 follow-up remain open.
+Not done from the review at that time: F4 (clearing a wrong value, voiding an entry, adding an omitted value; now task 3.18 below), F5 (restored-backup revocation test) and the Q3 follow-up remain open.
 
 ## Proposer review items C1, C2, C3, C7, C8 (task 3.17)
 
@@ -87,3 +87,25 @@ Tested at which level (run here): 91 unit tests in `tests/test_care_proposals.py
 Not run: PostgreSQL tests and browser tests (they do not run here). No migration, grant, route, frontend file or browser test changed, so neither level is affected by this fix in a way I could test; the frontend renders the new questions only through the two question shapes it already had, and I did not open the review screen to look at them. The new wording and the use of `choose_occurrence` for "not understood" and unit confirmation have therefore not been seen by a person.
 
 Behaviour changes a reviewer should know: part-of-day words (`night`, `ce matin`, `esta noche`, and similar) and any unused number now ask instead of being saved as "now" or ignored, so some sentences that used to be `clear` now need one tap; "ate 2 apples" is one of them. These choices are listed as open question Q2b in spec.md; the owner has not answered them. Items still open from the handoff are listed in the owner's handoff, not here.
+
+## Void and explicit clearing (task 3.18, handoff item C4, review finding F4)
+
+Source: the owner's handoff of 24 December 2026, item C4 only. Base c2d889f.
+
+What is implemented: a `typed_void` revision with a reason (`POST /entries/{id}/void`); voided entries leave the day groups, "latest", duplicate search and `/read` but stay in `/history` for both parents and in a separate `voided` list on the timeline; `correct` accepts `clear_values` and `clear_note`; the phone panel shows every correctable field of the type (so a missing value can be added and a value or the note cleared by emptying it), a void form with a required reason, and a read-only voided view with its history. Migration 0057 was edited in place (no new number): `typed_void` in the source CHECK and three rules in `butler_care_revision_guard`. **No grant changed.**
+
+| Item | Reproduced at c2d889f | Result |
+|---|---|---|
+| Void with a reason | Yes: no route (the new route tests failed) | Done at route, database-rule and phone level, tested as below |
+| Clear a value or note | Yes: `clear_values` and `clear_note` were refused as unknown fields, so a value could not be removed | Done |
+| Add a missing value | **No at the API**: `values` already merged a new field (the new API test passed at the starting commit). **Yes on the phone screen**, which only offered fields that already had a value | Phone form lists all fields of the type; no API change was needed for this part |
+
+Owner decisions needed: approve the two constraint changes to 0057 (list in spec.md, "Database and grants") and answer Q9 (who may void, mandatory reason, no un-void, export and erasure of voided data). Nothing else about migrations or grants changed.
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_journal.py`, `tests/test_care_types.py` and `tests/test_care_proposals.py` together, 201 passed (SQLite route tests through the real app and login: void hides from timeline, latest, duplicates and read yet stays in history for both parents; void needs a reason of 1 to 200 characters and a current revision, takes no later revision, a second void or a correction is 409 `entry_voided`; clearing a value and the note, adding a missing value, six refused clear requests, a required value that cannot be cleared; audit rows hold ids and the revision only). Frontend `npm test` (client parsing, `diffValues`, `voidEntry`) and `npm run typecheck`. `ruff check` and `ruff format`.
+- Written, **not run here**: `tests/integration/test_care_journal_postgres.py::test_the_database_guards_void_revisions_and_the_routes_void_on_the_runtime_role` (each trigger rule and the closed source list on a fresh disposable database as the table owner, then void, history and duplicate checks through the routes as the restricted runtime role, with no void reason in audit); `frontend/e2e/care-journal.spec.ts` case "a mistaken medicine entry is corrected, voided on the phone screen and both parents see the void in its history" (390 px viewport, two parents in separate sessions) and the stricter `scripts/care-browser-fixtures.py` check. The browser case is in the file that `scripts/test-containers.sh` already runs with `BUTLER_CARE_BROWSER_TESTS=1`, so hosted CI will run it; I did not change the script. PostgreSQL and browser tests do not run on this machine.
+- The PL/pgSQL rules were checked by reading only. Until hosted CI or a disposable PostgreSQL runs them, they are unproven, as is the migration round trip 0056 ↔ 0057 with the edited text.
+
+Not changed or still open: voided entries are not exported or erased (Q5, Q9); a voided entry does not appear in a replayed confirmation's `entries` (the receipt still lists its id); lists such as `foods` still cannot be edited on the phone; the date field of the correction form is item C5 and was not touched; F5 and Q3 are open.

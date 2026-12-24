@@ -16,6 +16,17 @@ The proposed first-slice tables, parent authorization and transaction boundaries
 - C1, C2, C3, C7, C8 (owner handoff of 24 December 2026, text proposer only): `app/care_proposals.py` gains `read_when` (clock, relative day, "ago", numeric date, unparsed time words), a negation check before type matching, combined hour and minute durations, a leftover pass that reports time words and numbers nothing used, the full type list for unmatched text, medicine brand names and the unitless temperature rule. Every extraction runs on the same text with understood time words blanked, so `2 hours ago` is never also read as a sleep duration. Questions reuse the two shapes the review screen already accepts; no frontend, migration, grant or API change. Tests were written first in `tests/test_care_proposals.py` and failed at c1fd4d7.
 - F3: stale "not run" statements in convergence.md, the 0057 docstring and the PostgreSQL test header now cite hosted run 51324781337 at 724b8df. Owner-approval statements are unchanged in substance.
 
+## Void and explicit clearing (C4, review finding F4)
+
+Design, smallest change that meets the handoff item:
+
+- Schema (migration 0057 edited in place, owner approval pending): `typed_void` joins the revision source CHECK; the revision guard checks the void marker and reason and refuses any revision after a void. Grants unchanged. A void is an ordinary revision insert plus the existing pointer update, so the table stays append-only for the runtime role.
+- `care_journal.pairs()` hides voided entries by default (so timeline groups, latest, duplicate search, read and the receipt replay never see them); history, void and correct ask for them explicitly. The timeline adds a `voided` list so a voided entry can be opened from the phone.
+- `CorrectRequest` gains `clear_values` and `clear_note`; `correct` removes the named values before merging, then validates as before. New `VoidRequest` and `care_journal.void`; route `/entries/{id}/void`.
+- Audit: `care.entry_voided` with ids and revision only.
+- Frontend: `care-api.ts` gets `voidEntry`, the per-type `correctable` field list and `diffValues` (what to set, what to clear); `CarePanel.tsx` shows every field of the type, a void form and a read-only voided view reached from a "Voided entries" list.
+- Tests, written first and confirmed failing at c2d889f (the four void/clear route tests; the missing-value API test passed, so adding a value was never an API gap): SQLite route tests; PostgreSQL test of the trigger rules and the routes on the restricted role (fresh database); vitest for the client; a phone-viewport Playwright case in the existing, already switched-on `care-journal.spec.ts`; the fixture `check` step now expects exactly one voided entry and no void reason in the audit trail.
+
 ## Implementation plan for the typed slice
 
 | Unit | Responsibility |

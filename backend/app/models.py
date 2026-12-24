@@ -1776,7 +1776,7 @@ class CareEntryRevision(Base):
         ),
         CheckConstraint("revision >= 1", name="ck_care_revision_positive"),
         CheckConstraint(
-            "source IN ('typed_entry','typed_merge','typed_correction')",
+            "source IN ('typed_entry','typed_merge','typed_correction','typed_void')",
             name="ck_care_revision_source",
         ),
         CheckConstraint(

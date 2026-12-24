@@ -933,3 +933,153 @@ def test_extreme_date_only_values_are_a_422_not_a_500(world, on):
     )
     assert response.status_code == 422 and response.json() == {"detail": "Invalid request"}
     assert count(world, CareEntry) == 0
+
+
+# --- C4: void, explicit clearing and adding a missing value ------------------------------------
+
+
+def void_body(world, revision, reason="synthetic-void-reason"):
+    return {"journal_id": world.ids["main"], "expected_revision": revision, "reason": reason}
+
+
+def medicine(**changes):
+    return {
+        "type": "medicine",
+        "values": {"kind": "medicine", "name": "synthetic-syrup", "amount": 5, "unit": "ml"},
+        **changes,
+    }
+
+
+def test_a_voided_entry_leaves_timeline_latest_and_duplicate_checks_but_stays_in_history(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    saved = confirm(a, world, [medicine(note="synthetic-note-marker")])
+    assert saved.status_code == 201
+    entry = saved.json()["entries"][0]
+    voided = b.post(f"/entries/{entry['id']}/void", void_body(world, 1))
+    assert voided.status_code == 200 and voided.json()["voided"] is True
+    journal = {"journal_id": world.ids["main"]}
+    for actor in (a, b):
+        day = timeline(actor, world).json()
+        assert day["entries"] == [] and day["latest"] is None
+        assert [e["id"] for e in day["voided"]] == [entry["id"]]
+        assert day["voided"][0]["void_reason"] == "synthetic-void-reason"
+        history = actor.post(f"/entries/{entry['id']}/history", journal).json()["revisions"]
+        assert [r["source"] for r in history] == ["typed_entry", "typed_void"]
+        assert history[0]["values"]["name"] == "synthetic-syrup" and history[0]["voided"] is False
+        assert history[1]["voided"] is True and history[1]["void_reason"] == "synthetic-void-reason"
+        assert actor.post(f"/entries/{entry['id']}/read", journal).status_code == 404
+    # The other parent's identical entry is not offered the voided one as a duplicate.
+    again = confirm(b, world, [medicine()])
+    assert again.status_code == 201 and again.json()["entries"][0]["id"] != entry["id"]
+    # The live entry of the other parent is still offered as a duplicate.
+    assert confirm(a, world, [medicine()]).status_code == 409
+    draft = b.post("/draft", {**journal, "text": "vitamin", "language": "en"})
+    assert draft.status_code == 200
+
+
+def test_a_voided_entry_takes_no_further_revision_and_needs_a_reason_and_current_revision(world):
+    entry = first_feeding(world)
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    path = f"/entries/{entry['id']}/void"
+    for reason in ("", "   ", "x" * 201):
+        assert a.post(path, void_body(world, 1, reason)).status_code == 422
+    stale = a.post(path, void_body(world, 2))
+    assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
+    assert a.post(path, {**void_body(world, 1), "type": "diaper"}).status_code == 422
+    assert count(world, CareEntryRevision) == 1
+    assert a.post(path, void_body(world, 1)).status_code == 200
+    again = a.post(path, void_body(world, 2))
+    assert again.status_code == 409 and again.json()["code"] == "entry_voided"
+    fixed = a.post(
+        f"/entries/{entry['id']}/correct",
+        {"journal_id": journal, "expected_revision": 2, "note": "late"},
+    )
+    assert fixed.status_code == 409 and fixed.json()["code"] == "entry_voided"
+    assert count(world, CareEntryRevision) == 2
+
+
+def test_a_value_and_a_note_can_be_cleared_explicitly_and_a_missing_value_added(world):
+    entry = first_feeding(
+        world, note="synthetic-note-marker", values={"kind": "bottle", "amount_ml": 100}
+    )
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    path = f"/entries/{entry['id']}/correct"
+    cleared = a.post(
+        path,
+        {
+            "journal_id": journal,
+            "expected_revision": 1,
+            "clear_values": ["amount_ml"],
+            "clear_note": True,
+        },
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["values"] == {"kind": "bottle"} and cleared.json()["note"] is None
+    history = a.post(f"/entries/{entry['id']}/history", {"journal_id": journal}).json()["revisions"]
+    assert history[0]["values"]["amount_ml"] == "100"
+    assert history[0]["note"] == "synthetic-note-marker"
+
+
+def test_a_missing_value_can_be_added_to_an_existing_entry(world):
+    entry = first_feeding(world, values={"kind": "bottle"})
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    added = a.post(
+        f"/entries/{entry['id']}/correct",
+        {"journal_id": journal, "expected_revision": 1, "values": {"duration_min": 15}},
+    )
+    assert added.status_code == 200
+    assert added.json()["values"] == {"kind": "bottle", "duration_min": 15}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"clear_values": ["nonsense"]},
+        {"clear_values": ["amount_ml"], "values": {"amount_ml": 90}},
+        {"clear_note": True, "note": "both"},
+        {"clear_values": []},
+        {"clear_values": ["kind", "kind"]},
+        {"clear_note": False},
+    ],
+)
+def test_clearing_refuses_unknown_fields_contradictions_and_empty_requests(world, change):
+    entry = first_feeding(world, note="synthetic-note-marker")
+    response = world.actor("parent-a").post(
+        f"/entries/{entry['id']}/correct",
+        {"journal_id": world.ids["main"], "expected_revision": 1, **change},
+    )
+    assert response.status_code == 422
+    assert count(world, CareEntryRevision) == 1
+
+
+def test_a_required_value_cannot_be_cleared(world):
+    a = world.actor("parent-a")
+    saved = confirm(a, world, [{"type": "observation", "values": {"text": "synthetic"}}])
+    entry = saved.json()["entries"][0]
+    response = a.post(
+        f"/entries/{entry['id']}/correct",
+        {"journal_id": world.ids["main"], "expected_revision": 1, "clear_values": ["text"]},
+    )
+    assert response.status_code == 422 and count(world, CareEntryRevision) == 1
+
+
+def test_void_and_clearing_are_audited_with_ids_only(world):
+    a = world.actor("parent-a")
+    saved = confirm(
+        a,
+        world,
+        [bottle(note="synthetic-note-marker", values={"kind": "bottle", "amount_ml": 4242})],
+    )
+    entry = saved.json()["entries"][0]
+    cleared = a.post(
+        f"/entries/{entry['id']}/correct",
+        {"journal_id": world.ids["main"], "expected_revision": 1, "clear_note": True},
+    )
+    assert cleared.status_code == 200
+    assert a.post(f"/entries/{entry['id']}/void", void_body(world, 2)).status_code == 200
+    (event,) = care_events(world, "care.entry_voided")
+    assert event.metadata_json["entry_ids"] == [entry["id"]]
+    assert event.metadata_json["revision"] == 3
+    rows = event, *care_events(world, "care.entry_corrected")
+    assert_ids_only(rows)
+    assert "synthetic-void-reason" not in " ".join(str(r.metadata_json) for r in rows)

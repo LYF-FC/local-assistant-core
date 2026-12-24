@@ -11,12 +11,17 @@ independent code review. The author could not run PostgreSQL; the hosted CI run 
 724b8df executed the migration and the care PostgreSQL tests (11 tests, 0 skipped in the integration
 suite) on a disposable PostgreSQL, which is evidence of behaviour, not owner approval of the migration.
 
+Spec 121 C4 (void and explicit clearing) edits this unmerged migration in place: the source CHECK
+gains ``typed_void`` and the revision guard gains the three void rules above. The grants are unchanged.
+This change awaits owner approval like the rest of the schema.
+
 Schema only. Five tables (see specs/121-childcare-journal-foundation/storage.md), CHECK constraints in
 place of enum types, and four trigger functions:
 
 * ``butler_care_journal_guard``: the journal timezone must be a known IANA name;
 * ``butler_care_revision_guard``: a revision belongs to an existing entry, carries the entry's type and
-  is exactly the next number;
+  is exactly the next number; a ``typed_void`` revision (and only that source) is marked ``voided`` in
+  its snapshot with a reason of 1 to 200 characters, and a voided entry takes no further revision;
 * ``butler_care_pointer_guard`` (deferred constraint trigger on entries and revisions): at commit the
   entry's ``current_revision`` is the greatest revision;
 * ``butler_care_receipt_guard``: a receipt lists distinct entry ids that all belong to its journal.
@@ -102,6 +107,19 @@ BEGIN
     WHERE r.journal_id = NEW.journal_id AND r.entry_id = NEW.entry_id;
   IF NEW.revision <> newest + 1 THEN
     RAISE EXCEPTION 'Care revisions must be consecutive' USING ERRCODE = '23514';
+  END IF;
+  IF (NEW.source = 'typed_void') IS DISTINCT FROM coalesce(NEW.snapshot -> 'voided' = 'true'::jsonb, false) THEN
+    RAISE EXCEPTION 'Only a void revision is marked voided' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.source = 'typed_void' AND (
+       jsonb_typeof(NEW.snapshot -> 'void_reason') IS DISTINCT FROM 'string'
+       OR char_length(btrim(NEW.snapshot ->> 'void_reason')) NOT BETWEEN 1 AND 200) THEN
+    RAISE EXCEPTION 'A void revision carries a reason' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.care_entry_revisions r
+             WHERE r.journal_id = NEW.journal_id AND r.entry_id = NEW.entry_id
+               AND r.source = 'typed_void') THEN
+    RAISE EXCEPTION 'A voided care entry takes no further revision' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END
@@ -225,7 +243,7 @@ def upgrade():
         ),
         sa.CheckConstraint("revision >= 1", name="ck_care_revision_positive"),
         sa.CheckConstraint(
-            "source IN ('typed_entry','typed_merge','typed_correction')",
+            "source IN ('typed_entry','typed_merge','typed_correction','typed_void')",
             name="ck_care_revision_source",
         ),
         sa.CheckConstraint(

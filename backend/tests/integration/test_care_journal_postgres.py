@@ -2,7 +2,8 @@
 
 Written without a local PostgreSQL (the author could not run them). Hosted CI run 51324781337 at head
 724b8df executed this module against a disposable PostgreSQL 17 with no skips. Re-run it for any later
-head; a hosted pass at one head says nothing about another.
+head; a hosted pass at one head says nothing about another. The void test at the end (C4, migration 0057
+edited in place) was written after that run and has not been run on PostgreSQL by its author.
 
 Every test uses its own fresh database from the ``fresh_database`` fixture (a copy of one migrated
 template, dropped afterwards). That is deliberate: confirmed entries, revisions and receipts can never
@@ -589,3 +590,140 @@ def test_journal_content_is_absent_from_memory_and_answer_surfaces(fresh_databas
         assert value["model_invoked"] is False and value["execution_allowed"] is False
         assert value["retrieval"]["candidates"] == 0
         assert secret not in answer.text
+
+
+# --- C4: void revisions (migration 0057, edited in place) ---------------------------------------
+
+
+def test_the_database_guards_void_revisions_and_the_routes_void_on_the_runtime_role(
+    fresh_database,
+):
+    with world(fresh_database) as w:
+        journal, actor = uuid.UUID(w.main), w.ids["a"]
+        entry = uuid.uuid4()
+
+        def insert(db, number, source, snapshot, entry_id=entry):
+            db.execute(
+                text(
+                    "INSERT INTO care_entry_revisions VALUES "
+                    "(:j,:e,:n,:a,now(),:src,'exact',now(),NULL,'entry_time',CAST(:s AS jsonb))"
+                ),
+                {
+                    "j": journal,
+                    "e": entry_id,
+                    "n": number,
+                    "a": actor,
+                    "src": source,
+                    "s": json.dumps(snapshot),
+                },
+            )
+
+        plain = {"type": "diaper", "values": {}}
+        with w.db.owner.begin() as db:
+            db.execute(
+                text(
+                    "INSERT INTO care_entries VALUES (:j,:e,'diaper','exact',now(),NULL,:a,now(),1)"
+                ),
+                {"j": journal, "e": entry, "a": actor},
+            )
+            insert(db, 1, "typed_entry", plain)
+        refused = {
+            "a void source must be marked voided": ("typed_void", plain, "marked voided"),
+            "only a void is marked voided": (
+                "typed_correction",
+                {**plain, "voided": True, "void_reason": "r"},
+                "marked voided",
+            ),
+            "a void needs a reason": (
+                "typed_void",
+                {**plain, "voided": True},
+                "carries a reason",
+            ),
+            "a blank reason": (
+                "typed_void",
+                {**plain, "voided": True, "void_reason": "   "},
+                "carries a reason",
+            ),
+            "a reason that is not text": (
+                "typed_void",
+                {**plain, "voided": True, "void_reason": 5},
+                "carries a reason",
+            ),
+            "a reason over 200 characters": (
+                "typed_void",
+                {**plain, "voided": True, "void_reason": "x" * 201},
+                "carries a reason",
+            ),
+        }
+        for source, snapshot, message in refused.values():
+            with pytest.raises(DBAPIError, match=message), w.db.owner.begin() as db:
+                insert(db, 2, source, snapshot)
+        with pytest.raises(IntegrityError):  # the source list is closed
+            with w.db.owner.begin() as db:
+                insert(db, 2, "typed_delete", plain)
+        voided = {**plain, "voided": True, "void_reason": "synthetic reason"}
+        with w.db.owner.begin() as db:
+            insert(db, 2, "typed_void", voided)
+            db.execute(
+                text("UPDATE care_entries SET current_revision=2 WHERE entry_id=:e"), {"e": entry}
+            )
+        with pytest.raises(DBAPIError, match="no further revision"):
+            with w.db.owner.begin() as db:
+                insert(db, 3, "typed_correction", plain)
+        with pytest.raises(DBAPIError, match="no further revision"):
+            with w.db.owner.begin() as db:
+                insert(db, 3, "typed_void", voided)
+        assert scalar(w.db, "SELECT count(*) FROM care_entry_revisions") == 2
+
+        # Through the real routes as the restricted runtime role.
+        a, b = w.client("a"), w.client("b")
+        saved = confirm(
+            a,
+            w.main,
+            [{"type": "medicine", "values": {"kind": "medicine", "name": "synthetic-syrup"}}],
+        )
+        assert saved.status_code == 201
+        mistaken = saved.json()["entries"][0]
+        path = f"/entries/{mistaken['id']}"
+        stale = call(
+            b, path + "/void", {"journal_id": w.main, "expected_revision": 2, "reason": "synthetic"}
+        )
+        assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
+        gone = call(
+            b,
+            path + "/void",
+            {"journal_id": w.main, "expected_revision": 1, "reason": "synthetic-void-reason"},
+        )
+        assert gone.status_code == 200 and gone.json()["revision"] == 2
+        again = call(
+            a,
+            path + "/void",
+            {"journal_id": w.main, "expected_revision": 2, "reason": "synthetic-again"},
+        )
+        assert again.status_code == 409 and again.json()["code"] == "entry_voided"
+        for parent in (a, b):
+            day = call(parent, "/timeline", {"journal_id": w.main}).json()
+            assert day["entries"] == [] and day["latest"] is None
+            assert [e["id"] for e in day["voided"]] == [mistaken["id"]]
+            revisions = call(parent, path + "/history", {"journal_id": w.main}).json()["revisions"]
+            assert [r["source"] for r in revisions] == ["typed_entry", "typed_void"]
+            assert revisions[1]["void_reason"] == "synthetic-void-reason"
+        # The voided entry is not offered as a duplicate; the other parent saves a fresh one.
+        fresh = confirm(
+            b,
+            w.main,
+            [{"type": "medicine", "values": {"kind": "medicine", "name": "synthetic-syrup"}}],
+        )
+        assert fresh.status_code == 201 and fresh.json()["entries"][0]["id"] != mistaken["id"]
+        audit = scalar(
+            w.db,
+            "SELECT count(*) FROM audit_events WHERE event_type='care.entry_voided' "
+            "AND CAST(metadata_json AS text) LIKE '%synthetic-void-reason%'",
+        )
+        assert audit == 0
+        assert (
+            scalar(w.db, "SELECT count(*) FROM audit_events WHERE event_type='care.entry_voided'")
+            == 1
+        )
+        # A void never deletes: every revision is still there, and the grants are unchanged.
+        assert scalar(w.db, "SELECT count(*) FROM care_entry_revisions") == 5

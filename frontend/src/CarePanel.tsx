@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, shiftDay, submissionKey, zonedInstant } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 import type { ConfirmItem, Conflict, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
@@ -24,7 +24,7 @@ function payload(items: Item[]): ConfirmItem[] {
 
 function EntryLine({ entry, timezone, onOpen }: { entry: Entry; timezone: string; onOpen: (entry: Entry) => void }) {
   const detail = describeValues(entry.values);
-  return <li><button type="button" className="care-entry" onClick={() => onOpen(entry)}><strong>{occurrenceLabel(entry.occurrence, timezone)}</strong> {title(entry.type)}{detail && ` · ${detail}`}{entry.note && ` · ${entry.note}`}<span className="hint"> · {entry.contributors.length > 1 ? entry.contributors.map(c => c.display_name).join(" + ") : person(entry)}{entry.revision > 1 ? ` · revision ${entry.revision}` : ""}</span></button></li>;
+  return <li className={entry.voided ? "care-left" : undefined}><button type="button" className="care-entry" onClick={() => onOpen(entry)}><strong>{occurrenceLabel(entry.occurrence, timezone)}</strong> {title(entry.type)}{detail && ` · ${detail}`}{entry.note && ` · ${entry.note}`}{entry.voided && ` · Voided: ${entry.void_reason ?? "no reason given"}`}<span className="hint"> · {entry.contributors.length > 1 ? entry.contributors.map(c => c.display_name).join(" + ") : person(entry)}{entry.revision > 1 ? ` · revision ${entry.revision}` : ""}</span></button></li>;
 }
 
 export default function CarePanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
@@ -127,14 +127,16 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   async function showHistory(entry: Entry) {
     try { const revisions = await entryHistory(entry.journal_id, entry.id, csrf); if (live.current) setHistory(revisions); } catch (err) { fail(err); }
   }
-  async function correct(entry: Entry, form: { note: string; time: string; values: Values }) {
+  async function correct(entry: Entry, form: { note: string; time: string; values: Record<string, string> }) {
     if (busy) return;
     setBusy(true); setError("");
-    const changed: Values = {};
-    for (const [key, value] of Object.entries(form.values)) if (JSON.stringify(entry.values[key]) !== JSON.stringify(value)) changed[key] = value;
-    const body: { expected_revision: number; values?: Values; note?: string; occurrence?: OccurrenceInput } = { expected_revision: entry.revision };
-    if (Object.keys(changed).length) body.values = changed;
-    if (form.note.trim() && form.note.trim() !== (entry.note ?? "")) body.note = form.note.trim();
+    const { values, clear } = diffValues(entry.type, entry.values, form.values);
+    const body: { expected_revision: number; values?: Values; note?: string; occurrence?: OccurrenceInput; clear_values?: string[]; clear_note?: true } = { expected_revision: entry.revision };
+    if (Object.keys(values).length) body.values = values;
+    if (clear.length) body.clear_values = clear;
+    const note = form.note.trim();
+    if (note && note !== (entry.note ?? "")) body.note = note;
+    else if (!note && entry.note) body.clear_note = true;
     const local = entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "";
     if (form.time && form.time !== local) body.occurrence = { precision: "exact", at: zonedInstant(new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(entry.occurrence.at ?? Date.now())), form.time, timezone) };
     try {
@@ -144,6 +146,16 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       if (result.kind === "saved") { setSelected(result.entry); setHistory(null); setMessage("Correction saved. Earlier values stay in the history."); await refresh(); }
       else { setSelected(result.current); setMessage("This entry changed. The current version is shown; apply your correction again."); }
     } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+  }
+  async function voidIt(entry: Entry, reason: string) {
+    if (busy || !reason.trim()) return;
+    setBusy(true); setError("");
+    try {
+      const result = await voidEntry(entry.journal_id, entry.id, entry.revision, reason.trim(), csrf);
+      if (!live.current) return;
+      if (result.kind === "voided") { setSelected(null); setHistory(null); setMessage("Entry voided. It left the timeline and stays in the history."); await refresh(); }
+      else { setSelected(result.current); setMessage("This entry changed. The current version is shown; void it again if it is still wrong."); }
+    } catch (err) { fail(err); await refresh(); } finally { if (live.current) setBusy(false); }
   }
 
   if (journals === null) return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2><p>Loading…</p></section>;
@@ -183,25 +195,37 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       {timeline && <><ul className="memory-list">{entriesToday.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>
         {timeline.date_only.length > 0 && <><h4>Date only</h4><ul className="memory-list">{timeline.date_only.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
         {timeline.uncertain.length > 0 && <><h4>Time unknown</h4><ul className="memory-list">{timeline.uncertain.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
-        {!entriesToday.length && !timeline.date_only.length && !timeline.uncertain.length && <p>Nothing recorded for this day.</p>}</>}
+        {!entriesToday.length && !timeline.date_only.length && !timeline.uncertain.length && <p>Nothing recorded for this day.</p>}
+        {timeline.voided.length > 0 && <><h4>Voided entries</h4><ul className="memory-list">{timeline.voided.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</>}
     </section>
-    {selected && <Correction key={`${selected.id}-${selected.revision}`} entry={selected} timezone={timezone} busy={busy} history={history} onCorrect={correct} onHistory={() => void showHistory(selected)} onClose={() => { setSelected(null); setHistory(null); }} />}
+    {selected && <Correction key={`${selected.id}-${selected.revision}`} entry={selected} timezone={timezone} busy={busy} history={history} onCorrect={correct} onVoid={voidIt} onHistory={() => void showHistory(selected)} onClose={() => { setSelected(null); setHistory(null); }} />}
   </section>;
 }
 
-function Correction({ entry, timezone, busy, history, onCorrect, onHistory, onClose }: { entry: Entry; timezone: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; time: string; values: Values }) => void; onHistory: () => void; onClose: () => void }) {
+function Correction({ entry, timezone, busy, history, onCorrect, onVoid, onHistory, onClose }: { entry: Entry; timezone: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; time: string; values: Record<string, string> }) => void; onVoid: (entry: Entry, reason: string) => void; onHistory: () => void; onClose: () => void }) {
   const [note, setNote] = useState(entry.note ?? "");
   const [time, setTime] = useState(entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "");
-  const [values, setValues] = useState<Values>(entry.values);
-  const scalar = Object.entries(entry.values).filter(([, v]) => !Array.isArray(v));
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(correctable[entry.type].map(f => [f.name, f.name in entry.values ? String(entry.values[f.name]) : ""])));
+  const [reason, setReason] = useState("");
+  const shown = (
+    <>
+      <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
+      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values) || "no details"}</li>)}</ul></section>}
+    </>
+  );
+  if (entry.voided) return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · voided</h3>
+    <p>{describeValues(entry.values) || "No details recorded."} · Voided: {entry.void_reason ?? "no reason given"} · entered by {person(entry)}</p>{shown}</article>;
   return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · revision {entry.revision}</h3>
     <p>{describeValues(entry.values) || "No details recorded."} · entered by {person(entry)}</p>
     <form aria-label="Correct entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onCorrect(entry, { note, time, values }); }}><fieldset disabled={busy}>
-      {scalar.map(([key, value]) => <label key={key}>{key.replace("_", " ")}<input aria-label={key.replace("_", " ")} value={String(values[key] ?? "")} onChange={e => setValues({ ...values, [key]: typeof value === "number" ? Number(e.target.value) : e.target.value })} /></label>)}
+      {correctable[entry.type].map(f => <label key={f.name}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })}><option value="">Not recorded</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} step={f.kind === "number" ? "any" : undefined} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })} />}</label>)}
       {entry.occurrence.precision === "exact" && <label>Time ({timezone})<input aria-label="Time" type="time" value={time} onChange={e => setTime(e.target.value)} /></label>}
       <label>Note<input aria-label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
+      <p className="hint">Empty a field to clear it.</p>
       <button type="submit">Save correction</button></fieldset></form>
-    <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
-    {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {describeValues(r.values) || "no details"}</li>)}</ul></section>}
+    <form aria-label="Void entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onVoid(entry, reason); }}><fieldset disabled={busy}>
+      <label>Reason for voiding<input aria-label="Reason for voiding" value={reason} maxLength={200} onChange={e => setReason(e.target.value)} /></label>
+      <button type="submit" disabled={!reason.trim()}>Void entry</button></fieldset></form>
+    {shown}
   </article>;
 }

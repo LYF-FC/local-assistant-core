@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, confirmEntries, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, parseEntry, parseProposals, parseTimeline, shiftDay, submissionKey, zonedInstant } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, parseEntry, parseProposals, parseTimeline, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -100,4 +100,37 @@ it("makes unpredictable 32-character submission keys", () => {
   const keys = new Set(Array.from({ length: 20 }, submissionKey));
   expect(keys.size).toBe(20);
   expect([...keys].every(k => /^[a-f0-9]{32}$/.test(k))).toBe(true);
+});
+
+it("turns an emptied field into an explicit clear, a filled missing field into a value, and leaves the rest", () => {
+  const before = { kind: "bottle", amount_ml: "120" };
+  expect(diffValues("feeding", before, { kind: "bottle", amount_ml: "", duration_min: "15" })).toEqual({ values: { duration_min: 15 }, clear: ["amount_ml"] });
+  expect(diffValues("feeding", before, { kind: "bottle", amount_ml: "120", duration_min: "" })).toEqual({ values: {}, clear: [] });
+  expect(diffValues("feeding", before, { kind: "", amount_ml: "120.5", duration_min: " " })).toEqual({ values: { amount_ml: 120.5 }, clear: ["kind"] });
+  // A required value is never cleared by an empty field.
+  expect(diffValues("observation", { text: "x" }, { text: "" })).toEqual({ values: {}, clear: [] });
+  expect(Object.keys(correctable)).toHaveLength(13);
+});
+it("voids with a reason, keeps a revision conflict as the current entry and other errors as errors", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply({ entry_id: E, voided: true, revision: 2 }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await voidEntry(J, E, 1, "typed by mistake", "c")).toEqual({ kind: "voided" });
+  expect(fetch.mock.calls[0][0]).toBe(`/api/v1/care/entries/${E}/void`);
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J, expected_revision: 1, reason: "typed by mistake" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "revision_conflict", current: { ...entry, revision: 2 } }, 409)));
+  expect(await voidEntry(J, E, 1, "r", "c")).toMatchObject({ kind: "conflict", current: { revision: 2 } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "entry_voided" }, 409)));
+  await expect(voidEntry(J, E, 2, "r", "c")).rejects.toBeInstanceOf(CareError);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ voided: false }, 200)));
+  await expect(voidEntry(J, E, 1, "r", "c")).rejects.toBeInstanceOf(CareError);
+});
+it("reads voided entries on the timeline and the void in the history", async () => {
+  const gone = { ...entry, voided: true, void_reason: "typed by mistake", revision: 2 };
+  expect(parseTimeline({ ...timeline, entries: [], latest: null, voided: [gone] }, J).voided[0]).toMatchObject({ voided: true, void_reason: "typed by mistake" });
+  expect(parseTimeline(timeline, J).voided).toEqual([]);
+  expect(parseEntry(entry)).toMatchObject({ voided: false, void_reason: null });
+  expect(() => parseEntry({ ...gone, void_reason: "x".repeat(201) })).toThrow("Invalid journal");
+  const revision = { revision: 1, source: "typed_entry", actor: person, revised_at: NOW, occurrence: entry.occurrence, values: entry.values, note: null, voided: false, void_reason: null };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ entry_id: E, revisions: [revision, { ...revision, revision: 2, source: "typed_void", voided: true, void_reason: "typed by mistake" }] })));
+  expect(await entryHistory(J, E, "c")).toMatchObject([{ voided: false }, { voided: true, void_reason: "typed by mistake" }]);
 });

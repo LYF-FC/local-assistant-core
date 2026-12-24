@@ -143,6 +143,70 @@ test("two parents share one typed journal on one phone screen", async ({ page, b
   expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
 });
 
+test("a mistaken medicine entry is corrected, voided on the phone screen and both parents see the void in its history", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  await review(page, "Gave paracetamol 5 ml");
+  await expect(reviewing(page)).toContainText("Medicine");
+  await save(page, "Save confirmed entries (1)");
+  const live = timeline(page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" });
+  await expect(live).toHaveCount(1);
+  await expect(latest(page)).toContainText("Medicine");
+
+  // A value that was missing is added, then another value is cleared explicitly; both stay in the history.
+  const selected = page.getByRole("article", { name: "Selected entry", exact: true });
+  await live.click();
+  await selected.getByLabel("name", { exact: true }).fill("synthetic-syrup");
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(journal(page).getByRole("status")).toContainText("Correction saved");
+  await expect(selected).toContainText("revision 2");
+  await expect(selected).toContainText("synthetic-syrup");
+  await selected.getByLabel("amount", { exact: true }).fill("");
+  await selected.getByLabel("unit", { exact: true }).selectOption("");
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(selected).toContainText("revision 3");
+  await expect(selected).not.toContainText("ml");
+  expect(await fitsTheScreen(page)).toBe(true);
+  await page.screenshot({ path: "test-results/care-mobile-void-form.png" });
+
+  // The mistaken entry is voided with a reason. It leaves the timeline and the latest entry.
+  await selected.getByLabel("Reason for voiding", { exact: true }).fill("browser-care-void-marker");
+  const voided = page.waitForResponse(r => r.url().endsWith("/void") && r.request().method() === "POST");
+  await selected.getByRole("button", { name: "Void entry", exact: true }).click();
+  expect((await voided).status()).toBe(200);
+  await expect(journal(page).getByRole("status")).toContainText("Entry voided");
+  await expect(selected).toHaveCount(0);
+  await expect(live).toHaveCount(0);
+  await expect(latest(page)).not.toContainText("Medicine");
+  await expect(timeline(page).getByRole("heading", { name: "Voided entries", exact: true })).toBeVisible();
+
+  // The second parent sees it as voided, is not offered it as a duplicate, and reads the history.
+  const other = await secondParent(browser, page);
+  try {
+    await signIn(other.page, "browser-care-parent-b");
+    await openJournal(other.page);
+    await expect(timeline(other.page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" })).toHaveCount(0);
+    await expect(latest(other.page)).not.toContainText("Medicine");
+    await review(other.page, "Gave paracetamol 5 ml");
+    await expect(other.page.getByRole("group", { name: "Possible duplicate", exact: true })).toHaveCount(0);
+    await timeline(other.page).getByRole("button", { name: /Medicine.*Voided: browser-care-void-marker/ }).click();
+    const there = other.page.getByRole("article", { name: "Selected entry", exact: true });
+    await expect(there).toContainText("voided");
+    await expect(there.getByRole("button", { name: "Save correction", exact: true })).toHaveCount(0);
+    await there.getByRole("button", { name: "Entry history", exact: true }).click();
+    const history = other.page.getByRole("region", { name: "Entry history", exact: true });
+    await expect(history).toContainText("Revision 1");
+    await expect(history).toContainText("Revision 3");
+    await expect(history).toContainText("Revision 4 · void");
+    await expect(history).toContainText("Voided: browser-care-void-marker");
+    expect(await fitsTheScreen(other.page)).toBe(true);
+    await other.page.screenshot({ path: "test-results/care-mobile-void-history.png" });
+  } finally {
+    await other.context.close();
+  }
+});
+
 test("household, administrator and non-member accounts cannot reach the journal", async ({ page, browser }) => {
   test.setTimeout(120000);
   const csrf = await signIn(page, "browser-care-parent-a");

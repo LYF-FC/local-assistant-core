@@ -554,6 +554,15 @@ group(
                 "test_care_journal.py::test_corrections_append_history_merge_only_supplied_fields_and_guard_the_revision",
             ),
         ),
+        (
+            "POST",
+            "/entries/{entry_id}/void",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_a_voided_entry_leaves_timeline_latest_and_duplicate_checks_but_stays_in_history",
+            ),
+        ),
     ],
 )
 group(

@@ -41,7 +41,7 @@ traffic.
 | `care_journals` | UUID primary key, opaque subject ID and validated IANA timezone. Journal settings are operator-managed. | SELECT |
 | `care_journal_members` | Primary key `(journal_id, user_id)`. Both references are foreign keys. Revocation changes active state and records when access ended. | SELECT |
 | `care_entries` | Primary key `(journal_id, entry_id)`. An enumerated type, occurrence precision, actor and confirmation time are required. The current revision points to that same entry, through a deferred composite foreign key. | SELECT, INSERT, UPDATE of the current revision pointer only |
-| `care_entry_revisions` | Primary key `(journal_id, entry_id, revision)`. Foreign key to the entry, positive revision, author, revised timestamp and validated typed snapshot. | SELECT, INSERT |
+| `care_entry_revisions` | Primary key `(journal_id, entry_id, revision)`. Foreign key to the entry, positive revision, author, revised timestamp and validated typed snapshot. The source is one of `typed_entry`, `typed_merge`, `typed_correction`, `typed_void`; a void revision carries `voided` and a `void_reason` in its snapshot and is the entry's last revision. | SELECT, INSERT |
 | `care_confirmation_receipts` | Primary key `(journal_id, parent_id, submission_key)`, canonical payload digest and immutable ordered confirmed entry IDs. The transaction verifies that all referenced entries belong to this journal. | SELECT, INSERT |
 
 Reserve the PostgreSQL two-integer advisory-lock namespace `1508311` for
