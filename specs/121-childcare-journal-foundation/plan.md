@@ -27,6 +27,18 @@ Design, smallest change that meets the handoff item:
 - Frontend: `care-api.ts` gets `voidEntry`, the per-type `correctable` field list and `diffValues` (what to set, what to clear); `CarePanel.tsx` shows every field of the type, a void form and a read-only voided view reached from a "Voided entries" list.
 - Tests, written first and confirmed failing at c2d889f (the four void/clear route tests; the missing-value API test passed, so adding a value was never an API gap): SQLite route tests; PostgreSQL test of the trigger rules and the routes on the restricted role (fresh database); vitest for the client; a phone-viewport Playwright case in the existing, already switched-on `care-journal.spec.ts`; the fixture `check` step now expects exactly one voided entry and no void reason in the audit trail.
 
+## Correcting the day, same-parent medicine, last happened, truncation (C5, C9, C10, C11)
+
+Design, smallest change per item (handoff of 24 December 2026; C9 window from the owner-decisions note of the same date). No migration, grant, route or dependency change.
+
+- C10: `care_journal.last_happened` reads, per entry type that has live entries, the latest exact entry (not later than now plus the 5-minute tolerance) and the latest date-only entry (not after today), keeps the later of the two by `rank_of` (the instant, or the start of the day in the journal's zone) and returns them by type; `timeline` returns `latest` (the greatest of those) and `latest_by_type`. The old "greatest confirmation time" query is removed.
+- C11: `care_journal.cap` reads `LIST_LIMIT + 1` rows, returns the first `LIST_LIMIT` and whether it cut; `timeline` returns `truncated` with one boolean per list.
+- C9: `care_types.SAME_PARENT_MEDICINE_WINDOW_HOURS = 4`. `find_candidate` takes the item's values; for medicine and an exact time it also reads the same parent's live exact medicine entries within 4 hours and keeps those whose name matches or where either name is missing; the closest candidate overall wins. `draft` and `confirm` pass the values. The 30-minute other-parent rule and the date-only rule are unchanged.
+- C5 and review time: `care-api.ts` gains `occurrenceFields` (date and time boxes of an occurrence) and `editedOccurrence` (what the boxes mean). The correction form gets a Date box and a Time box for every precision and sends an occurrence only when a box changed and the result is a date or a full time; the review step gets the same two boxes per settled item.
+- Phone wording for C9: `duplicateQuestion` asks "same entry, or a separate dose?" for the same parent's medicine and keeps "same event?" for the other parent. It carries no dosing advice.
+- Frontend for C10 and C11: "Latest entry" shows `latest` and a "Last of each kind" list; a visible note names any list that was cut. `parseTimeline` refuses a response without `latest_by_type` and `truncated`, so a missing flag cannot pass for "not truncated".
+- Tests, written first and confirmed failing at de2ecb1: 14 SQLite route tests (C9 eight, C10 three, C11 two, and the changed backdated-entry test; the "after four hours" case passed at the start as a control) and 3 vitest tests (the C5 helpers and the timeline fields). Added after the code: PostgreSQL assertions inside two existing fresh-database tests and a phone-viewport Playwright case in the existing, already switched-on `care-journal.spec.ts`.
+
 ## Implementation plan for the typed slice
 
 | Unit | Responsibility |

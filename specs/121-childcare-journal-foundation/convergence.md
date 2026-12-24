@@ -109,3 +109,30 @@ Tested at which level:
 - The PL/pgSQL rules were checked by reading only. Until hosted CI or a disposable PostgreSQL runs them, they are unproven, as is the migration round trip 0056 ↔ 0057 with the edited text.
 
 Not changed or still open: voided entries are not exported or erased (Q5, Q9); a voided entry does not appear in a replayed confirmation's `entries` (the receipt still lists its id); lists such as `foods` still cannot be edited on the phone; the date field of the correction form is item C5 and was not touched; F5 and Q3 are open.
+
+## Day correction, same-parent medicine, last happened, truncation (task 3.19, handoff items C5, C9, C10, C11)
+
+Source: the owner's handoff of 24 December 2026, items C5, C10 and C11, plus C9 with the window the owner decided the same day (same parent, same medicine, 4 hours; the other-parent rule stays at 30 minutes). Base de2ecb1. Spec items 19 to 23 describe the behaviour.
+
+| Item | Reproduced at de2ecb1 | Result |
+|---|---|---|
+| C5 date in the correction form, time in review | **By reading and by missing capability, not by a browser run.** The correction form had no date box and showed a time box only for exact entries; the review step had no time box. The API already accepted a full date and time, so there is no API test that fails. The new vitest tests for the two helpers fail at the starting commit because the helpers do not exist | Date and Time boxes in the correction form for every precision and in the review step; rules in spec item 19 |
+| C9 same parent, same medicine | Yes: 8 route tests failed (a repeat within 4 hours, a missing name on either side, the closest candidate, the draft, the window measured on the occurrence); the cases "after 4 hours" and "another medicine" passed at the start, as intended | `confirm` and `draft` ask; the parent can still save a separate dose or merge; other-parent window unchanged at 30 minutes |
+| C10 latest means last happened | Yes: a late entry typed last replaced the real last event; `latest_by_type` did not exist | `latest` is the live entry that happened last; `latest_by_type` per type |
+| C11 truncation | Yes: no `truncated` field when a list hit its limit (tested with the limit lowered to 2 and 3) | `truncated` per list, shown on the phone screen |
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_journal.py`, `tests/test_care_types.py` and `tests/test_care_proposals.py` together, 217 passed (SQLite route tests through the real app and login). `ruff check` and `ruff format --check` on `backend/app` and `backend/tests`. Frontend `npm test` (1500 tests, 55 files) and `npm run typecheck`. Results of `make check` are in the handoff, not here.
+- Written, **not run here**: the PostgreSQL assertions added to `test_two_parents_save_review_duplicates_and_idempotent_retries_on_the_runtime_role` (per-type latest and truncation flags) and to `test_the_database_guards_void_revisions_and_the_routes_void_on_the_runtime_role` (the same parent is asked on a repeat within 4 hours). They run in the fresh-database `ws` fixture and create no record the shared migrated database would keep. The Playwright case "the day is set in review and corrected afterwards, and a repeated medicine asks the same parent" in `frontend/e2e/care-journal.spec.ts`, which is already switched on by `scripts/test-containers.sh`; a changed assertion in the first case now expects "Last of each kind". Neither level ran here.
+- Not tested at any level: the `date_only` and `unknown` paths of the correction form on a phone (only the pure helper is tested), the wording of the new duplicate question seen by a person, and the visible truncation note with real data (the route tests lower the limit; the phone note was not rendered).
+- The distinct-types query and the per-type ordered reads in `last_happened` use no dialect-specific SQL but have only run on SQLite.
+
+Behaviour a reviewer should know:
+
+- The same parent's own earlier entry is now a "likely duplicate" for medicine; choosing "same entry" merges into it as a `typed_merge` revision, exactly as for the other parent.
+- A medicine entry without a name asks on any other medicine entry of the same parent within 4 hours, because the name is missing. This is the owner's rule; it will ask often when names are not typed.
+- `latest` no longer includes unknown-time entries, future appointments or entries with only a future date. A journal whose only entries are unknown-time shows "No entry yet" under Latest entry (they still appear in the "Time unknown" list).
+- `truncated` keeps the earliest 200 of a day, so the newest are the ones cut; the note says so.
+
+Owner decisions needed: whether the 4-hour rule should apply to other types or to date-only medicine (open in Q1); whether the cut should keep the newest rather than the earliest entries; the wording of the new question, if the owner wants different words. This task changes no migration or grant. The migration and grant questions of the C4 task, Q3, Q5 and Q9, F5 and the real-data gates are as before.

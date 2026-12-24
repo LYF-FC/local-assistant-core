@@ -9,7 +9,8 @@ export type OccurrenceInput = { precision: "exact" | "date_only" | "unknown"; at
 export type Values = Record<string, string | number | string[]>;
 export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[]; voided: boolean; void_reason: string | null };
 export type Journal = { id: string; timezone: string };
-export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null };
+export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
+export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
@@ -69,7 +70,15 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
   if (!object(v) || !object(v.journal) || v.journal.id !== journal || !text(v.journal.timezone, 64) || !day(v.day) || !day(v.today) || !when(v.now)) invalid();
   const latest = v.latest === null ? null : parseEntry(v.latest);
   if (latest && latest.journal_id !== journal) invalid();
-  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest };
+  if (!object(v.latest_by_type) || !object(v.truncated) || !["entries", "date_only", "uncertain", "voided"].every(k => typeof (v.truncated as Record<string, unknown>)[k] === "boolean")) invalid();
+  const latestByType: Partial<Record<EntryType, Entry>> = {};
+  for (const [kind, raw] of Object.entries(v.latest_by_type)) {
+    const last = parseEntry(raw);
+    if (!entryTypes.includes(kind as EntryType) || last.type !== kind || last.journal_id !== journal) invalid();
+    latestByType[kind as EntryType] = last;
+  }
+  const cut = v.truncated as Truncated;
+  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
 }
 function occurrenceInput(v: unknown): OccurrenceInput {
   if (!object(v) || !["exact", "date_only", "unknown"].includes(v.precision as string) || !(v.at === undefined || when(v.at)) || !(v.on === undefined || day(v.on))) invalid();
@@ -225,6 +234,18 @@ export function zonedInstant(dayValue: string, hhmm: string, timezone: string): 
   const get = (type: string) => Number(parts.find(p => p.type === type)?.value);
   const shown = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
   return new Date(guess - (shown - guess)).toISOString();
+}
+/** The date and time boxes of an occurrence, in the journal's zone. "Now" and unknown show both empty. */
+export function occurrenceFields(o: Occurrence | OccurrenceInput, timezone: string): { date: string; time: string } {
+  if (o.precision === "date_only") return { date: o.on ?? "", time: "" };
+  if (o.precision === "exact" && o.at) return { date: new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(o.at)), time: localTime(o.at, timezone) };
+  return { date: "", time: "" };
+}
+/** What the date and time boxes mean: a time is exact (on today when no date is given), a date alone is date only, nothing is now (or unknown, if it was). */
+export function editedOccurrence(was: OccurrenceInput["precision"], date: string, time: string, timezone: string, today: string): OccurrenceInput {
+  if (time) return { precision: "exact", at: zonedInstant(date || today, time, timezone) };
+  if (date) return { precision: "date_only", on: date };
+  return was === "unknown" ? { precision: "unknown" } : { precision: "exact" };
 }
 export function shiftDay(dayValue: string, delta: number): string {
   const [y, m, d] = dayValue.split("-").map(Number);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import type { ConfirmItem, Conflict, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
@@ -20,6 +20,24 @@ function payload(items: Item[]): ConfirmItem[] {
     const decision: Decision | undefined = item.candidate && item.decision ? { decision: item.decision, candidate_id: item.candidate.id, candidate_revision: item.candidate.revision, ...(item.decision === "same" && Object.keys(item.resolutions).length ? { resolutions: item.resolutions } : {}) } : undefined;
     return { ref: item.proposal.ref, type: item.type as EntryType, occurrence: item.occurrence, values: item.values, ...(decision ? { duplicate_decision: decision } : {}) };
   });
+}
+
+/** The question about a likely duplicate. Another parent's entry asks "same event?"; the same parent's own medicine asks
+ * whether it is the same entry or a separate dose. Neither says anything about how much or how often to give. */
+function duplicateQuestion(item: Item, me: string, timezone: string) {
+  const found = item.candidate as Entry;
+  const detail = describeValues(found.values);
+  const what = `${title(found.type)}${detail && ` · ${detail}`} at ${occurrenceLabel(found.occurrence, timezone)}`;
+  if (found.type === "medicine" && found.actor?.id === me) return { text: `You already saved ${what}. Is this the same entry, entered twice, or a separate dose?`, same: "Same entry", different: "Separate dose" };
+  return { text: `${item.notice || "A similar entry was already saved."} ${person(found)} saved ${what}. Is this the same event?`, same: "Same event", different: "Different event" };
+}
+const lists = { entries: "the timeline", date_only: "the date-only list", uncertain: "the time-unknown list", voided: "the voided list" } as const;
+
+function WhenFields({ occurrence, timezone, today, onChange }: { occurrence: OccurrenceInput; timezone: string; today: string; onChange: (next: OccurrenceInput) => void }) {
+  const { date, time } = occurrenceFields(occurrence, timezone);
+  return <div className="care-when"><label>Date<input aria-label="Date" type="date" value={date} onChange={e => onChange(editedOccurrence(occurrence.precision, e.target.value, time, timezone, today))} /></label>
+    <label>Time ({timezone})<input aria-label="Time" type="time" value={time} onChange={e => onChange(editedOccurrence(occurrence.precision, date, e.target.value, timezone, today))} /></label>
+    {!date && !time && occurrence.precision === "exact" && <span className="hint"> Both empty means now.</span>}</div>;
 }
 
 function EntryLine({ entry, timezone, onOpen }: { entry: Entry; timezone: string; onOpen: (entry: Entry) => void }) {
@@ -45,6 +63,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const timezone = timeline?.journal.timezone ?? journals?.find(j => j.id === journalId)?.timezone ?? "UTC";
+  const today = timeline?.today ?? new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date());
 
   const fail = useCallback((err: unknown) => {
     if (!live.current) return;
@@ -127,7 +146,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   async function showHistory(entry: Entry) {
     try { const revisions = await entryHistory(entry.journal_id, entry.id, csrf); if (live.current) setHistory(revisions); } catch (err) { fail(err); }
   }
-  async function correct(entry: Entry, form: { note: string; time: string; values: Record<string, string> }) {
+  async function correct(entry: Entry, form: { note: string; date: string; time: string; values: Record<string, string> }) {
     if (busy) return;
     setBusy(true); setError("");
     const { values, clear } = diffValues(entry.type, entry.values, form.values);
@@ -137,8 +156,12 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     const note = form.note.trim();
     if (note && note !== (entry.note ?? "")) body.note = note;
     else if (!note && entry.note) body.clear_note = true;
-    const local = entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "";
-    if (form.time && form.time !== local) body.occurrence = { precision: "exact", at: zonedInstant(new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(entry.occurrence.at ?? Date.now())), form.time, timezone) };
+    const was = occurrenceFields(entry.occurrence, timezone);
+    if (form.date !== was.date || form.time !== was.time) {
+      // Emptying everything is no new time: an exact entry cannot lose its time and an unknown one stays as it was.
+      const next = editedOccurrence(entry.occurrence.precision, form.date, form.time, timezone, today);
+      if (next.at || next.precision === "date_only") body.occurrence = next;
+    }
     try {
       if (Object.keys(body).length === 1) { setMessage("Nothing to change."); return; }
       const result = await correctEntry(entry.journal_id, entry.id, body, csrf);
@@ -161,10 +184,13 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   if (journals === null) return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2><p>Loading…</p></section>;
   if (!journals.length) return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2><p>The journal is not available to this account.</p>{error && <p role="alert" className="error">{error}</p>}</section>;
   const entriesToday = timeline?.entries ?? [];
+  const others = Object.values(timeline?.latest_by_type ?? {}).filter(e => e.id !== timeline?.latest?.id);
+  const cut = timeline ? (Object.keys(lists) as (keyof typeof lists)[]).filter(k => timeline.truncated[k]) : [];
   const sendable = items.filter(ready).length;
   return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2>
     {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
-    <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}</section>
+    <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}
+      {others.length > 0 && <><h4>Last of each kind</h4><ul className="memory-list">{others.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</section>
     <form className="care-capture" aria-label="Add to the journal" onSubmit={review}>
       <label>What happened?<textarea aria-label="What happened?" value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper" /></label>
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
@@ -178,9 +204,10 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
           {item.proposal.question?.kind === "choose_type" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option} onClick={() => chooseType(item, option)}>{title(option)}</button>)}</div>}
           {item.proposal.question?.kind === "choose_occurrence" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, { occurrence: option.occurrence, resolved: true })}>{option.label}</button>)}</div>}
           {item.resolved && item.proposal.followups.filter(f => item.type === item.proposal.type).map(f => <label key={f.field}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)}><option value="">Skip</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)} />}</label>)}
-          {item.candidate && <div role="group" aria-label="Possible duplicate"><p>{item.notice || "A similar entry was already saved."} {person(item.candidate)} saved {title(item.candidate.type)}{describeValues(item.candidate.values) && ` · ${describeValues(item.candidate.values)}`} at {occurrenceLabel(item.candidate.occurrence, timezone)}. Is this the same event?</p>
-            <button type="button" aria-pressed={item.decision === "same"} onClick={() => update(item.proposal.ref, { decision: "same" })}>Same event</button>
-            <button type="button" aria-pressed={item.decision === "different"} onClick={() => update(item.proposal.ref, { decision: "different", conflicts: [], resolutions: {} })}>Different event</button></div>}
+          {item.resolved && item.type && <WhenFields occurrence={item.occurrence} timezone={timezone} today={today} onChange={next => update(item.proposal.ref, { occurrence: next })} />}
+          {item.candidate && (() => { const ask = duplicateQuestion(item, session.user.id, timezone); return <div role="group" aria-label="Possible duplicate"><p>{ask.text}</p>
+            <button type="button" aria-pressed={item.decision === "same"} onClick={() => update(item.proposal.ref, { decision: "same" })}>{ask.same}</button>
+            <button type="button" aria-pressed={item.decision === "different"} onClick={() => update(item.proposal.ref, { decision: "different", conflicts: [], resolutions: {} })}>{ask.different}</button></div>; })()}
           {item.decision === "same" && item.conflicts.map(c => <fieldset key={c.field}><legend>{c.field === "occurrence" ? "Time" : c.field.replace("_", " ")} differs</legend>
             <label><input type="radio" name={`${item.proposal.ref}-${c.field}`} checked={item.resolutions[c.field] === "keep_existing"} onChange={() => update(item.proposal.ref, { resolutions: { ...item.resolutions, [c.field]: "keep_existing" } })} />Keep the saved value ({JSON.stringify(c.existing)})</label>
             <label><input type="radio" name={`${item.proposal.ref}-${c.field}`} checked={item.resolutions[c.field] === "use_incoming"} onChange={() => update(item.proposal.ref, { resolutions: { ...item.resolutions, [c.field]: "use_incoming" } })} />Use mine ({JSON.stringify(c.incoming)})</label></fieldset>)}
@@ -191,6 +218,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     </section>}
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
     <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
+      {cut.length > 0 && <p role="note" className="error">Some entries are not shown: {cut.map(k => lists[k]).join(", ")} can hold at most 200 entries each, shown from the earliest of the day.</p>}
       <div className="care-days"><button type="button" disabled={!timeline} onClick={() => timeline && setDay(shiftDay(timeline.day, -1))}>Previous day</button><button type="button" disabled={!timeline || timeline.day === timeline.today} onClick={() => setDay(null)}>Today</button><button type="button" disabled={!timeline || timeline.day >= timeline.today} onClick={() => timeline && setDay(shiftDay(timeline.day, 1))}>Next day</button></div>
       {timeline && <><ul className="memory-list">{entriesToday.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>
         {timeline.date_only.length > 0 && <><h4>Date only</h4><ul className="memory-list">{timeline.date_only.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
@@ -198,13 +226,13 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
         {!entriesToday.length && !timeline.date_only.length && !timeline.uncertain.length && <p>Nothing recorded for this day.</p>}
         {timeline.voided.length > 0 && <><h4>Voided entries</h4><ul className="memory-list">{timeline.voided.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</>}
     </section>
-    {selected && <Correction key={`${selected.id}-${selected.revision}`} entry={selected} timezone={timezone} busy={busy} history={history} onCorrect={correct} onVoid={voidIt} onHistory={() => void showHistory(selected)} onClose={() => { setSelected(null); setHistory(null); }} />}
+    {selected && <Correction key={`${selected.id}-${selected.revision}`} entry={selected} timezone={timezone} today={today} busy={busy} history={history} onCorrect={correct} onVoid={voidIt} onHistory={() => void showHistory(selected)} onClose={() => { setSelected(null); setHistory(null); }} />}
   </section>;
 }
 
-function Correction({ entry, timezone, busy, history, onCorrect, onVoid, onHistory, onClose }: { entry: Entry; timezone: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; time: string; values: Record<string, string> }) => void; onVoid: (entry: Entry, reason: string) => void; onHistory: () => void; onClose: () => void }) {
+function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, onHistory, onClose }: { entry: Entry; timezone: string; today: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; date: string; time: string; values: Record<string, string> }) => void; onVoid: (entry: Entry, reason: string) => void; onHistory: () => void; onClose: () => void }) {
   const [note, setNote] = useState(entry.note ?? "");
-  const [time, setTime] = useState(entry.occurrence.at ? localTime(entry.occurrence.at, timezone) : "");
+  const [when, setWhen] = useState(() => occurrenceFields(entry.occurrence, timezone));
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(correctable[entry.type].map(f => [f.name, f.name in entry.values ? String(entry.values[f.name]) : ""])));
   const [reason, setReason] = useState("");
   const shown = (
@@ -217,9 +245,11 @@ function Correction({ entry, timezone, busy, history, onCorrect, onVoid, onHisto
     <p>{describeValues(entry.values) || "No details recorded."} · Voided: {entry.void_reason ?? "no reason given"} · entered by {person(entry)}</p>{shown}</article>;
   return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · revision {entry.revision}</h3>
     <p>{describeValues(entry.values) || "No details recorded."} · entered by {person(entry)}</p>
-    <form aria-label="Correct entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onCorrect(entry, { note, time, values }); }}><fieldset disabled={busy}>
+    <form aria-label="Correct entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onCorrect(entry, { note, ...when, values }); }}><fieldset disabled={busy}>
       {correctable[entry.type].map(f => <label key={f.name}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })}><option value="">Not recorded</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} step={f.kind === "number" ? "any" : undefined} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })} />}</label>)}
-      {entry.occurrence.precision === "exact" && <label>Time ({timezone})<input aria-label="Time" type="time" value={time} onChange={e => setTime(e.target.value)} /></label>}
+      <label>Date<input aria-label="Date" type="date" value={when.date} onChange={e => setWhen({ ...when, date: e.target.value })} /></label>
+      <label>Time ({timezone})<input aria-label="Time" type="time" value={when.time} onChange={e => setWhen({ ...when, time: e.target.value })} /></label>
+      {entry.occurrence.precision !== "exact" && <p className="hint">{entry.occurrence.precision === "unknown" ? "The time of this entry is unknown. " : "Only the date of this entry is known. "}A date alone keeps it date only; add a time to make it exact.</p>}
       <label>Note<input aria-label="Note" value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></label>
       <p className="hint">Empty a field to clear it.</p>
       <button type="submit">Save correction</button></fieldset></form>

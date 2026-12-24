@@ -415,6 +415,8 @@ def test_two_parents_save_review_duplicates_and_idempotent_retries_on_the_runtim
         assert [e["id"] for e in day["entries"]] == [original["id"]] and day["latest"][
             "revision"
         ] == 2
+        # C10 and C11 on PostgreSQL: the per-type last event and the truncation flags.
+        assert set(day["latest_by_type"]) == {"feeding"} and day["truncated"]["entries"] is False
         assert scalar(w.db, "SELECT count(*) FROM care_entry_revisions") == 2
 
 
@@ -717,6 +719,13 @@ def test_the_database_guards_void_revisions_and_the_routes_void_on_the_runtime_r
             [{"type": "medicine", "values": {"kind": "medicine", "name": "synthetic-syrup"}}],
         )
         assert fresh.status_code == 201 and fresh.json()["entries"][0]["id"] != mistaken["id"]
+        # C9: the same parent repeating a medicine within four hours is asked, on PostgreSQL too.
+        repeat = confirm(
+            b,
+            w.main,
+            [{"type": "medicine", "values": {"kind": "medicine", "name": "synthetic-syrup"}}],
+        )
+        assert repeat.status_code == 409 and repeat.json()["code"] == "decision_required"
         audit = scalar(
             w.db,
             "SELECT count(*) FROM audit_events WHERE event_type='care.entry_voided' "

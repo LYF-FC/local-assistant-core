@@ -28,3 +28,4 @@
 - 3.17 Proposer review items C1, C2, C3, C7, C8: failing tests first (confirmed failing at c1fd4d7), then `app/care_proposals.py`; convergence updated.
 - 3.15 Reconcile after β: merge main `423f0ec` (0056), rename the revision to `0057_care_journal` on `0056_background_ocr_jobs`, update every pinned head, record in convergence.md.
 - 3.18 C4 void and explicit clearing: failing tests first (SQLite route tests confirmed failing at c2d889f), then migration 0057 edited in place, models, `care_types`, `care_journal`, routes, client and panel; PostgreSQL and phone-viewport tests written but not run here; convergence updated.
+- 3.19 C5, C9, C10, C11: failing tests first (SQLite route tests and vitest, confirmed failing at de2ecb1), then `care_types`, `care_journal`, `care-api.ts` and `CarePanel.tsx`; PostgreSQL assertions and a Playwright case written but not run here; spec items 19 to 23, plan and convergence updated.
