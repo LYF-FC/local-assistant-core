@@ -42,3 +42,8 @@ Written before the code of this slice. Each step names what it touches.
 - Redact in the application, assert in the container. A filter protects the one log Butler owns; the browser phase proves it on the real stack. A proxy in front of a real host is outside this slice and is said so.
 - Plain links rather than scripted fetches for the sign-in actions: it keeps the credentials out of the page and lets the `Strict` cookie accompany the navigation.
 - The fake provider is a real TLS server, not a request interceptor, so the browser and the API container exercise certificate verification, redirects and the back channel for real.
+
+## Hosted-CI fix slice (task `t_b9adac89`)
+
+- Cause of the browser failure: the API-wide `Referrer-Policy: no-referrer` makes Chromium post `Origin: null` from a same-origin form. Chosen fix: `oidc_routes.page(..., form=True)` sets `same-origin` on the two form pages; the security middleware in `main.py` uses `setdefault` so a route's own policy survives. Rejected: accepting `Origin: null` (weakens the guard); `same-origin` everywhere (changes unrelated routes); changing the test (the app was wrong).
+- Postgres wall: three options were weighed: shorten the integration run (cannot be done safely or measured here), a separate backup/restore job (duplicates setup and the service container, and the restore script needs the same database), or raise the job's `timeout-minutes` from 30 to 45. Chosen: raise it. The restore step's own duration is not known to me (it never completed); 45 leaves about 17 minutes beyond the observed integration time for setup and restore.

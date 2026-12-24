@@ -37,3 +37,10 @@ Written before the code of this slice; ticked after.
 - [x] T28 Update `spec.md` and `docs/OIDC_ACCOUNT_LINKING.md`; cross-check spec, plan, tasks, code.
 - [x] T29 `make check`, exact results; `convergence.md`.
 - [ ] T30 Execute the browser phase and the PostgreSQL module: not possible where this was written (no Docker). Awaits hosted CI or A5.
+
+## Hosted-CI fix slice (task `t_b9adac89`)
+
+- [x] T31 Serve the two OIDC form pages with `Referrer-Policy: same-origin`; keep `no-referrer` elsewhere.
+- [x] T32 Regression test `test_a_form_page_lets_the_browser_send_its_own_origin_on_the_post` (in-process; it checks the header, not a real browser).
+- [x] T33 Raise the postgres job `timeout-minutes` to 45 in `.github/workflows/ci.yml`.
+- [ ] T34 Run `oidc-sign-in.spec.ts` three times in a row and the PostgreSQL job: not possible here (no Docker or browser). Awaits hosted CI.

@@ -192,6 +192,19 @@ def test_a_post_needs_the_exact_origin(world, path, method):
     assert client.post(path, headers={"Origin": ""}).status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/api/v1/auth/oidc/browser", "/api/v1/auth/oidc/enroll"])
+def test_a_form_page_lets_the_browser_send_its_own_origin_on_the_post(world, path):
+    # Under no-referrer a real browser posts `Origin: null` and the exact-origin guard refuses its own form.
+    client = world.browser()
+    form = client.get(path)
+    assert form.status_code == 200 and "<form" in form.text
+    assert form.headers["Referrer-Policy"] == "same-origin"
+    # Everything else keeps the API-wide no-referrer.
+    assert client.post(path, headers={"Origin": ORIGIN}).headers["Referrer-Policy"] == "no-referrer"
+    assert client.get("/api/v1/live").headers["Referrer-Policy"] == "no-referrer"
+    assert client.get("/api/v1/auth/oidc/login").headers["Referrer-Policy"] == "no-referrer"
+
+
 def test_the_wrong_host_and_plain_http_are_refused_on_every_route(world):
     client = world.browser()
     assert (

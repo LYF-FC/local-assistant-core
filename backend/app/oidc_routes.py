@@ -41,13 +41,18 @@ class Unavailable(Exception):
     pass
 
 
-def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+def page(title: str, body: str, status: int = 200, *, form: bool = False) -> HTMLResponse:
+    """A plain page. A page that holds a form is served with ``same-origin`` referrer policy: under the API-wide
+    ``no-referrer`` a browser sends ``Origin: null`` on the form post and the exact-origin guard refuses it."""
     html = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}</main></body></html>"
     )
-    return HTMLResponse(html, status_code=status)
+    response = HTMLResponse(html, status_code=status)
+    if form:
+        response.headers["Referrer-Policy"] = "same-origin"
+    return response
 
 
 def denied_page(status: int = 403) -> HTMLResponse:
@@ -301,6 +306,7 @@ def browser_form():
         "Request browser approval",
         '<form method="post" action="/api/v1/auth/oidc/browser">'
         '<button type="submit">Request approval for this browser</button></form>',
+        form=True,
     )
 
 
@@ -359,6 +365,7 @@ def enroll_form():
         '<form method="post" action="/api/v1/auth/oidc/enroll">'
         '<label>Enrolment code <input name="code" type="password" autocomplete="off" '
         'maxlength="128" required></label> <button type="submit">Continue</button></form>',
+        form=True,
     )
 
 

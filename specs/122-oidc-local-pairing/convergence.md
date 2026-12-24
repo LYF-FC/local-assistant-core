@@ -50,3 +50,24 @@ Second slice:
 - Reverse-proxy access logs on a real host must also exclude the callback query: not covered here.
 - No web operator page.
 - Status records, the master, register, roadmap and generated views are updated in the A6 step.
+
+## Hosted-CI fix slice (task `t_b9adac89`, from head `0c07e9f3`)
+
+Hosted run 51559151696 failed in two places; the log facts below come from the task card, not from logs I read.
+
+**Implemented**
+
+- Browser failure, real cause found by reading the code, not by running it: the API sends `Referrer-Policy: no-referrer` on every response, so Chromium posts `Origin: null` from the same-origin approval form; `request_guard` requires the exact origin and answered "Access denied", so "Approval requested" never appeared. Fix: `oidc_routes.page(..., form=True)` serves the two form pages (`/browser`, `/enroll`) with `same-origin`; `main.py` uses `setdefault` so that survives. The guard, the test and its assertions are unchanged. The `/enroll` form had the same defect and would have failed the next test.
+- Postgres job: decision is to **raise `timeout-minutes` from 30 to 45** (`ci.yml`; the pin in `scripts/test_ci_scope.py` updated to match). Integration took 27m33s of the 30; splitting the job or shortening the suite was not measurable here. The restore step has never completed on hosted CI, so its duration is unknown; 45 is a margin, not a measurement.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process | `test_oidc_boundaries.py` incl. new `test_a_form_page_lets_the_browser_send_its_own_origin_on_the_post` (header only, not a real browser) | 12 passed |
+| `make check` | ruff passed; backend step **exit 2**: 3832 passed, 51 failed, 652 errors, 1493 deselected | the 51/652 counts equal the earlier slice's baseline (3830 passed, +2 are my new test cases); I did not list the failing files this time nor run the base commit, so "same failures as before" is an inference from the counts |
+| `make frontend policy` | frontend tests and build, repository policy, CI scope tests (after the pin edit; it failed once on the old pin) | passed |
+| Browser phase, 15 tests, three consecutive runs | `oidc-sign-in.spec.ts` | **not run** (no Docker or browser here); determinism is unproven until hosted CI |
+| PostgreSQL job incl. backup and restore | | **not run** |
+
+**Remains**: hosted CI on the new head must show all jobs green; if `oidc-sign-in.spec.ts` fails later, other unrun browser assumptions listed above still apply. Migration and grants still await owner approval. Status records are updated in the A6 step.
