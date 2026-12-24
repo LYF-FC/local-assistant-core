@@ -68,9 +68,14 @@ def test_the_exact_dedicated_database_is_required(command, database):
 
 @pytest.mark.parametrize(
     "scopes",
-    [[], ["finance_private"], ["household_shared", "member_a_private"], ["parents_child"]],
+    [
+        [],
+        ["finance_private"],
+        ["household_shared", "member_a_private"],
+        ["parents_child", "finance_private"],
+    ],
 )
-def test_only_the_two_family_scopes_can_be_created(command, scopes):
+def test_only_the_family_scopes_can_be_created(command, scopes):
     argv = [*BASE, "--database", DATABASE]
     for scope in scopes:
         argv += ["--scope", scope]
