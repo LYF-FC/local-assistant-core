@@ -704,7 +704,9 @@ def test_the_database_guards_void_revisions_and_the_routes_void_on_the_runtime_r
         for parent in (a, b):
             day = call(parent, "/timeline", {"journal_id": w.main}).json()
             assert day["entries"] == [] and day["latest"] is None
-            assert [e["id"] for e in day["voided"]] == [mistaken["id"]]
+            # The diaper voided directly in the database above is in this journal too; voided
+            # entries are listed in the order they were voided.
+            assert [e["id"] for e in day["voided"]] == [str(entry), mistaken["id"]]
             revisions = call(parent, path + "/history", {"journal_id": w.main}).json()["revisions"]
             assert [r["source"] for r in revisions] == ["typed_entry", "typed_void"]
             assert revisions[1]["void_reason"] == "synthetic-void-reason"
