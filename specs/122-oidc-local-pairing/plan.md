@@ -99,3 +99,14 @@ Order of work, stated honestly: the failing tests were written first and run (al
 - Re-approval is a new row and cookie: the seal forbids changing an old row back, and an expired cookie value stays dead.
 - No change to session resolution: a session is at most 8 hours, so it cannot outlive its browser's expiry; the new session trigger covers the label.
 - Rejected: touching `last_signin_at` on every request or session refresh (a write on every page load, and the owner said sign-in); a table-level `UPDATE` grant.
+
+## Restart test diagnosis (task `t_1603d148`)
+
+33. Add `--no-deps` to the two Compose calls in the restart test.
+34. Add read-only helpers to `oidc-sign-in.spec.ts`: container id and start time, served certificate fingerprint (verifying TLS client), CA hashes, query-free failed-request URL.
+35. Print a snapshot before and after the restart and, on a navigation failure, a third; print what changed.
+36. Check the CSP of `/` for the limiter test; change only if it blocks (it does not: `connect-src 'self'`).
+37. Record container ids in `beforeAll`; the log test compares them first.
+38. Check and `convergence.md`.
+
+Decision: the test only reports differences and does not fail on them (the cause is unknown, so no assertion would be justified); the log test is the only new hard check.

@@ -172,3 +172,19 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 | Browser phase | no browser test added or changed; frontend unchanged (an expired browser reports `unknown`) | not run |
 
 **Remains.** Owner approval of the migration change, the new trigger and the new grant (question 1). PostgreSQL proof in hosted CI. Open questions 20-23 in `spec.md`. Residual risk: a compromised runtime role can keep a valid browser alive and push its time up to 5 minutes ahead, but cannot revive an expired one. Status records are updated in the A6 step.
+
+## Seventh slice: restart test made diagnosable (task `t_1603d148`, base `a7a6e4a`)
+
+**The cause of the hosted failure (`ERR_CERT_AUTHORITY_INVALID` after the API restart, run 51636051220) is not known and nothing here claims to fix it.** The local measurement by A1Claude did not reproduce a recreated provider; hosted Compose may differ.
+
+**Implemented (test file `frontend/e2e/oidc-sign-in.spec.ts` only).** `--no-deps` on both Compose calls; a before/after/at-failure snapshot (container ids and start times of `fake_idp`, `api`, `caddy`; SHA-256 of the certificates served on `127.0.0.1:19443` and the Butler port; SHA-256 of `ca.crt` in the container and of the two browser CA copies) printed as `[restart-diagnosis]` lines with the list of what changed; failed requests printed without query strings; the log test fails if `api`, `caddy` or `fake_idp` was recreated since the start of the run. Limiter test: left on the page fetch, because the CSP of `/` (nginx, `connect-src 'self'`) allows it. No product code, migration or grant.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| `make check` | ruff and format passed; pytest ended with failures and errors in recovery-set and calendar tests (no Python changed here) | not a clean run; I did not count them or compare against the base |
+| TypeScript check of the spec file | | **not run** (approval for the command not given); the file was only read back by eye |
+| Browser phase (already switched on in `scripts/test-containers.sh`, phase `oidc`) | the new output and the log-test guard | **not run** (no Docker or browser here) |
+
+**Remains.** A hosted run to read the `[restart-diagnosis]` lines and decide the cause. Open questions 24-25 in `spec.md`. Risks: if hosted Compose does not support `restart --no-deps` the test fails at that call; a Playwright worker restart after a failure would reset the container baseline for the log test (the run is already red then); the served-certificate read after a failed verification may be unavailable. Status records are updated in the A6 step.

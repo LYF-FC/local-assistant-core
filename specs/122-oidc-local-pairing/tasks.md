@@ -91,3 +91,12 @@ Ticked after the work; plan and tasks were written after the code in this slice 
 - [ ] T61 PostgreSQL run of the new tests and of the migration: not possible here (no Docker). Awaits hosted CI.
 - [ ] T62 Owner approval of the migration change, the new trigger and the new grant. Awaits the owner.
 - T48 (O7 "not implemented") is superseded by T55-T60.
+
+## Restart test diagnosis (task `t_1603d148`)
+
+- [x] T63 `--no-deps` on both Compose calls in the restart test (not claimed as a fix).
+- [x] T64 Snapshot helpers and the before/after comparison with `[restart-diagnosis]` output; failed-request URL without query.
+- [x] T65 CSP of `/` read from `frontend/nginx.conf`; limiter test unchanged.
+- [x] T66 Log test fails if `api`, `caddy` or `fake_idp` was recreated since the start of the run.
+- [ ] T67 Hosted run of the browser phase to read the output: not possible here. Awaits hosted CI.
+- [ ] T68 TypeScript check of the spec file: not run (the command needed an approval that was not given in this session).

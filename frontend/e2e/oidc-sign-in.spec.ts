@@ -1,8 +1,11 @@
 import { devices, expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { connect } from "node:tls";
 
 // Spec 122 (provisional number): OIDC sign-in with locally linked accounts and approved browsers, on the real stack
 // (browser, Caddy over TLS, API, PostgreSQL restricted role) against a fake provider behind its own throwaway authority.
@@ -24,6 +27,69 @@ const SESSION = "__Host-butler_session";
 const DEVICE = "__Host-butler_browser";
 const PROVIDER = "Synthetic household sign-in";
 const credentials: string[] = []; // every code and state that crossed the callback, to be searched for in the logs
+
+// --- restart diagnosis (cause unproven) -----------------------------------------------------------------------
+// A hosted run failed with net::ERR_CERT_AUTHORITY_INVALID right after the API restart. Locally the restart leaves
+// the fake provider's container and CA untouched, so these helpers only record facts, read-only, for the next run.
+// The browser's certificate checks stay on; nothing here changes trust or sends application data.
+const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+type Unit = { id: string; startedAt: string };
+function containerState(service: string): Unit {
+  try {
+    const id = compose("ps", "-a", "-q", service).trim().split("\n")[0];
+    if (!id) return { id: "none", startedAt: "none" };
+    const [full, startedAt] = execFileSync("docker", ["inspect", "--format", "{{.Id}} {{.State.StartedAt}}", id], { encoding: "utf8" }).trim().split(" ");
+    return { id: full, startedAt };
+  } catch (error) { return { id: `unreadable: ${(error as Error).message.split("\n")[0]}`, startedAt: "unreadable" }; }
+}
+/** SHA-256 of the certificate a server presents. The connection verifies against the given file, as the browser's copy does. */
+function servedCertificate(host: string, port: number, servername: string, caFile: string | undefined): Promise<string> {
+  return new Promise(done => {
+    if (!caFile) { done("no CA file in the environment"); return; }
+    const socket = connect({ host, port, servername, ca: readFileSync(caFile), rejectUnauthorized: true });
+    const finish = (verdict: string) => {
+      const peer = socket.getPeerCertificate();
+      socket.destroy();
+      done(`${peer && peer.raw ? sha256(peer.raw) : "no certificate readable"} (${verdict})`);
+    };
+    socket.on("error", (error: NodeJS.ErrnoException) => finish(`not verified: ${error.code ?? error.message}`));
+    socket.once("secureConnect", () => finish("verified against the browser's copy"));
+    socket.setTimeout(10000, () => finish("timeout"));
+  });
+}
+function providerCaInContainer(): string {
+  const dir = mkdtempSync(join(tmpdir(), "idp-ca-"));
+  try {
+    compose("cp", "fake_idp:/var/lib/butler-synthetic-filing/ca.crt", join(dir, "ca.crt"));
+    return sha256(readFileSync(join(dir, "ca.crt")));
+  } catch (error) { return `unreadable: ${(error as Error).message.split("\n")[0]}`; } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+function fileHash(path: string | undefined) { try { return path ? sha256(readFileSync(path)) : "no file in the environment"; } catch { return "unreadable"; } }
+async function snapshot(label: string) {
+  const butler = new URL(process.env.BUTLER_E2E_ORIGIN ?? "https://localhost:18443");
+  const state = {
+    fake_idp: containerState("fake_idp"), api: containerState("api"), caddy: containerState("caddy"),
+    idp_served_127_0_0_1_19443: await servedCertificate("127.0.0.1", 19443, "idp.localhost", process.env.BUTLER_CI_EXTRA_CA_FILE),
+    butler_served: await servedCertificate(butler.hostname, Number(butler.port || 443), butler.hostname, process.env.BUTLER_CI_CA_FILE),
+    idp_ca_in_container_sha256: providerCaInContainer(),
+    idp_ca_browser_copy_sha256: fileHash(process.env.BUTLER_CI_EXTRA_CA_FILE),
+    butler_ca_browser_copy_sha256: fileHash(process.env.BUTLER_CI_CA_FILE),
+  };
+  console.log(`[restart-diagnosis] ${label} ${JSON.stringify(state)}`);
+  return state;
+}
+type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+function reportChanges(before: Snapshot, after: Snapshot) {
+  const changed = (Object.keys(before) as (keyof Snapshot)[]).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  console.log(`[restart-diagnosis] changed between before and after the restart: ${changed.length ? changed.join(", ") : "nothing"}`);
+}
+/** Origin and path only: no query string, so no code or state can be printed. */
+const withoutQuery = (raw: string) => { try { const url = new URL(raw); return url.origin + url.pathname; } catch { return "unparseable URL"; } };
+
+// The containers present when the run started: the log test must not read the logs of a recreated container.
+const started: Record<string, string> = {};
+const watched = ["api", "caddy", "fake_idp"];
+test.beforeAll(() => { for (const service of watched) started[service] = containerState(service).id; });
 
 type Jar = Awaited<ReturnType<BrowserContext["cookies"]>>;
 const jars: Record<string, Jar> = {};
@@ -374,16 +440,26 @@ test("revoking the phone browser ends its session and it cannot return", async (
 
 test("revoking a link ends the session, and a restart of the API keeps it ended", async ({ page }) => {
   watchCallbacks(page);
+  page.on("requestfailed", request => console.log(`[restart-diagnosis] request failed: ${withoutQuery(request.url())} ${request.failure()?.errorText ?? ""}`));
   await restore(page, "desktop");
   await page.goto("/");
   await expect(session(page)).toBeVisible();
   expect(admin("revoke-link", "--slug", "oidc-parent-a")).toContain("sessions revoked");
   await page.getByRole("button", { name: "Refresh session", exact: true }).click();
   await expect(page.getByRole("form", { name: "Sign in", exact: true })).toBeVisible();
-  compose("restart", "api");
-  compose("up", "-d", "--wait", "--wait-timeout", "120", "api");
-  await expectSignedOut(page);
-  await page.goto("/api/v1/auth/oidc/login");
+  const before = await snapshot("before the restart");
+  // --no-deps keeps the restart to the API alone. It is not a proven fix for the failure seen on the hosted runner.
+  compose("restart", "--no-deps", "api");
+  compose("up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "api");
+  const after = await snapshot("after the restart");
+  reportChanges(before, after);
+  try {
+    await expectSignedOut(page);
+    await page.goto("/api/v1/auth/oidc/login");
+  } catch (error) {
+    reportChanges(before, await snapshot("at the navigation failure"));
+    throw error;
+  }
   await chooseAtProvider(page, "Continue as Synthetic Parent A");
   await expect(denied(page)).toBeVisible(); // the link is revoked: a valid provider account no longer signs in
   expect(await cookie(page, SESSION)).toBeUndefined();
@@ -407,6 +483,8 @@ test("the enrolment limiter still refuses a burst of wrong codes", async ({ page
 
 test("no authorization code or state reached the access logs, and the callback path itself is logged redacted", async () => {
   expect(credentials.length).toBeGreaterThan(10);
+  // A recreated container starts with empty logs, which would make every "not in the logs" check below pass for nothing.
+  for (const service of watched) expect(containerState(service).id, `${service} was recreated since the run started`).toBe(started[service]);
   const logs = compose("logs", "--no-color", "api", "caddy", "web", "fake_idp");
   for (const value of new Set(credentials)) expect(logs.includes(value), "a callback credential appeared in a log").toBe(false);
   expect(logs).toContain("/api/v1/auth/oidc/callback?[redacted]");
