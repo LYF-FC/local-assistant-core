@@ -1,4 +1,9 @@
-"""Serial local PDF extraction. No database, network service, original files or logs."""
+"""Serial local PDF extraction. No database, network service, original files or logs.
+
+One process serves one lane (spec 124). Without an argument it is the interactive reader: plain text
+and short OCR requests from uploads. With ``--background`` it serves background OCR only. Each refuses
+the other's requests, so a long job can never occupy the reader that uploads wait for.
+"""
 
 import ctypes
 import fcntl
@@ -223,6 +228,8 @@ class Handler(socketserver.BaseRequestHandler):
             ocr = original.startswith((b"OCR1", b"OCR2"))
             # OCR2 (spec 120) is the isolated background mode; OCR1 and plain text requests behave as before.
             long = original.startswith(b"OCR2")
+            if long is not self.server.background:
+                return  # the wrong lane: the caller sees an unavailable reader, never a queue
             result = extract(
                 original[4:] if ocr else original,
                 self.server.parser_version,
@@ -246,7 +253,10 @@ class Server(socketserver.UnixStreamServer):
         return
 
 
-def main():
+def main(arguments=()):
+    if list(arguments) not in ([], ["--background"]):
+        raise SystemExit("Unknown reader lane")
+    background = bool(arguments)
     if os.getuid() != 10001 or stat.S_IMODE(ROOT.stat().st_mode) != 0o700 or ROOT.is_symlink():
         raise SystemExit("Private parser directory/user required")
     if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:
@@ -280,8 +290,9 @@ def main():
             )
         ).hexdigest()
         server.parser_version = matches[0].decode() + "+" + build
+        server.background = background
         server.serve_forever(poll_interval=0.5)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
