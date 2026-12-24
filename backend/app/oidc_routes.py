@@ -90,6 +90,19 @@ def source_of(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def limit_key(db: Session, request: Request) -> str:
+    """An approved browser is counted on its own key; everyone else shares the key of their source address.
+
+    Behind the proxy every visitor has the same address, so a stranger could otherwise exhaust the limit for the
+    family. Only a cookie that matches an approved browser row earns its own key: an unknown, pending, revoked or
+    invented cookie is counted with the source, so a cookie cannot be used to dodge or to multiply the limit.
+    """
+    browser = oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
+    if browser is not None and browser.state == "approved":
+        return f"browser:{browser.id}"
+    return source_of(request)
+
+
 def guarded(
     db: Session, request: Request, *, unsafe: bool, limit: int = SOURCE_LIMIT, name: str = "oidc"
 ) -> HTMLResponse | None:
@@ -99,7 +112,7 @@ def guarded(
         rejection = request_guard(db, request, unsafe)
         if rejection is not None:
             return denied_page(rejection.status)
-        if not identity.attempt(db, f"{name}:{source_of(request)}", limit, identity.now_utc()):
+        if not identity.attempt(db, f"{name}:{limit_key(db, request)}", limit, identity.now_utc()):
             identity.audit(db, "oidc.rate_limited", "denied")
             return denied_page(429)
         return None
@@ -279,6 +292,7 @@ def finish_login(db: Session, request: Request, used, who: oidc.Identity) -> Res
             request.cookies.get(identity.COOKIE),
             used.prior_session_hash,
             identity.now_utc(),
+            {"mfa_reported": who.mfa_reported, "acr": who.acr, "amr": list(who.amr)},
         )
 
     outcome = transact(db, open_it)

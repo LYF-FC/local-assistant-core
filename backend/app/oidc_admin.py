@@ -27,6 +27,7 @@ ACTIONS = (
     "browsers",
     "approve-browser",
     "revoke-browser",
+    "clear-pending",
 )
 
 
@@ -68,6 +69,8 @@ def run(db: Session, args: argparse.Namespace, out) -> None:
             db, args.code, account(db, args.slug), args.label or "", now
         )
         out(f"browser {row.id} approved")
+    elif args.action == "clear-pending":
+        out(f"{oidc_pairing.clear_pending(db, now)} pending requests cleared")
     else:
         count = oidc_pairing.revoke_browser(db, UUID(args.id), now)
         out(f"browser revoked; {count} sessions revoked")

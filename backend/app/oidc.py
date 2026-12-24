@@ -67,6 +67,9 @@ class Identity:
     issuer: str
     subject: str
     hint: str | None
+    mfa_reported: bool = False
+    acr: str | None = None
+    amr: tuple[str, ...] = ()
 
 
 def _https(value: object) -> str:
@@ -222,7 +225,7 @@ def verify(http: httpx.Client, provider: Provider, token: str, nonce_hash: str, 
     subject = claims.get("sub")
     if not isinstance(subject, str) or not 1 <= len(subject) <= MAX_SUBJECT:
         raise ProviderError("token_claims")
-    return Identity(issuer=provider.issuer, subject=subject, hint=_hint(claims))
+    return Identity(issuer=provider.issuer, subject=subject, hint=_hint(claims), **_mfa(claims))
 
 
 def _hint(claims: dict) -> str | None:
@@ -234,3 +237,26 @@ def _hint(claims: dict) -> str | None:
             if cleaned:
                 return cleaned[:MAX_HINT]
     return None
+
+
+MAX_ACR = 64
+MAX_AMR = 8
+
+
+def _mfa(claims: dict) -> dict:
+    """What the provider said about authentication strength. It is recorded, never enforced: whether a second
+    factor is required is the owner's condition on the provider account, and a missing or odd claim never blocks.
+    Reported means ``amr`` names ``mfa`` or at least two different methods."""
+    acr = claims.get("acr")
+    acr = "".join(ch for ch in acr if ch.isprintable())[:MAX_ACR] if isinstance(acr, str) else None
+    raw = claims.get("amr")
+    methods = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str):
+                cleaned = "".join(ch for ch in item if ch.isprintable())[:MAX_ACR]
+                if cleaned and cleaned not in methods:
+                    methods.append(cleaned)
+    methods = methods[:MAX_AMR]
+    reported = "mfa" in methods or len(methods) >= 2
+    return {"mfa_reported": reported, "acr": acr or None, "amr": tuple(methods)}

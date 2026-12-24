@@ -151,6 +151,18 @@ def revoke_browser(db: Session, browser_id, now: datetime) -> int:
     return revoked
 
 
+def clear_pending(db: Session, now: datetime) -> int:
+    """Close every pending browser request, so a flood cannot hold the cap. Approved browsers are untouched."""
+    rows = db.scalars(
+        select(OidcBrowser).where(OidcBrowser.state == "pending").with_for_update()
+    ).all()
+    for row in rows:
+        row.state, row.revoked_at = "revoked", now
+    db.flush()
+    operator_audit(db, "oidc.pending_cleared", None, count=len(rows))
+    return len(rows)
+
+
 def revoke_sessions(db: Session, condition, now: datetime) -> int:
     """Revoke every ordinary session labelled by ``oidc_sessions`` rows matching the condition."""
     ids = select(OidcSession.session_id).where(condition)
@@ -442,6 +454,7 @@ def open_session(
     old_token: str | None,
     prior_session_hash: str | None,
     now: datetime,
+    mfa: dict | None = None,
 ) -> str:
     """Open the session and end every older one this browser could still be holding.
 
@@ -470,6 +483,9 @@ def open_session(
         "success",
         user=user,
         entity=str(session.id),
-        metadata={"subject": subject_digest(link.issuer, link.subject)},
+        metadata={
+            "subject": subject_digest(link.issuer, link.subject),
+            **(mfa or {"mfa_reported": False, "acr": None, "amr": []}),
+        },
     )
     return token

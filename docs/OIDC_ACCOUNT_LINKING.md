@@ -49,6 +49,9 @@ Turn `BUTLER_OIDC_ENABLED` off. The routes close at once; links and approvals st
 ## Known limits
 
 - Butler's own access log shows the callback path as `/api/v1/auth/oidc/callback?[redacted]`; the code and state are not logged. A reverse proxy in front of Butler must be configured not to log the query string of that path: that is a host setting not covered here and to be checked in the host rehearsal. The code is single use and useless without the PKCE verifier and the client secret in any case.
-- No `acr` or `amr` (MFA) claim is checked; whether the real provider enforces MFA is unverified.
+- Butler does not check or enforce MFA. The audit row `oidc.login` records `mfa_reported`, `acr` and `amr` exactly as the provider's verified token stated them; that is a record, not proof that a second factor was used. **Owner condition:** two-factor sign-in must be required on the NAS (provider) accounts, at the provider. Whether the real provider emits these claims is unverified.
+- Rate limits: an approved browser is counted on its own key, so a stranger who exhausts the shared limit (behind the proxy every visitor shares one source address) does not block it. Unknown, pending and revoked browsers share the source limit.
+- If pending approval requests fill the cap (50 for 30 minutes each) or are being abused, the operator runs `clear-pending`, which closes every pending request (approved browsers are untouched) and audits the count. A person whose request was closed requests approval again.
+- Approved browsers do not expire; that is an owner decision (open question 5 in the spec).
 - The sign-in screen offers plain links only. There is no web operator page; that is an open question in the spec.
 - The browser phase (desktop and phone against a fake provider in disposable containers) is in `frontend/e2e/oidc-sign-in.spec.ts`; see `specs/122-oidc-local-pairing/convergence.md` for what was and was not run.

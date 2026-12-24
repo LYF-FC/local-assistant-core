@@ -53,3 +53,16 @@ Written before the code of this slice; ticked after.
 - [x] T38 `docs/OIDC_ACCOUNT_LINKING.md`, `.env.example`, `spec.md` (real network path not covered).
 - [x] T39 `make check`; `convergence.md`.
 - [ ] T40 Real network path, real provider, second origin, relay: not in this slice (WP-A, O2). Migration rename waits for PR #168.
+
+## Sign-in limits, MFA record and pending approvals (task `t_6c20dcae`)
+
+Written before the code; ticked after.
+
+- [x] T41 Failing tests at the starting commit: `backend/tests/test_oidc_limits.py` (6 failed, 1 passed by design).
+- [x] T42 O4: `limit_key()` and its use in `guarded()`.
+- [x] T43 O5: `oidc._mfa`, `Identity` fields, `open_session` audit metadata.
+- [x] T44 O6: `oidc_pairing.clear_pending()` and the `clear-pending` operator action.
+- [x] T45 `docs/OIDC_ACCOUNT_LINKING.md`, `spec.md`, `plan.md`; cross-check.
+- [x] T46 `make check`; `convergence.md`.
+- [ ] T47 PostgreSQL run of `clear-pending` against the seal trigger (pending to revoked): not possible here (no Docker). Awaits hosted CI.
+- [ ] T48 O7 browser expiry: owner decision, not implemented.

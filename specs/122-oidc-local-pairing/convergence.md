@@ -96,3 +96,28 @@ Items O1 and O3 of the owner handoff of 24 December 2026, Hermes parts only.
 The Compose file was checked only as data (YAML parsing and the repository policy); it was not started. No new browser test was added, so nothing needs switching on in `scripts/test-containers.sh`.
 
 **Remains**: the relay and real network path, the second origin, login limits (WP-A, WP-B), the real-provider check (O2), the migration rename after PR #168 merges, migration and grants awaiting owner approval, open questions 1-14 in `spec.md`. Status records are updated in the A6 step.
+
+## Sign-in limits, MFA record and pending approvals (task `t_6c20dcae`, from head `e0bdefed`)
+
+Items O4, O5 and O6 of the owner handoff of 24 December 2026.
+
+**Reproduced first.** All three reproduced at the starting commit with failing tests in `backend/tests/test_oidc_limits.py` (6 failed; 1 passed by design: a revoked browser falls back to the shared limit, which already held). Nothing failed to reproduce. After the change all 7 pass.
+
+**Implemented**
+
+- O4: approved browser counted on `browser:<id>`; unknown, pending, revoked and invented cookies keep the shared source key. Limits and window unchanged.
+- O5: `mfa_reported`, bounded `acr` and `amr` recorded in the `oidc.login` audit metadata; never enforced, never blocking. Owner condition (2FA on the NAS accounts, at the provider) written in `spec.md` and `docs/OIDC_ACCOUNT_LINKING.md`.
+- O6: operator command `clear-pending` (pending to revoked, one audit row with the count). The approval-window alternative is not built.
+- Not implemented: O7 (owner decision). Schema change it would need, listed only: a column such as `last_used_at` on `oidc_browsers` plus a seal-trigger change, in a later migration. None needed for O4 to O6; no migration, grant or role touched, and the existing ones still await owner approval.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process (SQLite) | `test_oidc_limits.py` (7 cases) | 7 passed |
+| `make check` | ruff and format passed (after formatting my new test); pytest: 3854 passed, 51 failed, 652 errors, 1493 deselected | the 51 and 652 equal the earlier slices' counts and passed = 3847 + 7 new; I kept only the tail of the output, so I did not list failing files and did not run the base commit: "same failures" is an inference from counts. Of the lines I saw, none was an OIDC test |
+| PostgreSQL | `clear-pending` against the real seal trigger; the extra browser lookup under the restricted role | **not run** (no Docker) |
+| Browser phase | no browser test added or changed, nothing to switch on in `scripts/test-containers.sh` | not run |
+| Real provider | whether it emits `acr`/`amr` | not checked |
+
+**Remains**: O7 owner decision; open questions 1-16 in `spec.md` (new: 15 approval window versus clear command, 16 whether the `mfa_reported` rule matches the real provider); PostgreSQL evidence for `clear-pending`; the true visitor address (WP-A) would make the shared key per-visitor; migration rename after PR #168 merges. Status records are updated in the A6 step.

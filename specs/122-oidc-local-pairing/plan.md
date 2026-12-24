@@ -56,3 +56,12 @@ Written before the code. Two reproductions first (failing tests at `02a1ab98`), 
 20. **O1 Compose.** `infra/core/compose.yml`, `api` service only: six `BUTLER_OIDC_*` entries as `${NAME:-default}` with off or empty defaults. Not passed to workers (they never sign anyone in) and not `BUTLER_OIDC_CA_FILE`. A test reads the file as data and fails if any entry has a literal value, if the secret has a default, or if another service receives one.
 21. **Docs.** `docs/OIDC_ACCOUNT_LINKING.md`, `spec.md` (redirect sentence and a new section stating the real network path is not covered), `.env.example` (commented, empty names only).
 22. **Check.** Targeted tests, then `make check`; compare the failure counts with the earlier slices and say what was and was not measured.
+
+## Sign-in limits, MFA record and pending approvals (task `t_6c20dcae`)
+
+Written before the code. Three reproductions first, then the smallest change each.
+
+23. **O4.** `oidc_routes.limit_key()` looks up the device cookie (`browser_for_cookie`, already used by every route) and returns `browser:<id>` only for `approved`; `guarded()` uses it in the rate key. Rejected: keying on any cookie value (an attacker mints cookies to multiply the limit); trusting `X-Forwarded-For` (the proxy chain is WP-A's); raising the shared limit (does not remove the denial).
+24. **O5.** `oidc._mfa(claims)` builds `mfa_reported`, bounded `acr` and `amr`; `Identity` carries them with defaults; `open_session` writes them into the existing `oidc.login` metadata. Rejected: enforcing (the slice brief says no claim of enforcement; the provider account is where 2FA is required); reading them in the enrolment step (a link is not a sign-in).
+25. **O6.** `oidc_pairing.clear_pending()` plus the `clear-pending` action in `oidc_admin`. Rejected: deleting rows (sealed against delete); shortening the lifetime (it only helps later); an approval window (larger change to an unauthenticated surface, left as an open question).
+26. **Docs and check.** `docs/OIDC_ACCOUNT_LINKING.md`, `spec.md`; targeted tests; `make check`; `convergence.md`.
