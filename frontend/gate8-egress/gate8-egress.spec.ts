@@ -39,7 +39,11 @@ async function openReminder(page: Page) {
   await nav(page).getByRole("button", { name: "My reminders", exact: true }).click();
   await page.getByLabel("Reminder access", { exact: true }).selectOption("member_a_private");
   await expect(page.getByRole("button", { name: "My reminder preferences", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: TASK, exact: true }).click();
+  // The inbox opens on "Delivered"; a freshly scheduled reminder is listed only under "Scheduled" (as in e2e/reminders.spec.ts).
+  await page.getByLabel("Reminder state", { exact: true }).selectOption("scheduled");
+  const row = page.getByRole("button", { name: TASK, exact: true });
+  await expect(row).toBeEnabled();   // bounded by the 30 s expect timeout: a missing row fails fast instead of hanging in click()
+  await row.click();
   await expect(page.getByRole("article", { name: "Selected private reminder", exact: true })).toContainText(/scheduled/i);
 }
 async function signedIn(page: Page) {

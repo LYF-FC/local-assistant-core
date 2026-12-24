@@ -38,6 +38,14 @@ The app at `423f0ec` has no outbound integration besides the local model relay; 
 | Browser (Playwright, video, trace) | **Not run.** Selectors and button names were copied from `frontend/e2e/tasks.spec.ts` and `reminders.spec.ts`, not exercised. |
 | PostgreSQL counts | **Not run.** |
 
+## Fix after the first run (t_7fc1c3fe at `3ffc75a`, task t_c61b7d1e)
+
+A5's run exited 1: the network was cut, one task and one reminder were created, then the shell waited 240 s for `journey-done`. The trace shows the last browser action: after the reminder was saved, `openReminder` opened "My reminders", chose the access scope, then called `click()` on the task-title button. That locator never resolved. Cause: the reminder inbox opens on the state filter "Delivered"; a freshly scheduled reminder is listed only under "Scheduled" (`frontend/src/RemindersPanel.tsx`; `frontend/e2e/reminders.spec.ts` selects it first). So this was a **test selector defect, not a product defect and not an effect of the cut**; the task and reminder were written correctly (`evidence.json` has the task id; A5's counts were 1 and 1). `click()` has no action timeout, so it waited until the shell gave up.
+
+Change (test only, `frontend/gate8-egress/gate8-egress.spec.ts`, `openReminder`): select "Reminder state" = "Scheduled", then `expect(row).toBeEnabled()` (30 s expect timeout) before the click, so a missing row now fails in 30 s with `abort-from-test` instead of hanging. The 240 s wait in `run.sh` is unchanged and no check was weakened. The same helper runs after reconnect, so that step is fixed too.
+
+Not run: browser, Docker and PostgreSQL levels. The fix is derived from the trace and the product source and has not been exercised; the next A5 run must confirm it.
+
 ## Hosted CI
 
 **Not switched on in `scripts/test-containers.sh`.** The case needs the host Docker CLI to cut and restore a network while a browser container runs; the shared CI stack, its fixed project name, `BUTLER_ENV=test` and `scripts/test-ci-browser.sh` do not offer that, and the family-alpha harness it follows is also outside hosted CI. Hosted CI therefore does not run this case. A skipped or absent test looks green; this one is simply absent from CI by design until the owner or A1 decides otherwise.
