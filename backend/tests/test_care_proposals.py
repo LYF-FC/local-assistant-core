@@ -39,11 +39,11 @@ def test_nothing_is_invented_and_followups_are_optional_questions():
     assert "amount" not in vitamin["values"]
 
 
-def test_a_bare_temperature_number_without_a_unit_stays_unknown():
+def test_a_bare_temperature_number_without_a_unit_is_confirmed_not_clear():
     (unit,) = run("temperature 38.5°C")
-    assert unit["values"] == {"value": "38.5", "unit": "C"}
+    assert unit["values"] == {"value": "38.5", "unit": "C"} and unit["status"] == "clear"
     (bare,) = run("fever 39")
-    assert bare["type"] == "temperature" and bare["values"] == {}
+    assert bare["type"] == "temperature" and bare["status"] == "needs_decision"
 
 
 def test_french_and_spanish_are_recognised_with_accents_and_comma_decimals():
@@ -77,7 +77,7 @@ def test_unrecognised_and_ambiguous_fragments_ask_which_type():
     assert odd["question"] == {
         "kind": "choose_type",
         "prompt": "What should this be saved as?",
-        "options": ["observation"],
+        "options": ["observation", *[x for x in t.ENTRY_TYPES if x != "observation"]],
     }
     (mixed,) = run("slept after the bottle")
     assert mixed["status"] == "needs_decision"
@@ -112,3 +112,228 @@ def test_every_proposal_validates_as_a_confirmation_item():
 @pytest.mark.parametrize("text", ["", "   ", ".;.", "a" * 1000])
 def test_degenerate_text_never_raises(text):
     assert isinstance(run(text), list)
+
+
+# --- Spec 121 review items C1, C2, C3, C7, C8 -------------------------------------------------
+
+
+def only(text):
+    (p,) = run(text)
+    return p
+
+
+def asks_when(p):
+    return (
+        p["status"] == "needs_decision"
+        and p["question"]["kind"] == "choose_occurrence"
+        and {"precision": "exact"} in [o["occurrence"] for o in p["question"]["options"]]
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "day"),
+    [
+        ("hier biberon 90 ml", "feeding", "2026-12-21"),
+        ("yesterday bottle 90 ml", "feeding", "2026-12-21"),
+        ("ayer biberón 90 ml", "feeding", "2026-12-21"),
+        ("avant-hier biberon 90 ml", "feeding", "2026-12-20"),
+        ("anteayer biberón 90 ml", "feeding", "2026-12-20"),
+        ("day before yesterday bottle 90 ml", "feeding", "2026-12-20"),
+        ("3 days ago bottle 90 ml", "feeding", "2026-12-19"),
+        ("il y a 3 jours biberon 90 ml", "feeding", "2026-12-19"),
+        ("hace 3 días biberón 90 ml", "feeding", "2026-12-19"),
+        ("le 20/12 vaccin", "vaccine", "2026-12-20"),
+        ("vaccine 20/12/2026", "vaccine", "2026-12-20"),
+        ("vacuna el 20/12/26", "vaccine", "2026-12-20"),
+        ("vaccine 2026-12-20", "vaccine", "2026-12-20"),
+        ("vaccin le 12/20", "vaccine", "2026-12-20"),
+    ],
+)
+def test_c1_a_day_without_a_time_is_date_only(text, kind, day):
+    p = only(text)
+    assert p["type"] == kind and p["status"] == "clear"
+    assert p["occurrence"] == {"precision": "date_only", "on": day}
+    t.OccurrenceInput.model_validate(p["occurrence"])
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        ("2 hours ago bottle 100 ml", "2026-12-22T13:00:00Z"),
+        ("il y a 2 heures biberon 100 ml", "2026-12-22T13:00:00Z"),
+        ("hace 2 horas biberón 100 ml", "2026-12-22T13:00:00Z"),
+        ("bottle 100 ml 1h30 ago", "2026-12-22T13:30:00Z"),
+        ("biberon 100 ml il y a 1 h 30 min", "2026-12-22T13:30:00Z"),
+        ("bottle 100 ml 45 minutes ago", "2026-12-22T14:15:00Z"),
+        ("hace 20 minutos biberón 100 ml", "2026-12-22T14:40:00Z"),
+        ("hier biberon 90 ml à 8h", "2026-12-21T07:00:00Z"),
+        ("le 20/12 biberon 90 ml à 8h", "2026-12-20T07:00:00Z"),
+    ],
+)
+def test_c1_ago_expressions_and_dated_times_are_exact(text, at):
+    p = only(text)
+    assert p["status"] == "clear" and p["occurrence"] == {"precision": "exact", "at": at}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "bottle at 8",
+        "bottle at noon",
+        "biberon ce matin",
+        "biberón esta noche",
+        "bottle last night",
+        "biberon 9h30",
+        "bottle 25:99",
+        "hier soir biberon 90 ml",
+        "bottle half an hour ago",
+        "vaccine 31/02",
+        "vaccine on 20 december",
+        "yesterday 2 hours ago bottle",
+        "bottle 13 pm",
+    ],
+)
+def test_c1_a_detected_but_unparsed_time_is_never_clear(text):
+    p = only(text)
+    assert asks_when(p), p
+    assert "Not understood" in p["question"]["prompt"]
+
+
+def test_c1_an_ambiguous_numeric_date_asks_with_both_readings():
+    p = only("vaccine 03/04")
+    assert p["status"] == "needs_decision"
+    assert [o["occurrence"]["on"] for o in p["question"]["options"]] == ["2026-04-03", "2026-03-04"]
+
+
+def test_c1_a_future_date_asks_and_an_appointment_may_be_in_the_future():
+    p = only("vaccine 25/12")
+    assert p["status"] == "needs_decision"
+    assert p["question"]["options"][0]["occurrence"] == {
+        "precision": "date_only",
+        "on": "2025-12-25",
+    }
+    assert only("vaccine 25/12/2026")["status"] == "needs_decision"
+    soon = only("appointment 25/12/2026")
+    assert soon["status"] == "clear"
+    assert soon["occurrence"] == {"precision": "date_only", "on": "2026-12-25"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "n'a pas pris son paracétamol",
+        "no paracetamol today",
+        "pas de fièvre",
+        "no fever",
+        "didn't eat his bottle",
+        "sin fiebre",
+        "no tomó el biberón",
+        "sans doliprane",
+        "never had a bottle",
+        "il n'a pas bu de biberon 90 ml",
+        "no temperature 38.5 C",
+    ],
+)
+def test_c2_a_negated_sentence_is_never_clear_and_offers_observation_first(text):
+    p = only(text)
+    assert p["status"] == "needs_decision" and p["type"] is None and p["values"] == {}
+    assert p["question"]["kind"] == "choose_type"
+    assert p["question"]["options"][0] == "observation"
+
+
+def test_c2_premiers_pas_is_not_a_negation():
+    assert only("premiers pas à 10:00")["status"] == "clear"
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes"),
+    [
+        ("slept 1 h 30 min", 90),
+        ("dormi 2 heures 15 minutes", 135),
+        ("sieste 1h30", 90),
+        ("slept 2h30", 150),
+        ("slept 2 hours", 120),
+        ("slept 1 hour 5 minutes", 65),
+        ("durmió 1 hora 20 minutos", 80),
+        ("dormi 45 min", 45),
+        ("nap 90 minutes", 90),
+    ],
+)
+def test_c3_hours_and_minutes_combine(text, minutes):
+    p = only(text)
+    assert p["type"] == "sleep" and p["status"] == "clear"
+    assert p["values"] == {"duration_min": minutes}
+    assert p["occurrence"] == {"precision": "exact"}
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("wet diaper 3", "3"),
+        ("bottle 90 ml 5", "5"),
+        ("wet diaper 5 min", "5"),
+        ("slept 1.5 hours", "1.5"),
+        ("temperature 38.5 F", "38.5"),
+        ("biberon 90 ml 2 fois", "2"),
+    ],
+)
+def test_c3_a_number_that_was_not_used_is_shown_as_not_understood(text, shown):
+    p = only(text)
+    assert p["status"] == "needs_decision" and p["question"]["kind"] == "choose_occurrence"
+    assert p["question"]["prompt"].startswith("Not understood")
+    assert f"“{shown}”" in p["question"]["prompt"]
+    assert p["question"]["options"], p
+
+
+def test_c3_understood_numbers_do_not_trigger_the_question():
+    for text in (
+        "bottle 120 ml at 14:30",
+        "vitamin D 2 drops",
+        "weighs 7.2 kg 65 cm",
+        "fever 38.5 C",
+    ):
+        assert only(text)["status"] == "clear", text
+
+
+def test_c7_unmatched_text_offers_every_type_with_observation_first():
+    p = only("She looked at the snow")
+    others = [x for x in t.ENTRY_TYPES if x != "observation"]
+    assert p["question"]["options"] == ["observation", *others]
+    assert len(p["question"]["options"]) <= 14
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Doliprane 2,5 ml à 8h",
+        "Efferalgan 2,5 ml à 8h",
+        "Calpol 2.5 ml at 8:00",
+        "Nurofen 2,5 ml à 8h",
+    ],
+)
+def test_c7_common_brand_names_are_medicine(text):
+    p = only(text)
+    assert p["type"] == "medicine" and p["status"] == "clear"
+    assert p["values"] == {"kind": "medicine", "amount": "2.5", "unit": "ml"}
+    assert p["occurrence"] == {"precision": "exact", "at": "2026-12-22T07:00:00Z"}
+
+
+@pytest.mark.parametrize("text", ["fièvre 38,5", "temperature 39", "fiebre 38.5"])
+def test_c8_a_unitless_temperature_is_proposed_in_celsius_with_a_confirmation(text):
+    p = only(text)
+    assert p["type"] == "temperature" and p["status"] == "needs_decision"
+    assert p["values"]["unit"] == "C" and p["values"]["value"] in {"38.5", "39"}
+    assert "°C" in p["question"]["prompt"] and p["question"]["options"]
+    t.ConfirmItem.model_validate(
+        {"type": p["type"], "occurrence": p["occurrence"], "values": p["values"]}
+    )
+
+
+@pytest.mark.parametrize("text", ["temperature 100.4", "fever 12", "fièvre 101"])
+def test_c8_an_implausible_unitless_temperature_asks_for_value_and_unit(text):
+    p = only(text)
+    assert p["type"] == "temperature" and p["status"] == "needs_decision"
+    assert p["values"] == {}
+    assert [f["field"] for f in p["followups"]] == ["value", "unit"]
+    assert p["followups"][1]["options"] == ["C", "F"]
+    assert "unit" in p["question"]["prompt"].lower()

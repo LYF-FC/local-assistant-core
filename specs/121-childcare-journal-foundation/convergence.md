@@ -51,6 +51,7 @@ Regressions this slice caused and fixed: `tests/test_calendar_schema.py::test_mi
 3. Owner decisions on the open questions Q1–Q8 in spec.md, in particular Q3 (the `parents_child` revocation race needs a function grant outside the reviewed five-table set) and Q4.
 4. Validate the head that includes task 3.16 on hosted CI or disposable PostgreSQL: care PostgreSQL tests, migration round trip 0056 ↔ 0057 and the browser run.
 5. Records in the authoritative documents are updated in the A6 step.
+6. A review of the task 3.17 proposer delta, owner answers on Q2b, and a look at the new questions on the real review screen (no browser test covers them yet).
 
 ## Reconciliation after β (task 3.15)
 
@@ -68,3 +69,21 @@ Tested at which level: see the handoff for the commands run. PostgreSQL and brow
 | F3 | Stale statements corrected here, in the 0057 docstring, the spec and the PostgreSQL test header. |
 
 Not done from the review: F4 (clearing a wrong value, voiding an entry, adding an omitted value), F5 (restored-backup revocation test) and the Q3 follow-up remain open.
+
+## Proposer review items C1, C2, C3, C7, C8 (task 3.17)
+
+Source: the owner's handoff of 24 December 2026, items C1, C2, C3, C7 and C8 only (the text proposer in `app/care_proposals.py`). C4, C5, C6, C9, C10 and C11 were not part of this task and are untouched.
+
+| Item | Reproduced at c1fd4d7 | Result |
+|---|---|---|
+| C1 relative days, "ago", dates | Yes: every example in the handoff failed as described, in new tests | `hier biberon 90 ml` and `le 20/12 vaccin` are date-only on the right day; `2 hours ago`, `il y a 2 heures`, `hace 2 horas` are exact; unparsed time words, conflicting times, impossible dates, ambiguous `03/04` and future dates ask; the same in English, French and Spanish |
+| C2 negation | Yes | A negated fragment is never `clear`; "observation" first |
+| C3 durations | Yes (`1 h 30 min` gave 30, `2 heures 15 minutes` gave 15, `1h30` lost it) | Hours and minutes combine; a number nothing used is shown as "Not understood" |
+| C7 unknown medicine | Yes | Unmatched text offers all 13 types; 12 brand names added |
+| C8 unitless temperature | Yes | 30–45 proposed as °C with a confirmation; otherwise asks for value and unit |
+
+Tested at which level (run here): 91 unit tests in `tests/test_care_proposals.py` (72 of the new or changed ones failed before the fix, all pass after), plus `tests/test_care_journal.py` (SQLite route tests through the real app, draft endpoint included) and `tests/test_care_types.py`: 189 passed together. `ruff check` and `ruff format` on the two touched Python files pass. `make policy` passes. A full `make check` did not finish here: its backend step stalled in the answer-relay tests as in task 3.16 and was stopped. Instead the backend suite was run without `tests/test_answer_model_relay.py`, `tests/test_recovery_staging.py` and `tests/test_calendar_fetch.py`: 3762 passed, 50 failed and 611 errors, all of them in `tests/test_recovery*.py` (recovery-set fixtures), none in any care, proposer or route test. I did not compare those recovery results against the base commit, so calling them environmental is an assumption. The frontend step was not run because no frontend file changed.
+
+Not run: PostgreSQL tests and browser tests (they do not run here). No migration, grant, route, frontend file or browser test changed, so neither level is affected by this fix in a way I could test; the frontend renders the new questions only through the two question shapes it already had, and I did not open the review screen to look at them. The new wording and the use of `choose_occurrence` for "not understood" and unit confirmation have therefore not been seen by a person.
+
+Behaviour changes a reviewer should know: part-of-day words (`night`, `ce matin`, `esta noche`, and similar) and any unused number now ask instead of being saved as "now" or ignored, so some sentences that used to be `clear` now need one tap; "ate 2 apples" is one of them. These choices are listed as open question Q2b in spec.md; the owner has not answered them. Items still open from the handoff are listed in the owner's handoff, not here.
