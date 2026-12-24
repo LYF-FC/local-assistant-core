@@ -29,6 +29,9 @@ LOCK_NAMESPACE = 1508311
 MERGE_WINDOW_MINUTES = 30
 FUTURE_TOLERANCE_MINUTES = 5
 EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)
+EARLIEST_DAY = EARLIEST.date()
+LATEST_DAY = LATEST.date()
 
 ENTRY_TYPES = (
     "feeding",
@@ -239,8 +242,10 @@ class OccurrenceInput(BaseModel):
             raise ValueError("A date-only occurrence needs exactly a date")
         if self.precision == "unknown" and (self.at is not None or self.on is not None):
             raise ValueError("An unknown occurrence carries no time")
-        if self.at is not None and self.at.astimezone(UTC) < EARLIEST:
-            raise ValueError("Occurrence is implausibly old")
+        if self.at is not None and (self.at < EARLIEST or self.at > LATEST):
+            raise ValueError("Occurrence is outside the supported range")
+        if self.on is not None and not EARLIEST_DAY <= self.on <= LATEST_DAY:
+            raise ValueError("Occurrence is outside the supported range")
         return self
 
     @property
@@ -287,8 +292,13 @@ def resolve_occurrence(
     )
 
 
-def future_problem(entry_type: str, resolved: Resolved, now: datetime) -> bool:
-    if entry_type == "appointment" or resolved.at is None:
+def future_problem(entry_type: str, resolved: Resolved, now: datetime, today: date) -> bool:
+    """Only appointments may lie ahead. ``today`` is the date in the journal's timezone."""
+    if entry_type == "appointment":
+        return False
+    if resolved.on is not None:
+        return resolved.on > today
+    if resolved.at is None:
         return False
     return (resolved.at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
 
@@ -370,7 +380,7 @@ class JournalOnly(BaseModel):
 
 
 class TimelineRequest(JournalOnly):
-    day: date | None = None
+    day: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
 
 
 class CorrectRequest(JournalOnly):

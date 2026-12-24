@@ -165,12 +165,44 @@ def test_resolution_defaults_to_entry_time_and_keeps_explicit_values():
 
 def test_future_times_are_refused_except_for_appointments_and_within_the_tolerance():
     later = t.resolve_occurrence(t.OccurrenceInput(at=NOW + timedelta(hours=2)), NOW)
-    assert t.future_problem("feeding", later, NOW)
-    assert not t.future_problem("appointment", later, NOW)
+    today = NOW.date()
+    assert t.future_problem("feeding", later, NOW, today)
+    assert not t.future_problem("appointment", later, NOW, today)
     near = t.resolve_occurrence(t.OccurrenceInput(at=NOW + timedelta(minutes=4)), NOW)
-    assert not t.future_problem("feeding", near, NOW)
+    assert not t.future_problem("feeding", near, NOW, today)
     unknown = t.resolve_occurrence(t.OccurrenceInput(precision="unknown"), NOW)
-    assert not t.future_problem("feeding", unknown, NOW)
+    assert not t.future_problem("feeding", unknown, NOW, today)
+
+
+def test_date_only_occurrences_after_today_are_future_except_for_appointments():
+    today = NOW.date()
+    ahead = t.resolve_occurrence(
+        t.OccurrenceInput(precision="date_only", on=today + timedelta(days=1)), NOW
+    )
+    same = t.resolve_occurrence(t.OccurrenceInput(precision="date_only", on=today), NOW)
+    assert t.future_problem("diaper", ahead, NOW, today)
+    assert not t.future_problem("diaper", same, NOW, today)
+    assert not t.future_problem("appointment", ahead, NOW, today)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"precision": "date_only", "on": "9999-12-31"},
+        {"precision": "date_only", "on": "0001-01-01"},
+        {"at": "9999-12-31T23:59:59Z"},
+        {"at": "0001-01-01T00:00:00+14:00"},
+    ],
+)
+def test_extreme_occurrences_are_rejected_by_validation(bad):
+    with pytest.raises(ValidationError):
+        t.OccurrenceInput(**bad)
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "9999-12-31", "1999-12-31"])
+def test_extreme_timeline_days_are_rejected_by_validation(day):
+    with pytest.raises(ValidationError):
+        t.TimelineRequest(journal_id=uuid.uuid4(), day=day)
 
 
 def test_requests_reject_unknown_fields_and_bad_keys():

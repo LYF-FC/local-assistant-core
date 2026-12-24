@@ -1,8 +1,8 @@
 """Spec 121 on a disposable PostgreSQL 17: schema, grants, trigger functions, locking and the routes.
 
-WRITTEN, NOT RUN by their author: no PostgreSQL was available when this slice was implemented. The
-independent validation step (A5) must execute this module and report the result; until then the
-database behaviour below is unproven.
+Written without a local PostgreSQL (the author could not run them). Hosted CI run 51324781337 at head
+724b8df executed this module against a disposable PostgreSQL 17 with no skips. Re-run it for any later
+head; a hosted pass at one head says nothing about another.
 
 Every test uses its own fresh database from the ``fresh_database`` fixture (a copy of one migrated
 template, dropped afterwards). That is deliberate: confirmed entries, revisions and receipts can never

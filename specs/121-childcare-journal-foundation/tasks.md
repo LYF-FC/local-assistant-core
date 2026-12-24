@@ -24,4 +24,5 @@
 - 3.12 Frontend client, one-screen panel, navigation, styles, vitest.
 - 3.13 Browser fixture, spec and CI wiring.
 - 3.14 `make check`, fixes, convergence.
+- 3.16 Review fixes F1, F2, F6, F3 with tests (SQLite route tests, pure type tests); convergence updated.
 - 3.15 Reconcile after β: merge main `423f0ec` (0056), rename the revision to `0057_care_journal` on `0056_background_ocr_jobs`, update every pinned head, record in convergence.md.

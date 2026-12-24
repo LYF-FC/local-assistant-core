@@ -13,6 +13,7 @@ import pytest
 from conftest import SYNTHETIC_PASSWORD
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from app import care_provisioning as ops
 from app import identity
@@ -769,3 +770,166 @@ def test_no_other_application_module_reads_the_journal_tables():
         and names.search(p.read_text())
     ]
     assert offenders == [], "search, memory, answers and other surfaces must not read the journal"
+
+
+# --- review findings on PR #168 ---------------------------------------------------------------
+
+
+def care_events(world, name):
+    with world.store() as db:
+        return list(db.scalars(select(AuditEvent).where(AuditEvent.event_type == name)))
+
+
+def assert_ids_only(rows):
+    text = " ".join(str(r.metadata_json) + str(r.before_json) + str(r.after_json) for r in rows)
+    assert "synthetic-note-marker" not in text and "4242" not in text and "amount_ml" not in text
+
+
+@pytest.mark.parametrize(
+    "case", ["decision_required", "stale_decision", "conflicts_require_review"]
+)
+def test_confirm_review_409_is_audited_with_ids_only(world, case):
+    original = first_feeding(
+        world, note="synthetic-note-marker", values={"kind": "bottle", "amount_ml": 4242}
+    )
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    world.clock.advance(minutes=10)
+    item = bottle(values={"kind": "bottle", "amount_ml": 4242})
+    if case == "stale_decision":
+        seen = confirm(b, world, [item]).json()["items"][0]["candidate"]
+        corrected = a.post(
+            f"/entries/{original['id']}/correct",
+            {"journal_id": world.ids["main"], "expected_revision": 1, "values": {"amount_ml": 90}},
+        )
+        assert corrected.status_code == 200
+        item = {**item, "duplicate_decision": decision(seen, "same")}
+    elif case == "conflicts_require_review":
+        item = {
+            **bottle(values={"kind": "bottle", "amount_ml": 1}),
+            "duplicate_decision": decision(original, "same"),
+        }
+    before = len(care_events(world, "care.confirm_review_read"))
+    response = confirm(b, world, [item])
+    assert response.status_code == 409 and response.json()["code"] == case
+    events = care_events(world, "care.confirm_review_read")
+    assert len(events) == before + 1
+    assert events[-1].metadata_json["entry_ids"] == [original["id"]]
+    assert events[-1].metadata_json["codes"] == [case]
+    assert_ids_only(events)
+
+
+def test_confirm_replay_200_is_audited_with_ids_only(world):
+    a = world.actor("parent-a")
+    saved = confirm(a, world, [bottle(note="synthetic-note-marker")], key="synthetic-key-1")
+    assert saved.status_code == 201
+    assert care_events(world, "care.confirm_replayed") == []
+    again = confirm(a, world, [bottle(note="synthetic-note-marker")], key="synthetic-key-1")
+    assert again.status_code == 200 and again.json()["replayed"] is True
+    (event,) = care_events(world, "care.confirm_replayed")
+    assert event.metadata_json["entry_ids"] == [saved.json()["entries"][0]["id"]]
+    assert event.scope_key == "parents_child" and event.entity_id == world.ids["main"]
+    assert_ids_only([event])
+
+
+def test_correct_revision_conflict_409_is_audited_with_ids_only(world):
+    entry = first_feeding(world, note="synthetic-note-marker")
+    path, journal = f"/entries/{entry['id']}/correct", world.ids["main"]
+    fixed = world.actor("parent-b").post(
+        path, {"journal_id": journal, "expected_revision": 1, "values": {"amount_ml": 105}}
+    )
+    assert fixed.status_code == 200
+    stale = world.actor("parent-a").post(
+        path, {"journal_id": journal, "expected_revision": 1, "note": "late"}
+    )
+    assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
+    (event,) = care_events(world, "care.revision_conflict_read")
+    assert event.metadata_json["entry_ids"] == [entry["id"]]
+    assert_ids_only([event])
+
+
+def test_an_audit_write_failure_releases_no_content_and_stores_nothing(world, monkeypatch):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    original = first_feeding(world, note="synthetic-note-marker")
+    earlier = bottle(occurrence={"at": "2026-12-22T10:00:00Z"})
+    assert confirm(a, world, [earlier], key="synthetic-key-2").status_code == 201
+    stored = (
+        count(world, CareEntry),
+        count(world, CareEntryRevision),
+        count(world, CareConfirmationReceipt),
+    )
+    real = identity.audit
+
+    def failing(db, event, *args, **kwargs):
+        if event.startswith("care."):
+            raise OperationalError("insert", {}, Exception("synthetic audit failure"))
+        return real(db, event, *args, **kwargs)
+
+    monkeypatch.setattr(identity, "audit", failing)
+    world.clock.advance(minutes=10)
+    path, journal = f"/entries/{original['id']}/correct", world.ids["main"]
+    results = [
+        confirm(b, world, [bottle()]),  # review 409
+        confirm(a, world, [earlier], key="synthetic-key-2"),  # replay 200
+        confirm(b, world, [bottle(occurrence={"at": "2026-12-22T09:00:00Z"})]),  # would store
+        a.post(path, {"journal_id": journal, "expected_revision": 9, "note": "x"}),  # 409
+        a.post(path, {"journal_id": journal, "expected_revision": 1, "values": {"amount_ml": 77}}),
+    ]
+    for response in results:
+        assert response.status_code == 503
+        assert "synthetic-note-marker" not in response.text and "entries" not in response.json()
+    assert (
+        count(world, CareEntry),
+        count(world, CareEntryRevision),
+        count(world, CareConfirmationReceipt),
+    ) == stored
+
+
+@pytest.mark.parametrize("kind", ["confirm", "correct"])
+def test_a_date_only_occurrence_after_today_is_refused_except_for_appointments(world, kind):
+    a, journal = world.actor("parent-a"), world.ids["main"]
+    # 22 December 15:00 UTC is 16:00 in Paris: 23 December is tomorrow there, 22 December is today.
+    tomorrow = {"precision": "date_only", "on": "2026-12-23"}
+    today = {"precision": "date_only", "on": "2026-12-22"}
+    if kind == "confirm":
+        refused = confirm(a, world, [{"type": "diaper", "occurrence": tomorrow}])
+        assert refused.status_code == 422 and refused.json()["code"] == "occurrence_in_future"
+        assert count(world, CareEntry) == 0
+        assert confirm(a, world, [{"type": "diaper", "occurrence": today}]).status_code == 201
+        visit = {"type": "appointment", "values": {"title": "Synthetic visit"}}
+        assert confirm(a, world, [{**visit, "occurrence": tomorrow}]).status_code == 201
+    else:
+        entry = confirm(a, world, [{"type": "diaper"}]).json()["entries"][0]
+        path = f"/entries/{entry['id']}/correct"
+        refused = a.post(
+            path, {"journal_id": journal, "expected_revision": 1, "occurrence": tomorrow}
+        )
+        assert refused.status_code == 422 and refused.json()["code"] == "occurrence_in_future"
+        assert count(world, CareEntryRevision) == 1
+        fine = a.post(path, {"journal_id": journal, "expected_revision": 1, "occurrence": today})
+        assert fine.status_code == 200
+
+
+def test_today_for_date_only_follows_the_journal_timezone(world):
+    # 23:30 UTC on 22 December is already 23 December in Paris.
+    world.clock.now = datetime(2026, 12, 22, 23, 30, tzinfo=UTC)
+    on = {"precision": "date_only", "on": "2026-12-23"}
+    saved = confirm(world.actor("parent-a"), world, [{"type": "diaper", "occurrence": on}])
+    assert saved.status_code == 201
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "9999-12-31", "1999-12-31", "2101-01-01"])
+def test_extreme_timeline_days_are_a_422_not_a_500(world, day):
+    response = timeline(world.actor("parent-a"), world, day=day)
+    assert response.status_code == 422 and response.json() == {"detail": "Invalid request"}
+
+
+@pytest.mark.parametrize("on", ["0001-01-01", "9999-12-31"])
+def test_extreme_date_only_values_are_a_422_not_a_500(world, on):
+    visit = {"type": "appointment", "values": {"title": "Synthetic visit"}}
+    response = confirm(
+        world.actor("parent-a"),
+        world,
+        [{**visit, "occurrence": {"precision": "date_only", "on": on}}],
+    )
+    assert response.status_code == 422 and response.json() == {"detail": "Invalid request"}
+    assert count(world, CareEntry) == 0

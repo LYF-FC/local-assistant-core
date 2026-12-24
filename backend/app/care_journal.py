@@ -478,11 +478,19 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                 },
             )
         session.last_seen_at = now
+        audit(
+            db,
+            user,
+            "care.confirm_replayed",
+            body.journal_id,
+            entities=[uuid.UUID(e) for e in receipt.entry_ids],
+        )
         return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+    today = now.astimezone(ZoneInfo(load_journal(db, body.journal_id).timezone)).date()
     plans, problems, merging = [], [], set()
     for index, item in enumerate(body.items):
         resolved = t.resolve_occurrence(item.occurrence, now)
-        if t.future_problem(item.type, resolved, now):
+        if t.future_problem(item.type, resolved, now, today):
             return identity.Result(
                 422,
                 {
@@ -509,6 +517,18 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             merging.add(target)
         plans.append((item, resolved, plan))
     if problems:
+        shown = [
+            uuid.UUID(p["candidate"]["id"]) for p in problems if p.get("candidate") is not None
+        ]
+        session.last_seen_at = now
+        audit(
+            db,
+            user,
+            "care.confirm_review_read",
+            body.journal_id,
+            entities=shown,
+            codes=sorted({p["code"] for p in problems}),
+        )
         return identity.Result(
             409,
             {
@@ -660,6 +680,8 @@ def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
         return identity.Result(404, {"detail": "Not found"})
     head, rev = pair
     if rev.revision != body.expected_revision:
+        session.last_seen_at = identity.now_utc()
+        audit(db, user, "care.revision_conflict_read", body.journal_id, entities=[entry_id])
         return identity.Result(
             409,
             {
@@ -678,7 +700,8 @@ def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
     occurrence = resolved_from(rev)
     if body.occurrence is not None:
         occurrence = t.resolve_occurrence(body.occurrence, now, correction=True)
-        if t.future_problem(head.entry_type, occurrence, now):
+        zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+        if t.future_problem(head.entry_type, occurrence, now, now.astimezone(zone).date()):
             return identity.Result(
                 422, {"detail": "That time is in the future", "code": "occurrence_in_future"}
             )

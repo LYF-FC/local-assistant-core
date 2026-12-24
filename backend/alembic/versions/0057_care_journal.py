@@ -7,8 +7,9 @@ Re-threaded after beta Spec 120 (migration 0056) reached main: the former provis
 now takes the next free number 0057 on top of 0056, with unchanged schema and grants. The owner's reply
 of 22 December 2026 covers synthetic engineering and validation of this schema only; any further grant
 and every real or family activation still await the owner, and the migration and grant diff awaits
-independent code review. It has not been executed against PostgreSQL by its author: disposable-database
-evidence (including the upgrade/downgrade round trip on top of 0056) is a separate step.
+independent code review. The author could not run PostgreSQL; the hosted CI run 51324781337 at head
+724b8df executed the migration and the care PostgreSQL tests (11 tests, 0 skipped in the integration
+suite) on a disposable PostgreSQL, which is evidence of behaviour, not owner approval of the migration.
 
 Schema only. Five tables (see specs/121-childcare-journal-foundation/storage.md), CHECK constraints in
 place of enum types, and four trigger functions:

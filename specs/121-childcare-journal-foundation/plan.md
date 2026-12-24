@@ -8,6 +8,13 @@ Use a distinct private archive/import lane with stable source pointers and idemp
 
 The proposed first-slice tables, parent authorization and transaction boundaries are described in [storage.md](storage.md). The slice contract and its open questions are in [spec.md](spec.md).
 
+## Review fixes (PR #168 findings F1, F2, F6, F3)
+
+- F1: `care_journal.confirm` and `correct` call the existing `audit()` helper (ids only) before returning the confirm 409, the replay 200 and the correction `revision_conflict` 409. The audit row shares the request transaction in `auth_routes.run`, so a failed audit write is a 503 with nothing released or stored. No new table, column or grant.
+- F2: `care_types.future_problem` takes today's date in the journal timezone and refuses a date-only occurrence after it for every type except appointment; both routes compute that date from the journal's timezone.
+- F6: `OccurrenceInput` and `TimelineRequest.day` bound dates and instants to 2000-01-01 through 2100-12-31, so extreme values are a 422.
+- F3: stale "not run" statements in convergence.md, the 0057 docstring and the PostgreSQL test header now cite hosted run 51324781337 at 724b8df. Owner-approval statements are unchanged in substance.
+
 ## Implementation plan for the typed slice
 
 | Unit | Responsibility |

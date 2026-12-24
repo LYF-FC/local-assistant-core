@@ -4,7 +4,7 @@ Keep the private journal out of source, fixtures and public evidence. Everything
 
 ## Status of this branch
 
-The typed one-screen slice described in [spec.md](spec.md) (section "Slice brief") is **implemented on the branch and not yet independently validated**. It is not merged, not deployed and not accepted. The authoritative project and register records are updated in the A6 step. Voice, the historical note, reminders, food follow-ups, product instructions and the visual summary are untouched (tasks 4–6 of [tasks.md](tasks.md)).
+The typed one-screen slice described in [spec.md](spec.md) (section "Slice brief") is **implemented on the branch**. Hosted CI run 51324781337 at head 724b8df executed the PostgreSQL and browser tests (below); the review fixes of 24 December 2026 (task 3.16) come after that head and have been tested only on SQLite and in unit tests here. It is not merged, not deployed and not accepted; the owner has not approved the migration or grants beyond the synthetic slice. The authoritative project and register records are updated in the A6 step. Voice, the historical note, reminders, food follow-ups, product instructions and the visual summary are untouched (tasks 4–6 of [tasks.md](tasks.md)).
 
 ## Cross-check of spec, plan and tasks
 
@@ -34,25 +34,37 @@ Run here, passing at the time of writing:
 - Frontend unit tests of the validated client (`src/care-api.test.ts`), type-check and build.
 - `ruff check`, `ruff format --check`.
 
-**Not run** (nothing here can run them) and therefore unproven:
+**Run on hosted CI at 724b8df, not here** (run 51324781337, as recorded in the A1 review): the migration, trigger functions, privilege probes, advisory-lock behaviour and the care PostgreSQL tests in `tests/integration/test_care_journal_postgres.py` (11 care tests; 1488 integration tests passed, 0 skipped), plus the two care browser cases in the fresh-stack phase of `scripts/test-containers.sh`. The 42 route, 14 proposer and 33 type tests also passed there. I did not re-run any of this locally and the fixes of task 3.16 are after that head, so none of them has been through PostgreSQL or the browser yet.
 
-- Every PostgreSQL behaviour: the migration itself, the trigger functions, `alembic check` against the models, privilege probes with the real restricted login, advisory-lock ordering for revocation, simultaneous saves, lock timeout, the non-READ-COMMITTED refusal, populated and empty downgrade, absence from memory and answer routes against a real database. The tests are written in `tests/integration/test_care_journal_postgres.py`, each in a fresh database from the `fresh_database` factory because the records can never be deleted, but they have never been executed. The PL/pgSQL text is unexecuted.
-- The browser test and its recording (video and trace) on a phone viewport with two sessions. Written and wired, never executed; selectors and the exact review text may need adjusting on first run.
-- The restore rehearsal that reconciles restored data with current identity authority; no test for it exists yet.
+**Not run, and still unproven:**
+
+- PostgreSQL and browser behaviour of the task 3.16 changes (audit rows on the three review paths, the date-only future rule, the date bounds). They are covered only by SQLite route tests and unit tests (`tests/test_care_journal.py`, `tests/test_care_types.py`).
+- The restore rehearsal that reconciles restored data with current identity authority; no test for it exists yet (review finding F5).
 - **A complete `make check` did not finish here.** The backend step (`pytest -m 'not integration'` with coverage) was started twice and did not complete: it stalled in the existing answer-relay tests under this machine's load (those 94 tests pass alone in about a minute), and an uncovered run was stopped for the same reason. What did run: `ruff check` and `ruff format --check` (pass); the whole frontend step, `npm test` (54 files, 1474 tests) and `npm run build` (pass); the whole policy step (`make policy`, pass); and 458 backend tests from the files closest to the shared code this slice touched (models, runtime role setup, route registration, identity, migrations head, filing, notifications, calendars, jobs, leakage inventory, portability matrix, recovery) plus all the new care tests. In that selection 41 errors remain, all in `tests/test_recovery_staging.py`, which fails in its own fixture (`run_generate` returns status 1) before reaching any code of this slice; and a separate earlier run showed `tests/test_calendar_fetch.py` failing on the macOS-only environment variable `__CF_USER_TEXT_ENCODING`. Neither was compared against the base commit, so "environmental" is an assumption, not a finding. The rest of the backend suite was not run to completion.
 
 Regressions this slice caused and fixed: `tests/test_calendar_schema.py::test_migration_is_the_single_head`, the route inventory in `tests/mvp_leakage_inventory.py` and the route-family matrix in `tests/test_history_portability_matrix.py` all had to learn the new head and the `/api/v1/care` routes (the journal is classified as credited to the care tests and as having no export, open question Q5).
 
 ## What remains
 
-1. A4: actual code review of the migration, grants, service and tests.
-2. A5: disposable PostgreSQL 17 execution, the browser run with recording, restoration rehearsal, and fixes for anything they find.
+1. The A1 review of 724b8df found F1–F6; F1, F2, F3 and F6 are fixed in task 3.16, and F4 and F5 remain (see above). A review of the 3.16 delta is still to be done.
+2. The restoration rehearsal (F5) before family activation.
 3. Owner decisions on the open questions Q1–Q8 in spec.md, in particular Q3 (the `parents_child` revocation race needs a function grant outside the reviewed five-table set) and Q4.
-4. Validate the exact reconciled head again on disposable PostgreSQL (A5, A4): migration round trip 0056 ↔ 0057, the pinned-head tests and the browser run with recording.
+4. Validate the head that includes task 3.16 on hosted CI or disposable PostgreSQL: care PostgreSQL tests, migration round trip 0056 ↔ 0057 and the browser run.
 5. Records in the authoritative documents are updated in the A6 step.
 
 ## Reconciliation after β (task 3.15)
 
 Merged main `423f0ec5e4a498d6c11c9b73911c63f605a3326a` (contains migration 0056, PR #167) into this branch. Nine files conflicted; all were head pins except `app/models.py`, where both sides appended models (`OcrJob` and the five `care_*` models) and both were kept. The revision file was renamed to `0057_care_journal.py` with `down_revision = "0056_background_ocr_jobs"`; the schema, grants (`app/runtime_role.py`), parent-only access and the existing β settings, seals and guards are unchanged. The head pins now name `0057_care_journal` in `tests/test_calendar_schema.py`, `test_filing_alpha_postgres.py`, `test_filing_original_postgres.py`, `test_recovery_staging_postgres.py`, `test_needs_candidate_states_postgres.py`, `test_pdf_upload_limits_postgres.py`, `test_ocr_jobs_postgres.py`, `test_care_journal_postgres.py` (whose downgrade target is now 0056), `test_care_types.py`, `scripts/test-db-restore.sh` and `scripts/original-filing-browser/run.sh`.
 
-Tested at which level: see the handoff for the commands run. PostgreSQL and browser tests were not run here; the round trip 0056 ↔ 0057 is unverified until A5.
+Tested at which level: see the handoff for the commands run. PostgreSQL and browser tests were not run here; hosted run 51324781337 at 724b8df ran them, including the round trip 0056 ↔ 0057.
+
+## Review fixes (task 3.16)
+
+| Finding | Result |
+|---|---|
+| F1 | `care.confirm_review_read`, `care.confirm_replayed` and `care.revision_conflict_read` audit events, ids only, same transaction. Tests: one per confirm 409 code, replay, revision conflict, and an audit write failure that returns 503 with no content and no stored rows (SQLite route tests). |
+| F2 | A date-only occurrence after today in the journal timezone is refused for every type except appointment, on confirm and correction. Tests at route and pure level, including the timezone edge. |
+| F6 | Occurrence instants and dates and the timeline day are bounded to 2000-01-01 through 2100-12-31; extreme values are 422. Tests at route and pure level. |
+| F3 | Stale statements corrected here, in the 0057 docstring, the spec and the PostgreSQL test header. |
+
+Not done from the review: F4 (clearing a wrong value, voiding an entry, adding an omitted value), F5 (restored-backup revocation test) and the Q3 follow-up remain open.
