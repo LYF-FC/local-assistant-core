@@ -121,3 +121,17 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 | Real provider | whether it emits `acr`/`amr` | not checked |
 
 **Remains**: O7 owner decision; open questions 1-16 in `spec.md` (new: 15 approval window versus clear command, 16 whether the `mfa_reported` rule matches the real provider); PostgreSQL evidence for `clear-pending`; the true visitor address (WP-A) would make the shared key per-visitor; migration rename after PR #168 merges. Status records are updated in the A6 step.
+
+## Fourth slice: the browser test that fetched from the denied page (task `t_b015907d`, base `0c07e9f3`)
+
+**Defect (test, not product).** Hosted run 51609978173 at `02a1ab9`: `oidc-sign-in.spec.ts:119` ran `fetch("/api/v1/auth/oidc/status")` inside the page, but the page was the API's own 403 page, served with `Content-Security-Policy: default-src 'none'` (`backend/app/main.py:95`), so Chromium blocked the fetch (`TypeError: Failed to fetch`). The second status call after approval had the same mistake. The policy and every assertion are unchanged.
+
+**Change.** New helper `approvalState(page)` in the spec asks `page.request.get("/api/v1/auth/oidc/status")` (the page's request context: same cookies, same base address, no page script) and checks the status is 200 before reading `browser`. Both calls use it. Only `frontend/e2e/oidc-sign-in.spec.ts` changed.
+
+**Read for the same mistake (all 15 tests, by reading; nothing run).**
+- Every other in-page `fetch`/`evaluate` (`csrf`, `call`, `status`, the enrolment burst) runs after `page.goto("/")` or on a page showing the signed-in app, which nginx serves with `connect-src 'self'`; the probe context also does `goto("/")` first.
+- Form pages `/browser` and `/enroll` are API pages with `default-src 'none'`, but `form-action` does not fall back to `default-src`, and the form pages send `Referrer-Policy: same-origin`, so the post carries the exact Origin.
+- Navigations from or to the API or provider pages (`goto` of login, callback, replayed callback) are navigations, not CSP-governed fetches. The Lax device and transaction cookies travel on the provider's top-level redirect; the Strict session cookie is set by the callback response and used by the app's own fetches after `303 /`. The existing `page.request.post` with an Origin header is unaffected.
+- Request limits: `freshBudget()` runs before each test; the largest per-test count (the broken-answers test, about 18 limited requests) is under the limit of 30.
+
+**Not run.** No Docker or browser here, so the browser test was not run. The test is already switched on in `scripts/test-containers.sh`; nothing to add. Remaining risks are the unverified browser assumptions listed above. Status records are updated in the A6 step.

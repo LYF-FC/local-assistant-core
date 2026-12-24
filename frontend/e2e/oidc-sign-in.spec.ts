@@ -96,6 +96,13 @@ async function call(page: Page, token: string, path: string, body: object) {
 async function status(page: Page, path: string) {
   return page.evaluate(async path => (await fetch(path, { credentials: "same-origin" })).status, path);
 }
+// Asked through the page's request context (same cookies, no page script): the API's own 403 page is served with
+// `default-src 'none'`, so a fetch run inside it is blocked by the browser, correctly.
+async function approvalState(page: Page) {
+  const response = await page.request.get("/api/v1/auth/oidc/status");
+  expect(response.status()).toBe(200);
+  return (await response.json()).browser as string;
+}
 async function expectSignedOut(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("form", { name: "Sign in", exact: true })).toBeVisible();
@@ -116,9 +123,9 @@ test.describe("desktop", () => {
     expect(refused!.status()).toBe(403);
     await expect(denied(page)).toBeVisible();
     // The page cannot approve anything: its own status stays pending until the local operator acts.
-    expect(await page.evaluate(async () => (await (await fetch("/api/v1/auth/oidc/status")).json()).browser)).toBe("pending");
+    expect(await approvalState(page)).toBe("pending");
     admin("approve-browser", "--code", code, "--slug", "oidc-parent-a", "--label", "Synthetic desktop");
-    expect(await page.evaluate(async () => (await (await fetch("/api/v1/auth/oidc/status")).json()).browser)).toBe("approved");
+    expect(await approvalState(page)).toBe("approved");
     const device = await cookie(page, DEVICE);
     expect(device).toMatchObject({ secure: true, httpOnly: true, sameSite: "Lax", path: "/" });
     await keep(page, "desktop");
