@@ -66,3 +66,14 @@ Written before the code; ticked after.
 - [x] T46 `make check`; `convergence.md`.
 - [ ] T47 PostgreSQL run of `clear-pending` against the seal trigger (pending to revoked): not possible here (no Docker). Awaits hosted CI.
 - [ ] T48 O7 browser expiry: owner decision, not implemented.
+
+## Read-only provider check (task `t_e3b374cf`)
+
+Written before the code; ticked after.
+
+- [x] T49 Failing test at the starting commit: `backend/tests/test_oidc_provider_check.py` (11 failed or errored: the script does not exist).
+- [x] T50 `scripts/oidc-provider-check.py` (seven points, no secrets, exit status).
+- [x] T51 Mutation: nonce check forced to pass, one test fails; restored.
+- [x] T52 Owner instruction in `docs/OIDC_ACCOUNT_LINKING.md`; `spec.md` section and open questions 17-19; `plan.md` steps 23-26.
+- [x] T53 `make check`; `convergence.md`.
+- [ ] T54 The owner's run against the real NAS: not done here, by design. Awaits the owner.

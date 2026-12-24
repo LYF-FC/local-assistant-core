@@ -135,3 +135,21 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 - Request limits: `freshBudget()` runs before each test; the largest per-test count (the broken-answers test, about 18 limited requests) is under the limit of 30.
 
 **Not run.** No Docker or browser here, so the browser test was not run. The test is already switched on in `scripts/test-containers.sh`; nothing to add. Remaining risks are the unverified browser assumptions listed above. Status records are updated in the A6 step.
+
+## Fifth slice: read-only provider check (task `t_e3b374cf`, base `d62cdcf`; item O2)
+
+**Implemented.** `scripts/oidc-provider-check.py`: the owner runs it; it prints `pass`, `fail` or `not checked` for the seven points the code needs from the household provider, and never a secret, token, code, state, nonce, subject or claim value. It imports nothing from the application and leaves the application's nonce check untouched (the script compares the nonce itself, exactly). Point 5 (`sub` stability) is always `not checked` by design; point 6 is `not checked` whenever a test authority is trusted. Owner instruction: new section in `docs/OIDC_ACCOUNT_LINKING.md`. No route, setting, migration or grant change.
+
+**Spec, plan and tasks** (spec section, plan steps 23-26, tasks T49-T54) were written before the code and re-read against it. One correction: the first assertion for a sound provider was clumsy and was replaced by a check for the line "no point failed".
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process, loopback TLS | `test_oidc_provider_check.py` (11 cases) against the fake provider script: sound provider, no sign-in, wrong nonce, wrong audience, issuer off by a slash, wrong secret, untrusted authority, foreign return address, no secret printed, missing settings | At the starting commit: 1 failed, 10 errors (script absent). Now 11 passed |
+| Mutation | nonce comparison forced to pass | 1 test failed; restored |
+| `make check` | ruff and format passed; pytest 51 failed, 3865 passed, 652 errors, 1493 deselected | the 51 and 652 equal the earlier slices' counts (environment, not caused here); passed rose by my 11 |
+| Browser phase, PostgreSQL | no browser or database test added or changed; nothing to switch on in `scripts/test-containers.sh` | not run |
+| Real NAS | the owner's run | **not done**; no real provider was contacted |
+
+**Remains.** The owner's run against the real NAS (T54). Open questions 17-19 in `spec.md` (pasted address, point 5 by hand or with a stored digest, public store versus the Mac's keychain for point 6). Earlier open questions are unchanged. Status records are updated in the A6 step.

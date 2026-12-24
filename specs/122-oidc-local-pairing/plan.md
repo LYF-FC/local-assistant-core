@@ -65,3 +65,19 @@ Written before the code. Three reproductions first, then the smallest change eac
 24. **O5.** `oidc._mfa(claims)` builds `mfa_reported`, bounded `acr` and `amr`; `Identity` carries them with defaults; `open_session` writes them into the existing `oidc.login` metadata. Rejected: enforcing (the slice brief says no claim of enforcement; the provider account is where 2FA is required); reading them in the enrolment step (a link is not a sign-in).
 25. **O6.** `oidc_pairing.clear_pending()` plus the `clear-pending` action in `oidc_admin`. Rejected: deleting rows (sealed against delete); shortening the lifetime (it only helps later); an approval window (larger change to an unauthenticated surface, left as an open question).
 26. **Docs and check.** `docs/OIDC_ACCOUNT_LINKING.md`, `spec.md`; targeted tests; `make check`; `convergence.md`.
+
+## Read-only provider check (task `t_e3b374cf`)
+
+Written before the code. Failing test first (the script does not exist at `d62cdcf`), then the smallest script.
+
+23. **Script.** New `scripts/oidc-provider-check.py`, standalone (`httpx`, `joserfc`, already locked; no import from `app`). `main(argv, environ, ask, out)` so tests inject the browser step and the output. Discovery gives points 1, 2, 6; one hand-done sign-in gives 3, 4, 7; point 5 stays `not checked`.
+24. **Tests.** New `backend/tests/test_oidc_provider_check.py` drives the script against the existing `scripts/oidc-fake-provider.py` on loopback TLS: a sound provider, a wrong nonce, a wrong audience, a one-character issuer difference, a wrong secret, an untrusted authority, a foreign return address, no secret in the output. A mutation (nonce always passes) must fail a test.
+25. **Owner instruction.** A short section in `docs/OIDC_ACCOUNT_LINKING.md`.
+26. **Check.** `make check`; read spec, plan, tasks, code and test against each other; `convergence.md`.
+
+### Decisions and why (this slice)
+
+- Standalone script, not a new `app.oidc_admin` action: the owner runs it before Butler is connected, and the operator command needs the database.
+- The script verifies the token itself rather than calling `app.oidc.verify`: that function needs the application settings and a nonce hash and would have hidden which property failed. The application's check is untouched.
+- A pasted address, not a local listener: the redirect address is registered for the real origin, so a listener on the Mac would never receive it.
+- Rejected: a point 5 that stores subjects (writes an identifier to disk; an owner decision, question 18).

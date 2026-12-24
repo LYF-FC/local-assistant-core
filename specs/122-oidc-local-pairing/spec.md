@@ -181,3 +181,25 @@ The brief is called "the slice brief". Each item was reproduced by a failing tes
 - **Database:** no migration, column, grant or trigger change is needed: the command uses only the existing `pending -> revoked` transition and the existing audit table, on the owner connection like the other commands. Nothing beyond `r122` is added. The migration and grants still await owner approval.
 - **O7, approved-browser expiry:** not implemented; an owner decision (open question 5 stands: no expiry). The handoff proposes 180 days, matching the cookie, renewed on use. That would need a column (for example `last_used_at`) and a seal change in a migration: a schema change listed here, not made.
 - **Open questions:** 1-14 unchanged and unanswered by the owner. New: 15. Whether the owner wants the approval-window variant of O6 instead of, or as well as, the clear command. 16. Whether `mfa_reported` as defined (an `mfa` entry or two different methods in `amr`) matches what the real provider emits.
+
+## Read-only provider check (task `t_e3b374cf`, from head `d62cdcf`; item O2 of the owner handoff of 24 December 2026)
+
+The slice brief asks for a small script the owner runs against the real Synology sign-in service. The code requires seven properties of the provider; until now nothing showed whether the NAS has them. No application behaviour, route, setting, migration or grant changes.
+
+**Behaviour.** `scripts/oidc-provider-check.py` prints one line per point: `pass`, `fail` or `not checked`. It reads the same `BUTLER_OIDC_*` names as the application, asks for the client secret hidden when it is not set, and never prints a secret, token, code, state, nonce, subject or claim value. It imports nothing from the application and does not touch the application's nonce check; it makes its own, exact comparison. Without `--sign-in` it fetches discovery only (points 1, 2, 6). With `--sign-in` it prints an authorization address (own state, nonce and PKCE verifier), the owner signs in by hand with a test account and pastes the address the browser lands on; the script then does one code exchange with `client_secret_basic` and verifies the ID token against the key set.
+
+| Point | Result rule |
+|---|---|
+| 1 issuer | `pass` only when discovery's `issuer` equals the configured one exactly (a trailing slash differs) |
+| 2 S256 | `pass` when `code_challenge_methods_supported` lists `S256` |
+| 3 nonce | `pass` only when the token's nonce equals the one sent; a missing or different nonce is `fail`; no relaxation |
+| 4 claims | `pass` when `iat`, `exp`, `sub` are present, `aud` holds the client id, and the token is signed RS256 or ES256 by a key in the key set |
+| 5 sub stability | always `not checked`: it needs two sign-ins and a rename or recreation, done by hand |
+| 6 certificate | `pass` when discovery is reached with the library's public trust store; `fail` on an untrusted certificate; always `not checked` with `--test-ca-file` |
+| 7 client_secret_basic | `pass` when the exchange with HTTP Basic succeeds; `fail` on `invalid_client` or 401 |
+
+Anything the script could not reach is `not checked`, never `pass`. Exit status 0 (no failure), 1 (a failure), 2 (missing settings). `--test-ca-file` exists only so the tests can trust the fake provider's throwaway authority. The only network contact is the configured provider; redirects are refused and the environment's proxy settings are ignored.
+
+**Tested against the fake provider only** (`backend/tests/test_oidc_provider_check.py`, loopback TLS, no real NAS). The owner's own run against the real provider has not happened and is the whole point of this item.
+
+**Open questions (not answered by the owner).** 17: is a pasted browser address acceptable for the owner, or should the script receive the callback another way? 18: point 5 by hand only, or should the script keep a digest of the subject between runs in a file the owner names? 19: the script trusts the HTTP library's public store, not the Mac's keychain; if the NAS certificate is trusted only by the Mac, point 6 can read `fail` although a browser accepts it.

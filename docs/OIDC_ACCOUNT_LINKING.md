@@ -38,6 +38,23 @@ Older sessions: starting a sign-in remembers (as a hash) the session the browser
 
 Ending access: `revoke-link --slug <account>` ends the link and every session opened through it; `revoke-browser --id <id>` ends that browser's approval and its sessions. A revoked browser stays revoked: clearing its cookies produces a new pending browser that needs a new approval.
 
+## Check the real provider first (owner, read only)
+
+Before anything is connected, check what the household provider (the NAS sign-in service) really does. The script `scripts/oidc-provider-check.py` only reads: discovery, the key set and one token exchange for a sign-in you do yourself. It changes nothing at the provider or in Butler, and it prints `pass`, `fail` or `not checked` for seven points, with no secret, token, code, nonce, subject or claim value. It does not touch Butler's own checks: if point 3 fails, Butler must not be changed, bring the result back.
+
+1. Create (or use) a **test** account and a client at the provider with the redirect address Butler will use (`<origin>/api/v1/auth/oidc/callback`).
+2. In a terminal on the Mac, set the settings for this one command (the secret is asked for, hidden, if you leave it out):
+
+```
+cd backend
+BUTLER_OIDC_ISSUER=<exact issuer> BUTLER_OIDC_CLIENT_ID=<client id> BUTLER_OIDC_REDIRECT_ORIGIN=<origin> \
+  uv run --locked python ../scripts/oidc-provider-check.py --sign-in
+```
+
+3. Open the address it prints, sign in with the test account, then copy the address in the browser bar (an error page is normal) and paste it into the terminal (hidden). Read the seven lines.
+
+Points: 1 issuer equal to yours exactly; 2 `S256` advertised; 3 the token returns the `nonce`; 4 `iat`, `exp`, `aud`, `sub` present and RS256 or ES256; 5 `sub` stable; 6 the certificate is publicly trusted; 7 the token endpoint accepts `client_secret_basic`. Point 5 is always `not checked`: sign in twice, rename the test account, sign in again and recreate it, and compare by hand that Butler's pairing list shows the same subject digest for the same person and a different one for a recreated account. Point 6 is `pass` only without `--test-ca-file`; the script trusts the public store shipped with its HTTP library, which may differ from the Mac's own store. Without `--sign-in` only points 1, 2 and 6 are checked. Exit status: 0 when nothing failed, 1 when a point failed, 2 for missing settings.
+
 ## What is refused (and audited, with a reason code and no secret)
 
 Unlinked provider accounts; disabled accounts; browsers that are unknown, pending, revoked or approved for another account; wrong or replayed or expired state; a state presented without the browser that started it; a wrong issuer, audience, nonce, signature or algorithm; an expired token; provider outage, redirect, oversize or malformed answers; a provider that does not support S256 while it is required. Each answers a uniform "Access denied" and creates no session. The audit rows hold a digest prefix of the subject, never the subject, issuer, token, code or secret.
