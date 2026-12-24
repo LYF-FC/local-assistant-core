@@ -153,3 +153,22 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 | Real NAS | the owner's run | **not done**; no real provider was contacted |
 
 **Remains.** The owner's run against the real NAS (T54). Open questions 17-19 in `spec.md` (pasted address, point 5 by hand or with a stored digest, public store versus the Mac's keychain for point 6). Earlier open questions are unchanged. Status records are updated in the A6 step.
+
+## Sixth slice: approved browsers expire after 180 days, renewed on use (task `t_94c9db94`, base `a2e5103`; item O7)
+
+**Implemented.** `oidc_browsers.last_signin_at` (set at approval, moved forward by each successful sign-in); a browser is valid while `now < last_signin_at + 180 days`; an expired one gets the uniform 403 with audit reason `browser_expired`, no session, and a new approval request with a new device cookie; the device cookie is renewed on each sign-in; a revoked browser stays revoked; `browsers` shows `expired`. Database side, edited in place in the unmerged `r122_oidc_pairing.py`: the new column, a stricter shape check, renewal rules in the browser trigger, a new `BEFORE INSERT` trigger on `oidc_sessions`, and one grant `UPDATE (last_signin_at) ON oidc_browsers` for the runtime role. All of it is listed in `spec.md` and awaits owner approval. Spec question 5 is marked answered.
+
+**Order of work (honest).** Failing tests were written and run first (they failed on the missing lifetime). `plan.md` and `tasks.md` were written after the code, not before it, and then read against code and tests.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process (SQLite) | `test_oidc_expiry.py` (15 cases: boundary at -1s, 0 and +1s; renewal; cookie renewal; refused sign-in renews nothing; uniform denial including a callback started before expiry; no live session; status; re-approval with a new row; revoked stays revoked; per-device clock; operator list) | failed before the code, 15 passed after |
+| Offline SQL | `test_oidc_migration.py` (column, constraint, triggers, 180 in SQL and Python, six grants, downgrade drops the new function) | passed |
+| OIDC subset | `pytest -k oidc -m 'not integration'` | 184 passed |
+| `make check` | ruff and format pass; pytest 3882 passed, 51 failed, 652 errors, 1495 deselected | the 51 and 652 equal the earlier slices' counts; passed rose by the 17 new tests. I did not list the failing files or run the base commit, so "same failures" is an inference from counts |
+| PostgreSQL | `test_oidc_postgres.py`: exact grants (one column), renewal on the restricted role, expired refused and approved again, trigger refusals (backward, future, expired, revoked, session label), owner approval and revocation rules; fresh-database `ws` fixture only | **not run** (no Docker). The trigger SQL has never executed |
+| Browser phase | no browser test added or changed; frontend unchanged (an expired browser reports `unknown`) | not run |
+
+**Remains.** Owner approval of the migration change, the new trigger and the new grant (question 1). PostgreSQL proof in hosted CI. Open questions 20-23 in `spec.md`. Residual risk: a compromised runtime role can keep a valid browser alive and push its time up to 5 minutes ahead, but cannot revive an expired one. Status records are updated in the A6 step.

@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -103,12 +104,13 @@ def parents(ws):
         )
 
 
-def link_parent(ws, client, provider, slug, subject, label):
+def link_parent(ws, client, provider, slug, subject, label, approved_ago=timedelta(0)):
+    """Approve the browser ``approved_ago`` in the past (the start of its 180 days), then link the account."""
     code = request_browser(client)
     owner_step(
         ws,
         lambda db, now: oidc_pairing.approve_browser(
-            db, code, db.scalar(select(User).where(User.slug == slug)), label, now
+            db, code, db.scalar(select(User).where(User.slug == slug)), label, now - approved_ago
         ),
     )
     enrolment, _ = owner_step(
@@ -167,6 +169,8 @@ def test_the_runtime_grants_are_exactly_the_proposed_ones(ws):
             "recorded_at",
         },
         "oidc_transactions": {"consumed_at", "code_verifier"},
+        # Owner decision O7: the one column a sign-in renews, and nothing else of a browser.
+        "oidc_browsers": {"last_signin_at"},
     }
     for name, writable in columns.items():
         every = scalar(
@@ -182,7 +186,7 @@ def test_the_runtime_grants_are_exactly_the_proposed_ones(ws):
                 c=column,
             )
             assert allowed is (column in writable), (name, column)
-    for name in ("oidc_links", "oidc_browsers", "oidc_sessions"):
+    for name in ("oidc_links", "oidc_sessions"):
         for column in scalar(
             engine,
             "SELECT array_agg(column_name::text) FROM information_schema.columns WHERE table_name = :t",
@@ -522,6 +526,183 @@ def test_the_audit_rows_hold_no_secret_and_name_each_step(ws, parents, provider)
         "idp.example.test",
     ):
         assert forbidden not in dump
+
+
+# --- owner decision O7: approved browsers expire 180 days after the last sign-in ----------------------------------
+
+LIFETIME = timedelta(days=180)
+
+
+def browser_id_of(ws, label):
+    return scalar(ws.db.owner_engine, "SELECT id FROM oidc_browsers WHERE label = :l", l=label)
+
+
+def test_sign_in_renews_and_an_expired_browser_is_refused_and_approved_again(ws, parents, provider):
+    laptop = make_client("SyntheticDesktop/1.0", "198.51.100.10")
+    phone = make_client("SyntheticPhone/1.0", "198.51.100.20")
+    with laptop, phone:
+        # Laptop: approved 180 days less five minutes ago, so still valid. Phone: approved a minute too long ago.
+        link_parent(
+            ws, laptop, provider, "pg-parent-a", SUBJECT_A, "Laptop A",
+            LIFETIME - timedelta(minutes=5),
+        )  # fmt: skip
+        link_parent(
+            ws,
+            phone,
+            provider,
+            "pg-parent-b",
+            SUBJECT_B,
+            "Phone B",
+            LIFETIME + timedelta(minutes=1),
+        )
+        assert phone.get("/api/v1/auth/oidc/status").json()["browser"] == "unknown"
+        calls = len(provider.calls)
+        assert phone.get("/api/v1/auth/oidc/login").status_code == 403  # no provider contact
+        assert len(provider.calls) == calls
+        refused = sign_in(
+            laptop, provider, SUBJECT_B
+        )  # wrong account on a valid browser: unchanged denial
+        assert refused.status_code == 403
+        renewed = sign_in(laptop, provider, SUBJECT_A)
+        assert renewed.status_code == 303
+        assert any(
+            c.startswith(f"{oidc_pairing.BROWSER_COOKIE}=") and "Max-Age=15552000" in c
+            for c in renewed.headers.get_list("set-cookie")
+        )
+        # The renewal is a database fact, made by the restricted role: the clock restarted at the sign-in.
+        assert scalar(
+            ws.db.owner_engine,
+            "SELECT last_signin_at > now() - interval '1 minute' FROM oidc_browsers WHERE label = 'Laptop A'",
+        )
+        # The expired phone gets the uniform denial and no session at all.
+        denied = sign_in(phone, provider, SUBJECT_B)
+        assert denied.status_code == 403 and identity.COOKIE not in phone.cookies
+        assert scalar(ws.db.owner_engine, "SELECT count(*) FROM oidc_sessions") == 1
+        assert scalar(
+            ws.db.owner_engine,
+            "SELECT count(*) FROM audit_events WHERE event_type = 'oidc.login_refused' "
+            "AND metadata_json->>'reason' = 'browser_expired'",
+        )
+        # It must be approved again, with a new device cookie and a new row; the old row stays as it was.
+        old_cookie = phone.cookies[oidc_pairing.BROWSER_COOKIE]
+        page = phone.post("/api/v1/auth/oidc/browser")
+        assert page.status_code == 200 and "Read this code" in page.text
+        assert phone.cookies[oidc_pairing.BROWSER_COOKIE] != old_cookie
+        assert sign_in(phone, provider, SUBJECT_B).status_code == 403  # pending is not approved
+        code = page.text.split("<strong>")[1].split("</strong>")[0]
+        owner_step(
+            ws,
+            lambda db, now: oidc_pairing.approve_browser(
+                db,
+                code,
+                db.scalar(select(User).where(User.slug == "pg-parent-b")),
+                "Phone B again",
+                now,
+            ),
+        )
+        assert sign_in(phone, provider, SUBJECT_B).status_code == 303
+        assert (
+            scalar(
+                ws.db.owner_engine, "SELECT count(*) FROM oidc_browsers WHERE state = 'approved'"
+            )
+            == 3
+        )
+
+
+def test_the_database_itself_refuses_to_renew_or_use_an_expired_or_revoked_browser(
+    ws, parents, provider
+):
+    laptop = make_client("SyntheticDesktop/1.0", "198.51.100.10")
+    phone = make_client("SyntheticPhone/1.0", "198.51.100.20")
+    with laptop, phone:
+        link_parent(ws, laptop, provider, "pg-parent-a", SUBJECT_A, "Laptop A", timedelta(days=1))
+        link_parent(
+            ws,
+            phone,
+            provider,
+            "pg-parent-b",
+            SUBJECT_B,
+            "Phone B",
+            LIFETIME + timedelta(minutes=1),
+        )
+    live, expired = browser_id_of(ws, "Laptop A"), browser_id_of(ws, "Phone B")
+    runtime = ws.db.runtime_engine
+
+    def runtime_refused(statement, pattern, **values):
+        with pytest.raises(DBAPIError, match=pattern), runtime.begin() as connection:
+            connection.execute(text(statement), values)
+
+    renew = "UPDATE oidc_browsers SET last_signin_at = {} WHERE id = :i"
+    # The role may renew a valid browser, forward and to a time that is not in the future.
+    with runtime.begin() as connection:
+        connection.execute(text(renew.format("now()")), {"i": live})
+    runtime_refused(renew.format("now() - interval '2 days'"), "renewed only forward", i=live)
+    runtime_refused(renew.format("now() + interval '1 hour'"), "renewed only forward", i=live)
+    # It cannot renew an expired one, whatever time it names, so the clock cannot be turned back to revive it.
+    runtime_refused(renew.format("now()"), "before it expires", i=expired)
+    runtime_refused(
+        renew.format("now() - interval '179 days'"), "before it expires|forward", i=expired
+    )
+    # It can change nothing else of a browser (no column privilege), and it cannot approve or revoke.
+    runtime_refused(
+        "UPDATE oidc_browsers SET state = 'approved' WHERE id = :i", "permission denied", i=live
+    )
+    runtime_refused(
+        "UPDATE oidc_browsers SET approved_at = now() WHERE id = :i", "permission denied", i=live
+    )
+    runtime_refused(
+        "UPDATE oidc_browsers SET state = 'revoked' WHERE id = :i", "permission denied", i=live
+    )
+    # No session can be labelled for an expired browser, even by a caller that skips the application's check.
+    label = (
+        "INSERT INTO oidc_sessions (session_id, link_id, browser_id, created_at) "
+        "VALUES (gen_random_uuid(), gen_random_uuid(), :b, now())"
+    )
+    runtime_refused(label, "has not expired", b=expired)
+    # The owner connection: the approval clock starts at the approval, a revocation keeps the last sign-in,
+    # and a revoked browser stays revoked and is never renewed.
+    engine = ws.db.owner_engine
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO oidc_browsers (id, cookie_hash, pairing_code, state, created_at, expires_at) "
+                "VALUES (gen_random_uuid(), repeat('9', 64), 'EXPIRY01', 'pending', now(), now() + interval '1 hour')"
+            )
+        )
+
+    def owner_refused(statement, pattern, **values):
+        with pytest.raises(DBAPIError, match=pattern), engine.begin() as connection:
+            connection.execute(text(statement), values)
+
+    a = slug_id(ws, "pg-parent-a")
+    owner_refused(
+        "UPDATE oidc_browsers SET state = 'approved', user_id = :a, label = 'x', approved_at = now(), "
+        "last_signin_at = now() + interval '1 day' WHERE pairing_code = 'EXPIRY01'",
+        "sign-in clock|ck_oidc_browser_shape|violates check",
+        a=a,
+    )
+    owner_refused(
+        "UPDATE oidc_browsers SET state = 'approved', user_id = :a, label = 'x', approved_at = now() "
+        "WHERE pairing_code = 'EXPIRY01'",
+        "sign-in clock|ck_oidc_browser_shape",
+        a=a,
+    )  # an approval without the clock
+    owner_refused(
+        "UPDATE oidc_browsers SET state = 'revoked', revoked_at = now(), last_signin_at = now() WHERE id = :i",
+        "keeps the last sign-in",
+        i=live,
+    )
+    with engine.begin() as connection:  # the owner may still revoke an expired browser
+        connection.execute(
+            text("UPDATE oidc_browsers SET state = 'revoked', revoked_at = now() WHERE id = :i"),
+            {"i": expired},
+        )
+    runtime_refused(renew.format("now()"), "transition refused", i=expired)
+    owner_refused(
+        "UPDATE oidc_browsers SET state = 'approved' WHERE id = :i", "transition refused", i=expired
+    )
+    runtime_refused(label, "approved browser", b=expired)
+    assert scalar(engine, "SELECT state FROM oidc_browsers WHERE id = :i", i=expired) == "revoked"
 
 
 # --- races -----------------------------------------------------------------------------------------------------

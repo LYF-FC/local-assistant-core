@@ -77,3 +77,17 @@ Written before the code; ticked after.
 - [x] T52 Owner instruction in `docs/OIDC_ACCOUNT_LINKING.md`; `spec.md` section and open questions 17-19; `plan.md` steps 23-26.
 - [x] T53 `make check`; `convergence.md`.
 - [ ] T54 The owner's run against the real NAS: not done here, by design. Awaits the owner.
+
+## Browser expiry after 180 days (task `t_94c9db94`; item O7)
+
+Ticked after the work; plan and tasks were written after the code in this slice (see `plan.md`).
+
+- [x] T55 Failing tests first: `backend/tests/test_oidc_expiry.py` (15 cases; the first run failed on the missing lifetime).
+- [x] T56 `last_signin_at`, the shape check, the browser and session triggers in `r122_oidc_pairing.py`; model.
+- [x] T57 Runtime grant `UPDATE (last_signin_at)` in `runtime_role.py`.
+- [x] T58 `oidc_pairing`, `oidc_routes` and `oidc_admin` changes.
+- [x] T59 `test_oidc_migration.py` (SQL shape, 180 days in both places, six grants); `integration/test_oidc_postgres.py` (grants, renewal, expiry, triggers).
+- [x] T60 `spec.md` (question 5 answered, O7 section, questions 20-23), `plan.md` 27-32, `docs/OIDC_ACCOUNT_LINKING.md`.
+- [ ] T61 PostgreSQL run of the new tests and of the migration: not possible here (no Docker). Awaits hosted CI.
+- [ ] T62 Owner approval of the migration change, the new trigger and the new grant. Awaits the owner.
+- T48 (O7 "not implemented") is superseded by T55-T60.

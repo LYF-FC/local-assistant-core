@@ -17,6 +17,13 @@ Seals (PostgreSQL triggers): links, enrollments and browsers can never be delete
 immutable and it can only be revoked, once; enrollment and browser state changes follow a closed set of transitions;
 a browser can only be inserted as pending; a transaction can only be consumed once and its verifier only cleared.
 
+Expiry (owner decision O7): an approved browser is valid for 180 days after ``last_signin_at``, which the approval
+sets to its own time and each successful sign-in moves forward. The browser trigger refuses to renew a browser
+that has already expired, to move the time backwards or more than five minutes ahead, and to change it on
+revocation. A trigger on ``oidc_sessions`` refuses to label a session for a browser that is not approved or has
+expired, so the database holds the limit even if the application does not. Expired is not a stored state: an
+expired browser is approved again by a fresh pending request, never by editing the old row.
+
 Downgrade refuses, changing nothing, while any link, any pending or confirmed pairing, any approved or revoked
 browser or any ``oidc_sessions`` row exists (live identity data is never discarded). Otherwise it drops the tables
 and trigger functions. Turning the feature flag off is the operational rollback and needs no migration change.
@@ -107,8 +114,22 @@ BEGIN
   END IF;
   IF NOT (
        (OLD.state = 'pending' AND NEW.state IN ('approved','revoked'))
-    OR (OLD.state = 'approved' AND NEW.state = 'revoked')) THEN
+    OR (OLD.state = 'approved' AND NEW.state IN ('approved','revoked'))) THEN
     RAISE EXCEPTION 'OIDC browser transition refused' USING ERRCODE = '23514';
+  END IF;
+  IF OLD.state = 'pending' AND NEW.state = 'approved'
+     AND NEW.last_signin_at IS DISTINCT FROM NEW.approved_at THEN
+    RAISE EXCEPTION 'An approval starts the sign-in clock at its own time' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.state = 'revoked' AND NEW.last_signin_at IS DISTINCT FROM OLD.last_signin_at THEN
+    RAISE EXCEPTION 'A revocation keeps the last sign-in' USING ERRCODE = '23514';
+  END IF;
+  IF OLD.state = 'approved' AND NEW.state = 'approved' AND (
+       NEW.last_signin_at < OLD.last_signin_at
+    OR NEW.last_signin_at > pg_catalog.now() + interval '5 minutes'
+    OR OLD.last_signin_at + interval '180 days' <= pg_catalog.now()) THEN
+    RAISE EXCEPTION 'An OIDC browser is renewed only forward, and only before it expires'
+      USING ERRCODE = '23514';
   END IF;
   IF OLD.state = 'approved' AND (
        NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.label IS DISTINCT FROM OLD.label
@@ -140,6 +161,20 @@ BEGIN
 END; $$;
 CREATE TRIGGER butler_seal_oidc_transaction BEFORE UPDATE ON public.oidc_transactions
   FOR EACH ROW EXECUTE FUNCTION public.butler_seal_oidc_transaction();
+
+CREATE OR REPLACE FUNCTION public.butler_seal_oidc_session() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.oidc_browsers b
+    WHERE b.id = NEW.browser_id AND b.state = 'approved'
+      AND b.last_signin_at + interval '180 days' > pg_catalog.now()) THEN
+    RAISE EXCEPTION 'A session needs an approved browser that has not expired' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER butler_seal_oidc_session BEFORE INSERT ON public.oidc_sessions
+  FOR EACH ROW EXECUTE FUNCTION public.butler_seal_oidc_session();
 """
 
 REFUSE = """
@@ -218,6 +253,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_signin_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("cookie_hash"),
         sa.UniqueConstraint("pairing_code"),
@@ -225,7 +261,7 @@ def upgrade():
             "state IN ('pending','approved','revoked')", name="ck_oidc_browser_state"
         ),
         sa.CheckConstraint(
-            "(state = 'pending' AND user_id IS NULL AND approved_at IS NULL AND revoked_at IS NULL AND label IS NULL) OR (state = 'approved' AND user_id IS NOT NULL AND approved_at IS NOT NULL AND revoked_at IS NULL AND label IS NOT NULL) OR (state = 'revoked' AND revoked_at IS NOT NULL)",
+            "(state = 'pending' AND user_id IS NULL AND approved_at IS NULL AND revoked_at IS NULL AND label IS NULL AND last_signin_at IS NULL) OR (state = 'approved' AND user_id IS NOT NULL AND approved_at IS NOT NULL AND revoked_at IS NULL AND label IS NOT NULL AND last_signin_at IS NOT NULL AND last_signin_at >= approved_at) OR (state = 'revoked' AND revoked_at IS NOT NULL)",
             name="ck_oidc_browser_shape",
         ),
     )
@@ -284,5 +320,5 @@ def downgrade():
     op.drop_table("oidc_browsers")
     op.drop_table("oidc_enrollments")
     op.drop_table("oidc_links")
-    for function in ("link", "enrollment", "browser", "transaction"):
+    for function in ("link", "enrollment", "browser", "transaction", "session"):
         op.execute(f"DROP FUNCTION public.butler_seal_oidc_{function}()")

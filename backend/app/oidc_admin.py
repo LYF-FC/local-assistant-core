@@ -60,9 +60,11 @@ def run(db: Session, args: argparse.Namespace, out) -> None:
     elif args.action == "browsers":
         for row in db.scalars(select(OidcBrowser).order_by(OidcBrowser.created_at)):
             owner = db.get(User, row.user_id) if row.user_id else None
+            expires = oidc_pairing.browser_expires_at(row)
             out(
-                f"browser {row.id} {row.state} code {row.pairing_code} "
-                f"account {owner.slug if owner else '-'} label {row.label or '-'}"
+                f"browser {row.id} {oidc_pairing.browser_status(row, now)} code {row.pairing_code} "
+                f"account {owner.slug if owner else '-'} label {row.label or '-'} "
+                f"expires {expires.date().isoformat() if expires else '-'}"
             )
     elif args.action == "approve-browser":
         row = oidc_pairing.approve_browser(

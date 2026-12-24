@@ -94,11 +94,11 @@ def limit_key(db: Session, request: Request) -> str:
     """An approved browser is counted on its own key; everyone else shares the key of their source address.
 
     Behind the proxy every visitor has the same address, so a stranger could otherwise exhaust the limit for the
-    family. Only a cookie that matches an approved browser row earns its own key: an unknown, pending, revoked or
-    invented cookie is counted with the source, so a cookie cannot be used to dodge or to multiply the limit.
+    family. Only a cookie that matches an approved browser row earns its own key: an unknown, pending, revoked,
+    expired or invented cookie is counted with the source, so a cookie cannot be used to dodge or to multiply the limit.
     """
     browser = oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
-    if browser is not None and browser.state == "approved":
+    if oidc_pairing.browser_is_approved(browser, identity.now_utc()):
         return f"browser:{browser.id}"
     return source_of(request)
 
@@ -168,13 +168,12 @@ def status(request: Request, db: Annotated[Session, Depends(get_db)]):
         browser = transact(
             db, lambda: oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
         )
+        now = identity.now_utc()
         state = browser.state if browser else "unknown"
-        if (
-            browser
-            and state == "pending"
-            and identity.aware(browser.expires_at) <= identity.now_utc()
-        ):
+        if browser and state == "pending" and identity.aware(browser.expires_at) <= now:
             state = "unknown"
+        if browser and oidc_pairing.browser_status(browser, now) == "expired":
+            state = "unknown"  # it must be approved again, so the page offers a new request
         return JSONResponse({"enabled": True, "browser": state})
     except Unavailable:
         return unavailable_page()
@@ -189,8 +188,11 @@ def login(request: Request, db: Annotated[Session, Depends(get_db)]):
         browser = transact(
             db, lambda: oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
         )
-        if browser is None or browser.state != "approved":
-            return deny(db, "oidc.login_refused", "browser_unapproved")
+        if not oidc_pairing.browser_is_approved(browser, identity.now_utc()):
+            expired = browser is not None and browser.state == "approved"
+            return deny(
+                db, "oidc.login_refused", "browser_expired" if expired else "browser_unapproved"
+            )
         provider, reason = discover_or_none()
         if provider is None:
             return deny(db, "oidc.login_refused", reason, 503)
@@ -271,7 +273,10 @@ def finish_enrollment(db: Session, used, who: oidc.Identity) -> Response:
 
 def finish_login(db: Session, request: Request, used, who: oidc.Identity) -> Response:
     def open_it():
-        decided = oidc_pairing.decide_login(db, who, used.browser_id)
+        now = identity.now_utc()
+        decided = oidc_pairing.decide_login(db, who, used.browser_id, now)
+        if not isinstance(decided, str):
+            decided = oidc_pairing.renew_browser(db, decided[2], now) or decided
         if isinstance(decided, str):
             identity.audit(
                 db,
@@ -284,26 +289,36 @@ def finish_login(db: Session, request: Request, used, who: oidc.Identity) -> Res
             )
             return decided
         user, link, browser = decided
-        return oidc_pairing.open_session(
+        token = oidc_pairing.open_session(
             db,
             user,
             link,
             browser,
             request.cookies.get(identity.COOKIE),
             used.prior_session_hash,
-            identity.now_utc(),
+            now,
             {"mfa_reported": who.mfa_reported, "acr": who.acr, "amr": list(who.amr)},
         )
+        # The device cookie is renewed with the sign-in, but only when the browser really holds this one.
+        device = request.cookies.get(BROWSER_COOKIE)
+        if not device or not oidc_pairing.match_hash(browser.cookie_hash, device):
+            device = None
+        return token, device
 
     outcome = transact(db, open_it)
-    if outcome in {"unlinked", "user_disabled", "browser_unapproved", "browser_account"}:
+    if isinstance(outcome, str):
         response = denied_page()
         drop(response, TRANSACTION_COOKIE)
         return response
+    token, device = outcome
     response = RedirectResponse("/", status_code=303)
+    if device:
+        set_lax(
+            response, BROWSER_COOKIE, device, int(oidc_pairing.BROWSER_COOKIE_AGE.total_seconds())
+        )
     response.set_cookie(
         identity.COOKIE,
-        outcome,
+        token,
         secure=True,
         httponly=True,
         samesite="strict",
@@ -333,8 +348,12 @@ def browser_request(request: Request, db: Annotated[Session, Depends(get_db)]):
 
         def record():
             existing = oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
-            if existing is not None:
+            if existing is not None and (
+                existing.state != "approved"
+                or oidc_pairing.browser_is_approved(existing, identity.now_utc())
+            ):
                 return None, existing
+            # No row, or an approved row that has expired: either way this is a fresh pending request.
             try:
                 cookie, row = oidc_pairing.request_browser(db, identity.now_utc())
             except oidc_pairing.Refused as error:

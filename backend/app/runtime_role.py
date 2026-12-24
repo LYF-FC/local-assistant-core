@@ -192,6 +192,13 @@ def configure(connection, password: str) -> None:
         cursor.execute(
             sql.SQL("GRANT INSERT ON public.oidc_browsers TO {}").format(sql.Identifier(ROLE))
         )
+        # Owner decision O7: a successful sign-in renews the browser's 180 days. This one column is the only thing
+        # the role may change on a browser; the trigger refuses a backward, future or post-expiry value.
+        cursor.execute(
+            sql.SQL("GRANT UPDATE (last_signin_at) ON public.oidc_browsers TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         cursor.execute(
             sql.SQL(
                 "GRANT UPDATE (state, pending_issuer, pending_subject, pending_hint, recorded_at) "

@@ -12,7 +12,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -32,7 +32,10 @@ from app.oidc import Identity, new_secret
 
 BROWSER_COOKIE = "__Host-butler_browser"
 TRANSACTION_COOKIE = "__Host-butler_oidc"
-BROWSER_COOKIE_AGE = timedelta(days=180)
+# Owner decision O7: an approved browser expires 180 days after its last successful sign-in. The device cookie
+# is given the same age and is renewed by each sign-in. The migration holds the same number in its triggers.
+BROWSER_LIFETIME = timedelta(days=180)
+BROWSER_COOKIE_AGE = BROWSER_LIFETIME
 TRANSACTION_LIFETIME = timedelta(minutes=10)
 ENROLLMENT_LIFETIME = timedelta(minutes=15)
 PENDING_BROWSER_LIFETIME = timedelta(minutes=30)
@@ -86,6 +89,53 @@ def browser_for_cookie(db: Session, cookie: str | None) -> OidcBrowser | None:
     return db.scalar(select(OidcBrowser).where(OidcBrowser.cookie_hash == identity.digest(cookie)))
 
 
+def browser_expires_at(browser: OidcBrowser) -> datetime | None:
+    """When an approved browser stops being valid; none for a browser that was never approved."""
+    stamp = browser.last_signin_at or browser.approved_at
+    return identity.aware(stamp) + BROWSER_LIFETIME if stamp else None
+
+
+def browser_is_approved(browser: OidcBrowser | None, now: datetime) -> bool:
+    """Approved, not revoked and not expired. The instant of expiry is already expired."""
+    if browser is None or browser.state != "approved":
+        return False
+    expires = browser_expires_at(browser)
+    return expires is not None and now < expires
+
+
+def browser_status(browser: OidcBrowser, now: datetime) -> str:
+    if browser.state == "approved" and not browser_is_approved(browser, now):
+        return "expired"
+    return browser.state
+
+
+def renew_browser(db: Session, browser: OidcBrowser, now: datetime) -> str | None:
+    """Move the last sign-in forward in one conditional update. Returns a refusal code, or None when renewed.
+
+    The condition repeats the expiry test, so a browser revoked or expired between the decision and now is not
+    renewed (the database trigger refuses it as well). The time never moves backwards.
+    """
+    result = db.execute(
+        update(OidcBrowser)
+        .where(
+            OidcBrowser.id == browser.id,
+            OidcBrowser.state == "approved",
+            OidcBrowser.last_signin_at > now - BROWSER_LIFETIME,
+        )
+        .values(
+            last_signin_at=case(
+                (OidcBrowser.last_signin_at < now, now), else_=OidcBrowser.last_signin_at
+            )
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount:
+        db.refresh(browser)
+        return None
+    db.refresh(browser)
+    return "browser_expired" if browser.state == "approved" else "browser_unapproved"
+
+
 def request_browser(db: Session, now: datetime) -> tuple[str, OidcBrowser]:
     """Record a pending browser and return its new device cookie value. It grants nothing."""
     open_rows = db.scalar(
@@ -134,6 +184,7 @@ def approve_browser(db: Session, code: str, user: User, label: str, now: datetim
     if not user.is_active:
         raise Refused("user_disabled")
     row.state, row.user_id, row.label, row.approved_at = "approved", user.id, label, now
+    row.last_signin_at = now  # the approval starts the 180 days
     db.flush()
     operator_audit(db, "oidc.browser_approved", user, label=label, browser=str(row.id))
     return row
@@ -423,7 +474,7 @@ def revoke_link(db: Session, user: User, now: datetime) -> int:
 
 
 def decide_login(
-    db: Session, who: Identity, browser_id
+    db: Session, who: Identity, browser_id, now: datetime
 ) -> tuple[User, OidcLink, OidcBrowser] | str:
     """Resolve a verified identity to a session owner, or a fixed refusal code. Never creates anything."""
     link = db.scalar(
@@ -441,6 +492,8 @@ def decide_login(
     browser = db.get(OidcBrowser, browser_id) if browser_id else None
     if browser is None or browser.state != "approved":
         return "browser_unapproved"
+    if not browser_is_approved(browser, now):
+        return "browser_expired"
     if browser.user_id != user.id:
         return "browser_account"
     return user, link, browser

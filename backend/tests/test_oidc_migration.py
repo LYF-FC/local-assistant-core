@@ -84,7 +84,7 @@ def test_the_downgrade_refuses_identity_data_first_then_drops_in_dependency_orde
         )
     ]
     assert positions == sorted(positions) and refuse < positions[0]
-    for name in ("link", "enrollment", "browser", "transaction"):
+    for name in ("link", "enrollment", "browser", "transaction", "session"):
         assert f"DROP FUNCTION public.butler_seal_oidc_{name}()" in downgrade_sql
     for guarded in ("oidc_links", "oidc_enrollments", "oidc_browsers", "oidc_sessions"):
         assert f"FROM public.{guarded}" in downgrade_sql[: positions[0]]
@@ -94,9 +94,32 @@ def test_the_runtime_grants_are_configured_by_the_role_module_not_the_migration(
     source = (BACKEND / "app" / "runtime_role.py").read_text()
     block = source[source.index("Spec 122 (provisional number)") : source.index("Spec 095")]
     grants = re.findall(r'"(GRANT [^"]+)"', block)
-    assert len(grants) == 5
+    assert len(grants) == 6
     for grant in grants:
         assert not re.search(r"DELETE|TRUNCATE|REFERENCES|TRIGGER|ALL", grant), grant
     assert not any(re.search(r"(INSERT|UPDATE)[^(]* ON public.oidc_links", g) for g in grants)
-    assert not any("UPDATE" in g and "oidc_browsers" in g for g in grants)
+    # The one column the role may change on a browser is the renewal time (owner decision O7).
+    browser_updates = [g for g in grants if "UPDATE" in g and "oidc_browsers" in g]
+    assert browser_updates == ["GRANT UPDATE (last_signin_at) ON public.oidc_browsers TO {}"]
     assert "oidc_enrollments" in block and "oidc_transactions" in block
+
+
+def test_the_expiry_column_constraint_and_triggers_are_in_the_sql(upgrade_sql):
+    assert "last_signin_at TIMESTAMP WITH TIME ZONE" in upgrade_sql
+    assert "AND last_signin_at >= approved_at" in upgrade_sql
+    assert "label IS NULL AND last_signin_at IS NULL" in upgrade_sql
+    assert "OLD.last_signin_at + interval '180 days' <= pg_catalog.now()" in upgrade_sql
+    assert "NEW.last_signin_at > pg_catalog.now() + interval '5 minutes'" in upgrade_sql
+    assert (
+        "CREATE TRIGGER butler_seal_oidc_session BEFORE INSERT ON public.oidc_sessions"
+        in upgrade_sql
+    )
+    assert "b.last_signin_at + interval '180 days' > pg_catalog.now()" in upgrade_sql
+
+
+def test_the_sql_and_the_application_agree_on_180_days():
+    from app import oidc_pairing
+
+    assert oidc_pairing.BROWSER_LIFETIME.days == 180 and oidc_pairing.BROWSER_LIFETIME.seconds == 0
+    source = (BACKEND / "alembic" / "versions" / "r122_oidc_pairing.py").read_text()
+    assert set(re.findall(r"interval '(\d+) days'", source)) == {"180"}

@@ -81,3 +81,21 @@ Written before the code. Failing test first (the script does not exist at `d62cd
 - The script verifies the token itself rather than calling `app.oidc.verify`: that function needs the application settings and a nonce hash and would have hidden which property failed. The application's check is untouched.
 - A pasted address, not a local listener: the redirect address is registered for the real origin, so a listener on the Mac would never receive it.
 - Rejected: a point 5 that stores subjects (writes an identifier to disk; an owner decision, question 18).
+
+## Browser expiry after 180 days (task `t_94c9db94`; item O7)
+
+Order of work, stated honestly: the failing tests were written first and run (all failed on the missing lifetime), then the code, and this plan and the task list were written after the code, not before it. They were then read against the code and tests.
+
+27. **Column and constraint.** `oidc_browsers.last_signin_at`; approval sets it; the shape check ties it to the state. Migration `r122` edited in place, name unchanged.
+28. **Database enforcement.** Browser trigger: renewal only forward, not ahead of the clock, not after expiry; revocation keeps it. New `BEFORE INSERT` trigger on `oidc_sessions`: no label for a browser that is unapproved or expired.
+29. **Grant.** `UPDATE (last_signin_at)` on `oidc_browsers` for the runtime role, nothing wider.
+30. **Application.** `oidc_pairing`: `BROWSER_LIFETIME`, `browser_expires_at`, `browser_is_approved`, `browser_status`, `renew_browser` (one conditional `UPDATE`), `decide_login` checks expiry. `oidc_routes`: login and callback refuse with reason `browser_expired`; callback renews the device cookie; status reports `unknown`; `POST /browser` issues a new request for an expired cookie; rate key only for a valid browser. `oidc_admin browsers` shows `expired` and the date.
+31. **Docs.** `spec.md` (O7 section, question 5), `docs/OIDC_ACCOUNT_LINKING.md`.
+32. **Check.** `make check`; `convergence.md`.
+
+### Decisions and why (this slice)
+
+- Expiry is computed from `last_signin_at`, not stored as a state: no job, no extra write privilege, and a clock-skewed role cannot flip a state.
+- Re-approval is a new row and cookie: the seal forbids changing an old row back, and an expired cookie value stays dead.
+- No change to session resolution: a session is at most 8 hours, so it cannot outlive its browser's expiry; the new session trigger covers the label.
+- Rejected: touching `last_signin_at` on every request or session refresh (a write on every page load, and the owner said sign-in); a table-level `UPDATE` grant.
