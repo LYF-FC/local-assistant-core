@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from pydantic import Field, field_validator
@@ -22,7 +22,7 @@ PREPARATION_SECONDS = 60
 class Question(Scoped):
     question: str = Field(min_length=2, max_length=500)
     language: Literal["en", "fr", "es"] = "en"
-    max_bytes: int = Field(strict=True, ge=1024, le=8192, default=8192)
+    max_bytes: int = Field(strict=True, ge=1024, le=16384, default=16384)
 
     @field_validator("question")
     @classmethod
@@ -113,17 +113,33 @@ def response(
         **(
             {}
             if retrieval is None
-            else {"retrieval": {"candidates": retrieval[0], "capped": retrieval[1]}}
+            else {
+                "retrieval": {
+                    "candidates": retrieval.candidates,
+                    "capped": retrieval.capped,
+                    "ambiguous": retrieval.ambiguous,
+                    "unmatched": retrieval.unmatched,
+                }
+            }
         ),
-        "notice": "Bounded lexical multi-passage selection (accents ignored for matching only); relevance and source truth are not independently verified. OCR recognition remains uncertain. No tool or external action is authorized.",
+        "notice": "Bounded word-based document selection (accents ignored for matching only); relevance and source truth are not independently verified. OCR recognition remains uncertain. No tool or external action is authorized.",
     }
 
 
-def select_sources(db, user, body):
-    """Rank bounded passages over authorized reviewed rows, then lock and rebuild what is chosen.
+class Retrieval(NamedTuple):
+    """What the ranking reports besides the sources. `unmatched` is released, never audited."""
 
-    Returns (sources, candidates, capped). sources is False when a match exists but the hard byte
-    budget cannot hold even one, and None when a chosen row changed or left scope between ranking
+    candidates: int
+    capped: bool
+    ambiguous: bool
+    unmatched: list
+
+
+def select_sources(db, user, body):
+    """Rank authorized reviewed documents, then lock and rebuild the parts that are chosen.
+
+    Returns (sources, Retrieval). sources is False when a match exists but the hard byte budget
+    cannot hold even one part, and None when a chosen row changed or left scope between ranking
     and locking. Nothing is stored: the ranking is recomputed for every question.
     """
     rows = db.scalars(
@@ -138,21 +154,37 @@ def select_sources(db, user, body):
         .order_by(DocumentRecord.updated_at.desc(), DocumentRecord.id)
         .limit(document_retrieval.MAX_DOCUMENTS + 1)
     ).all()
-    ranked, capped = document_retrieval.rank(
-        [(str(row.id), row.content_text) for row in rows], body.question
+    ranking = document_retrieval.rank(
+        [
+            (
+                str(row.id),
+                row.content_text,
+                " ".join(filter(None, (row.title, row.filename))),
+            )
+            for row in rows
+        ],
+        body.question,
+    )
+    found = Retrieval(
+        min(len(rows), document_retrieval.MAX_DOCUMENTS),
+        ranking.capped,
+        ranking.ambiguous,
+        ranking.unmatched,
     )
     by_id = {str(row.id): row for row in rows}
-    chosen, matched = [], bool(ranked)
-    for item in ranked:
-        if len(chosen) == document_retrieval.MAX_PASSAGES:
-            break
-        trial = chosen + [
-            evidence(by_id[item.document], len(chosen) + 1, item.start_line, item.end_line, user)
+
+    def built(parts):
+        return [
+            evidence(by_id[identifier], number, start, end, user)
+            for number, (identifier, start, end) in enumerate(parts, 1)
         ]
-        if len(encoded(trial)) <= body.max_bytes:
-            chosen = trial
-    if matched and not chosen:
-        return False, len(rows), capped
+
+    def fits(parts, share):
+        return len(encoded(built(parts))) <= int(body.max_bytes * share)
+
+    chosen = built(document_retrieval.select(ranking.matches, fits))
+    if ranking.matches and not chosen:
+        return False, found
     locked = {}
     if chosen:
         locked = {
@@ -174,11 +206,11 @@ def select_sources(db, user, body):
     for item in chosen:
         row = locked.get(item["document"]["id"])
         if row is None:
-            return None, len(rows), capped
+            return None, found
         sources.append(evidence(row, item["source"], item["start_line"], item["end_line"], user))
     if sources != chosen:
-        return None, len(rows), capped
-    return sources, min(len(rows), document_retrieval.MAX_DOCUMENTS), capped
+        return None, found
+    return sources, found
 
 
 def prepare(db, token, csrf, body):
@@ -189,7 +221,7 @@ def prepare(db, token, csrf, body):
     now = identity.now_utc()
     if not identity.attempt(db, "document-answers:" + str(user.id), 30, now):
         return identity.denied(db, 429, "answers.rate_limited", user=user), None
-    sources, candidates, capped = select_sources(db, user, body)
+    sources, found = select_sources(db, user, body)
     if sources is None:
         return identity.denied(db, 409, "answers.sources_changed", user=user), None
     if sources is False:
@@ -209,15 +241,16 @@ def prepare(db, token, csrf, body):
         "prepared" if status == "prepared" else status,
         sources,
         items_bytes=len(encoded(sources)),
-        candidates=candidates,
-        capped=capped,
+        candidates=found.candidates,
+        capped=found.capped,
+        ambiguous=found.ambiguous,
         adapter="local-passages-v1" if status == "prepared" else None,
         model=configured[2] if status == "prepared" else None,
         digest=configured[3] if status == "prepared" else None,
     )
     plan = Plan(user.id, identifier, sources, expiry, configured) if status == "prepared" else None
     return identity.Result(
-        200, response(body, identifier, sources, expiry, status, retrieval=(candidates, capped))
+        200, response(body, identifier, sources, expiry, status, retrieval=found)
     ), plan
 
 

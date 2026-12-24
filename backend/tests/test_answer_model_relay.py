@@ -22,6 +22,7 @@ from app.local_answer_transport import (
     INVOICE_RELAY_URL,
     answer_trial,
     chat_payload,
+    reference,
 )
 
 pytestmark = pytest.mark.enable_socket
@@ -29,8 +30,20 @@ MODEL, DIGEST = "qwen4:synthetic-q4", "a" * 64
 ENTRY = {"name": MODEL, "digest": DIGEST, "size": 1, "details": {"format": "gguf"}}
 OTHER = {**ENTRY, "name": "qwen4:other", "digest": "b" * 64}
 SOURCES = [
-    {"source": 1, "start_line": 2, "end_line": 2, "text": "TOTAL 123.45 EUR"},
-    {"source": 2, "start_line": 9, "end_line": 10, "text": "Montant total : 87,60 EUR\nÉchéance"},
+    {
+        "source": 1,
+        "document": "Facture synthétique",
+        "start_line": 2,
+        "end_line": 2,
+        "text": "TOTAL 123.45 EUR",
+    },
+    {
+        "source": 2,
+        "document": "",
+        "start_line": 9,
+        "end_line": 10,
+        "text": "Montant total : 87,60 EUR\nÉchéance",
+    },
 ]
 QUESTION = "What is the total of the invoice?"
 SELECTION = {"status": "answer", "passages": [{"source": 1, "start_line": 2, "end_line": 2}]}
@@ -124,7 +137,7 @@ def test_the_real_transport_completes_through_the_relay_with_only_the_permitted_
         ("POST", "/api/chat"),
         ("GET", "/api/tags"),
     ]
-    assert seen[2][2] == allowed()
+    assert seen[2][2] == allowed(sources=[reference(item, "answers") for item in SOURCES])
 
 
 @pytest.mark.parametrize("language", ["en", "fr", "es"])
@@ -206,7 +219,10 @@ def test_every_other_route_is_refused_before_the_host(method, path):
         changed(messages=[allowed()["messages"][0], {**allowed()["messages"][1], "images": []}]),
         content(sources=[]),
         content(sources=SOURCES * 5),
-        content(sources=[{**SOURCES[0], "text": "x" * 8200}]),
+        content(sources=[{**SOURCES[0], "text": "x" * 32800}]),
+        content(sources=[{**SOURCES[0], "document": "x" * 161}]),
+        content(sources=[{**SOURCES[0], "document": None}]),
+        content(sources=[{k: v for k, v in SOURCES[0].items() if k != "document"}]),
         content(sources=[{**SOURCES[0], "extra": 1}]),
         content(sources=[{**SOURCES[0], "source": "1"}]),
         content(sources=[{**SOURCES[0], "source": True}]),

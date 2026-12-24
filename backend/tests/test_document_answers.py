@@ -41,6 +41,16 @@ def enabled(monkeypatch):
 
 
 def selection(question, language, sources):
+    """A scripted selector: the first line of the first source that mentions a total."""
+    first = sources[0]
+    line = next(
+        (
+            number
+            for number, text in enumerate(first["text"].split("\n"), first["start_line"])
+            if "total" in text.lower()
+        ),
+        first["start_line"],
+    )
     return {
         "status": "selected",
         "invoked": True,
@@ -49,8 +59,8 @@ def selection(question, language, sources):
             "passages": [
                 {
                     "source": 1,
-                    "start_line": sources[0]["start_line"],
-                    "end_line": sources[0]["start_line"],
+                    "start_line": line,
+                    "end_line": line,
                 }
             ],
         },
@@ -100,7 +110,7 @@ def test_multilingual_search_is_bounded_and_literal(auth_client, language, quest
     reviewed(auth_client, h)
     value = ask(auth_client, h, language=language, question=question).json()
     assert value["status"] == "source_only" and value["language"] == language
-    assert value["sources"][0]["start_line"] == 2
+    assert (value["sources"][0]["start_line"], value["sources"][0]["end_line"]) == (1, 3)
 
 
 def test_byte_budget_and_question_validation(auth_client):
@@ -112,6 +122,7 @@ def test_byte_budget_and_question_validation(auth_client):
         {"question": "\x00x"},
         {"language": "unknown"},
         {"max_bytes": True},
+        {"max_bytes": 16385},
         {"scope": "technical_admin"},
     ]:
         assert ask(auth_client, h, **change).status_code == 422

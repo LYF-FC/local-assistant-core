@@ -47,7 +47,7 @@ def test_preparation_audit_is_committed_and_source_locked_before_model(scenario,
                     AuditEvent.event_type == "answers.prepared",
                 )
             )
-            assert prepared.metadata_json["sources"][0]["start_line"] == 2
+            assert prepared.metadata_json["sources"][0]["start_line"] == 1
             assert prepared.metadata_json["sources"][0]["end_line"] == 3
             assert prepared.metadata_json["model"] == "synthetic-citation:fixture"
             assert prepared.metadata_json["digest"] == "1" * 64

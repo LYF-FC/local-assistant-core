@@ -13,12 +13,18 @@ from pydantic import ValidationError
 
 from app import answer_adapter, document_answers, local_answer_transport
 from app.config import Settings, settings
-from app.local_answer_transport import ANSWER_RELAY_URL, answer_trial, chat_payload
+from app.local_answer_transport import (
+    ANSWER_RELAY_URL,
+    answer_trial,
+    chat_payload,
+    reference,
+)
 
 PASSWORD = "synthetic-password-with-enough-length"
 MODEL, DIGEST = "qwen4:synthetic-q4", "a" * 64
 ENTRY = {"name": MODEL, "digest": DIGEST, "size": 1, "details": {"format": "gguf"}}
 SOURCES = [{"source": 1, "start_line": 2, "end_line": 2, "text": "TOTAL 123.45 EUR"}]
+SHOWN = [reference(item, "answers") for item in SOURCES]
 SELECTION = {"status": "answer", "passages": [{"source": 1, "start_line": 2, "end_line": 2}]}
 REPLY = {
     "model": MODEL,
@@ -268,7 +274,7 @@ def test_an_answer_with_options_may_use_the_deadline_for_its_one_generation_only
     assert outcome["status"] == "selected"
     assert seen["reads"]["/api/tags"] <= 4, "manifest reads keep their short limit"
     assert 4 < seen["reads"]["/api/chat"] <= 30
-    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, TRIAL)
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SHOWN, TRIAL)
     assert seen["payload"]["think"] is False and seen["payload"]["keep_alive"] == 0
 
 
@@ -283,7 +289,7 @@ def test_the_forty_five_second_ceiling_lets_the_one_generation_wait_up_to_it_and
     assert outcome["status"] == "selected"
     assert seen["reads"]["/api/tags"] <= 4, "manifest reads keep their short limit"
     assert 30 < seen["reads"]["/api/chat"] <= 45
-    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, ceiling)
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SHOWN, ceiling)
 
 
 def test_the_ceiling_leaves_room_in_the_life_of_a_prepared_answer():
@@ -513,7 +519,7 @@ def test_the_transport_sends_the_selected_context_to_the_relay_and_refuses_anoth
     )
     assert outcome["status"] == "selected"
     assert seen["payload"]["options"]["num_ctx"] == 65536
-    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SOURCES, trial)
+    assert seen["payload"] == chat_payload(MODEL, "answers", QUESTION, "en", SHOWN, trial)
     for bad in [(False, 0, 45, 32768), (False, 0, 45, 65536, 1)]:
         unreached = recording_runtime(monkeypatch)
         refused = local_answer_transport.select_passages(
@@ -521,3 +527,29 @@ def test_the_transport_sends_the_selected_context_to_the_relay_and_refuses_anoth
         )
         assert refused == {"status": "unavailable", "invoked": False, "selection": None}
         assert unreached["reads"] == {}
+
+
+@pytest.mark.parametrize("used,status", [(16127, "selected"), (16128, "unavailable")])
+def test_a_prompt_that_filled_the_context_is_not_trusted(monkeypatch, used, status):
+    """The runtime cuts the start of a prompt that does not fit; such a selection is withheld."""
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [ENTRY]})
+        return httpx.Response(200, json={**REPLY, "prompt_eval_count": used})
+
+    mock_runtime(monkeypatch, handler)
+    outcome = local_answer_transport.select_passages(
+        QUESTION, "en", SOURCES, "http://127.0.0.1:1", MODEL, DIGEST, task="answers"
+    )
+    assert outcome["status"] == status
+
+
+def test_an_answer_numbers_its_lines_and_names_its_document_and_an_invoice_does_not():
+    item = {"source": 1, "document": "Bail", "start_line": 7, "end_line": 8, "text": "un\ndeux"}
+    assert reference(item, "answers") == {**item, "text": "7: un\n8: deux"}
+    assert "document" not in reference(item, "invoice")
+    assert reference(item, "invoice")["text"] == "un\ndeux"
+    answers = chat_payload(MODEL, "answers", QUESTION, "en", SHOWN)["messages"][0]["content"]
+    invoice = chat_payload(MODEL, "invoice", QUESTION, "en", SOURCES)["messages"][0]["content"]
+    assert answers != invoice and invoice == local_answer_transport.SYSTEM

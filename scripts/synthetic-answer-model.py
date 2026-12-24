@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if self.path != "/api/chat" or not 1 <= size <= 16384:
+            if self.path != "/api/chat" or not 1 <= size <= 81920:
                 return self.send(400, {})
             value = json.loads(self.rfile.read(size))
             if value["model"] != MODEL or value["stream"] is not False or "tools" in value:
@@ -43,7 +43,10 @@ class Handler(BaseHTTPRequestHandler):
             question = envelope["question"]
             source = envelope["sources"][0]
             status = "conflicting" if "synthetic-conflict" in question else "insufficient" if "synthetic-insufficient" in question else "answer"
-            passages = [{"source": 99 if "synthetic-invalid" in question else source["source"], "start_line": source["start_line"], "end_line": source["start_line"]}] if status == "answer" else []
+            # A fixture, not a model: it cites the first line that mentions a total, else the first line.
+            numbers = [int(line.split(": ", 1)[0]) for line in source["text"].split("\n") if "total" in line.casefold()]
+            line = (numbers or [source["start_line"]])[0]
+            passages = [{"source": 99 if "synthetic-invalid" in question else source["source"], "start_line": line, "end_line": line}] if status == "answer" else []
             if "synthetic-unavailable" in question:
                 return self.send(503, {})
             self.send(200, {"model": MODEL, "done": True, "done_reason": "stop", "message": {"role": "assistant", "content": json.dumps({"status": status, "passages": passages})}})
