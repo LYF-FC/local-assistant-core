@@ -64,7 +64,8 @@ def test_a_supplier_that_no_document_mentions_is_reported_and_not_audited(auth_c
     h = signin(auth_client)
     reviewed(auth_client, h, "Veolia\nFacture d'eau\nTotal TTC 61,00 EUR")
     value = ask(auth_client, h, question="Montant de la facture Engie ?", language="fr").json()
-    assert value["retrieval"]["unmatched"] == ["Engie"]
+    assert value["retrieval"]["unmatched"] == [4]  # the fifth word; the word itself is not repeated
+    assert "engie" not in str(value).lower()
     with auth_store() as db:
         for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("answers.%"))):
             assert "engie" not in str(row.metadata_json).lower()

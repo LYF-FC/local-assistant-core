@@ -127,7 +127,10 @@ def response(
 
 
 class Retrieval(NamedTuple):
-    """What the ranking reports besides the sources. `unmatched` is released, never audited."""
+    """What the ranking reports besides the sources.
+
+    `unmatched` holds word positions, not words: a response never repeats what was asked.
+    """
 
     candidates: int
     capped: bool

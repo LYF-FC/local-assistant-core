@@ -20,7 +20,7 @@ A better model cannot repair evidence it never receives.
 4. **Evidence budget**: 16,384 bytes by default and at most (was 8,192), metadata included. Quotations released as the answer stay at 8 KiB and five ranges. Transport input 32 KiB, relay request 80 KiB and relay sources 32 KiB follow from it.
 5. **What the model sees**: each source also carries its document's title (at most 160 characters, as data), and each line its own number. The answers instruction tells it to abstain when no source is about the named company, person, place or period, and to report a conflict when several documents give different answers. The invoice task's request is unchanged byte for byte.
 6. **A cut prompt is not an answer.** The runtime silently drops the start of a prompt that exceeds its context. When the reported prompt size leaves no room for the reply, the result is `unavailable`.
-7. **The response reports** `retrieval.ambiguous` (another document fits about equally well) and `retrieval.unmatched` (words of the question that no reviewed document in the scope contains, as typed). The screen shows both. `unmatched` is never written to the audit; `ambiguous` is.
+7. **The response reports** `retrieval.ambiguous` (another document fits about equally well) and `retrieval.unmatched` (positions of the question words that no reviewed document in the scope contains). The screen shows both, taking the words from the question the user still has in front of them. The response never repeats the question: the existing isolation test refuses any response that contains a word from a withheld document. `unmatched` is not audited; `ambiguous` is.
 
 ## What does not change
 

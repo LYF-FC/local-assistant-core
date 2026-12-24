@@ -3,8 +3,10 @@ import {taskScopes} from "./tasks-api";
 export type AnswerScope = keyof typeof taskScopes;
 export type Evidence = {source:number;document:Document;start_line:number;end_line:number;text:string;page_spans:PageSpan[]};
 export type Answer = {schema_version:1;request_id:string;scope:AnswerScope;language:"en"|"fr"|"es";status:"source_only"|"no_sources"|"answered"|"insufficient"|"conflicting"|"unavailable"|"invalid_answer";model_invoked:boolean;execution_allowed:false;generated_at:string;valid_until:string;max_bytes:number;sources:Evidence[];passages:Evidence[];retrieval?:Retrieval;notice:string};
-// What the document selection reports besides the sources: whether another document fits about as well, and the words of the question that no reviewed document contains.
-export type Retrieval = {candidates:number;capped:boolean;ambiguous:boolean;unmatched:string[]};
+// What the document selection reports besides the sources: whether another document fits about as well, and the positions of the question words that no reviewed document contains (the server never repeats the question).
+export type Retrieval = {candidates:number;capped:boolean;ambiguous:boolean;unmatched:number[]};
+// The words of a question, split as the server splits them (letters and digits of any script).
+export const words=(question:string)=>question.match(/[\p{L}\p{N}]+/gu)??[];
 // One offered part may be a whole short document; the server keeps the same bound (document_retrieval.MAX_PASSAGE_LINES).
 const MAX_LINES=400;
 const object=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
@@ -23,8 +25,8 @@ function evidence(v:unknown,scope:AnswerScope):Evidence{
  return{source:v.source,document,start_line:v.start_line,end_line:v.end_line,text:v.text,page_spans:expected};
 }
 function retrieval(v:unknown):Retrieval{
- if(!object(v)||!Number.isSafeInteger(v.candidates)||(v.candidates as number)<0||typeof v.capped!=="boolean"||typeof v.ambiguous!=="boolean"||!Array.isArray(v.unmatched)||v.unmatched.length>40||v.unmatched.some(w=>!text(w,500)))invalid();
- return{candidates:v.candidates as number,capped:v.capped as boolean,ambiguous:v.ambiguous as boolean,unmatched:v.unmatched as string[]};
+ if(!object(v)||!Number.isSafeInteger(v.candidates)||(v.candidates as number)<0||typeof v.capped!=="boolean"||typeof v.ambiguous!=="boolean"||!Array.isArray(v.unmatched)||v.unmatched.length>40||v.unmatched.some(w=>!Number.isSafeInteger(w)||w<0||w>=500))invalid();
+ return{candidates:v.candidates as number,capped:v.capped as boolean,ambiguous:v.ambiguous as boolean,unmatched:v.unmatched as number[]};
 }
 export function parseAnswer(v:unknown,scope:AnswerScope,language:string,maxBytes:number):Answer{
  if(!object(v)||v.schema_version!==1||!uuid(v.request_id)||v.scope!==scope||v.language!==language||v.max_bytes!==maxBytes||typeof v.model_invoked!=="boolean"||v.execution_allowed!==false||!text(v.notice,512)||!text(v.generated_at,64)||!text(v.valid_until,64)||!Array.isArray(v.sources)||v.sources.length>8||!Array.isArray(v.passages)||v.passages.length>5||!["source_only","no_sources","answered","insufficient","conflicting","unavailable","invalid_answer"].includes(v.status as string))invalid();

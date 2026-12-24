@@ -147,7 +147,7 @@ class Match:
 class Ranking(NamedTuple):
     matches: list
     capped: bool
-    unmatched: list  # question words that no candidate contains, as they were asked
+    unmatched: list  # positions (from 0) of the question words that no candidate contains
     ambiguous: bool  # another document fits the question about as well as the best one
 
 
@@ -234,11 +234,12 @@ def rank(documents, question):
         matches = [item for item in matches if item.score >= floor]
     ambiguous = len(matches) > 1 and matches[1].score >= matches[0].score * AMBIGUOUS
     missing = {term for term in terms if not holders[term]} if not capped else set()
-    unmatched = list(
-        dict.fromkeys(
-            word for word in re.findall(r"[^\W_]+", question) if stem(fold(word)) in missing
-        )
-    )
+    unmatched, reported = [], set()
+    for position, word in enumerate(re.findall(r"[^\W_]+", question)):
+        term = stem(fold(word))
+        if term in missing and term not in reported:
+            reported.add(term)
+            unmatched.append(position)
     return Ranking(matches, capped, unmatched, ambiguous)
 
 

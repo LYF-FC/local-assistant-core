@@ -43,7 +43,7 @@ def test_smaller_budgets_still_hold_the_answer_of_a_long_contract(budget):
 
 def test_an_absent_supplier_is_reported_and_not_silently_replaced():
     ranking, _ = offered("Quel est le montant de la facture Engie ?")
-    assert ranking.unmatched == ["Engie"]
+    assert ranking.unmatched == [7]  # the eighth word, "Engie"
 
 
 def test_two_equal_documents_make_the_question_ambiguous():
