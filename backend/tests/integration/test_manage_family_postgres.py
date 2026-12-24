@@ -286,8 +286,30 @@ def test_a_connection_to_another_database_than_the_named_one_is_refused(ws, prov
     assert user_row(ws, "fam-elsewhere") is None
 
 
-@pytest.mark.parametrize("scope", ["finance_private", "member_a_private", "parents_child"])
-def test_scopes_beyond_the_family_pair_are_refused_and_leave_no_account(ws, provision, scope):
+def test_the_parent_scope_is_accepted_on_the_family_installation(ws, provision):
+    # Spec 121 C6: a journal member must hold parents_child, so the family command may grant it.
+    provision(
+        "create-user",
+        "--slug",
+        "fam-parent",
+        "--display-name",
+        "Synthetic parent",
+        "--scope",
+        "parents_child",
+    )
+    provision("grant-scope", "--slug", "fam-parent", "--scope", "household_shared")
+    with ws.db.owner() as db:
+        scopes = db.scalars(
+            text(
+                "SELECT s.key FROM user_scopes us JOIN scopes s ON s.id = us.scope_id "
+                "JOIN users u ON u.id = us.user_id WHERE u.slug = 'fam-parent'"
+            )
+        ).all()
+    assert sorted(scopes) == ["household_shared", "parents_child"]
+
+
+@pytest.mark.parametrize("scope", ["finance_private", "member_a_private"])
+def test_scopes_beyond_the_family_set_are_refused_and_leave_no_account(ws, provision, scope):
     with pytest.raises(SystemExit):
         provision(
             "create-user", "--slug", "fam-wide", "--display-name", "Synthetic", "--scope", scope

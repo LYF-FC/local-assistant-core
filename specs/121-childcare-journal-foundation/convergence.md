@@ -136,3 +136,20 @@ Behaviour a reviewer should know:
 - `truncated` keeps the earliest 200 of a day, so the newest are the ones cut; the note says so.
 
 Owner decisions needed: whether the 4-hour rule should apply to other types or to date-only medicine (open in Q1); whether the cut should keep the newest rather than the earliest entries; the wording of the new question, if the owner wants different words. This task changes no migration or grant. The migration and grant questions of the C4 task, Q3, Q5 and Q9, F5 and the real-data gates are as before.
+
+## Family scope and operator command (task 3.20, handoff item C6)
+
+Source: the owner's handoff of 24 December 2026, item C6. Base 90a1c3b. Spec item 24 describes the behaviour; Q6 stays open.
+
+| Item | Reproduced at 90a1c3b | Result |
+|---|---|---|
+| `parents_child` refused on the family installation | Yes: `FAMILY_SCOPES` lacked it, and an existing PostgreSQL test even asserted the refusal | Accepted for `create-user` and `grant-scope`; `finance_private` and member scopes still refused |
+| No command line for journals | Yes: `app.care_provisioning` had no `main`; 26 of the 28 new SQLite tests failed (the two that passed guard the scopes that must stay refused) | `python -m app.care_provisioning` with `create-journal`, `add-member`, `revoke-member`, `list` and the `app.manage` guards |
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_provisioning_cli.py` and `tests/test_care_journal.py` together, 113 passed (SQLite): the full create/add/list/revoke cycle with audit events, refusals that write nothing (unknown timezone, unknown journal, no active membership, account without `parents_child`, unknown account, second membership, second revocation, no reactivation), environment mismatch, staging/production/unknown environments, `--database` outside `family_alpha`, and, for every action on `family_alpha`, missing database, a database that differs from the configured one, and a non-PostgreSQL connection refused before any write. `ruff check` and `ruff format --check` on `backend`. Results of `make check` are in the handoff, not here.
+- Written, **not run here**: `tests/integration/test_care_provisioning_family_postgres.py` (owner connection performs and audits the cycle with environment `family_alpha`; the runtime role and a login that does not own `users` are refused; wrong, missing and elsewhere database; staging and production) and the added case in `test_manage_family_postgres.py` (`parents_child` accepted). Both use the fresh-database `ws` fixture only, because journals, memberships and audit rows can never be deleted. The table-owner guard is `manage.require_owner_connection`, reused unchanged; it has only been exercised by the earlier spec 118 PostgreSQL tests.
+- Not run at all: the command through the migration container, and any run against the family installation. It was not activated or touched; it ran on SQLite test stores only.
+
+Not changed or still open: who runs the command on the family installation, with which account and runbook, and when (Q6); the real parent accounts; migration `0057` and its grants, which still await owner approval. No schema, grant, route or dependency change was made. `list` prints the account names and ids of members, which is operator data, not journal content.

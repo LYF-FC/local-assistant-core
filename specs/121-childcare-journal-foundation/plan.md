@@ -39,6 +39,10 @@ Design, smallest change per item (handoff of 24 December 2026; C9 window from th
 - Frontend for C10 and C11: "Latest entry" shows `latest` and a "Last of each kind" list; a visible note names any list that was cut. `parseTimeline` refuses a response without `latest_by_type` and `truncated`, so a missing flag cannot pass for "not truncated".
 - Tests, written first and confirmed failing at de2ecb1: 14 SQLite route tests (C9 eight, C10 three, C11 two, and the changed backdated-entry test; the "after four hours" case passed at the start as a control) and 3 vitest tests (the C5 helpers and the timeline fields). Added after the code: PostgreSQL assertions inside two existing fresh-database tests and a phone-viewport Playwright case in the existing, already switched-on `care-journal.spec.ts`.
 
+## Family scope and operator command (C6)
+
+Smallest change, no migration, grant, route or dependency change (spec item 24). `manage.FAMILY_SCOPES` gains `parents_child`. `care_provisioning.py` gains `describe` (read-only listing) and `main`, which copies the argument and guard order of `manage.main` and reuses `manage.require_owner_connection` rather than a second copy of the owner check; the existing create/add/revoke functions are called unchanged. Tests, written first and confirmed failing at 90a1c3b (26 of 28 new SQLite tests failed; the two that passed guard the scopes that must stay refused): `tests/test_care_provisioning_cli.py` (SQLite: scope, the whole action cycle, bad input writes nothing, environment and database guards for every action, non-PostgreSQL refused before any write); `tests/integration/test_care_provisioning_family_postgres.py` and an added case in `test_manage_family_postgres.py` (PostgreSQL, fresh-database `ws` fixture only: owner connection works and audits, runtime role and a non-owner login are refused, wrong or missing database, staging and production). The old PostgreSQL test that expected `parents_child` to be refused now expects it accepted.
+
 ## Implementation plan for the typed slice
 
 | Unit | Responsibility |
