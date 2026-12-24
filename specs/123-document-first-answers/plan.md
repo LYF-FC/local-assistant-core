@@ -6,6 +6,8 @@
 - `frontend/src/answers-api.ts`, `AnswersPanel.tsx`: 400-line parts, the `retrieval` report, budget choices.
 - `scripts/synthetic-answer-model.py`: the fixture cites the first line that mentions a total instead of the first line, because a whole document now starts at line 1.
 
+- `ANSWER_SYSTEM` judges sources by title and text together (see the spec clarification). `backend/tests/test_answer_system_wording.py` pins the wording; `scripts/answers-prompt-check.py` runs 13 synthetic cases on the local model and is not part of CI.
+
 | Choice | Reason | Risk |
 |---|---|---|
 | 16,384 bytes | about 5,000 to 8,000 tokens, inside the default 16,384-token context | slower first token; measure on the Mini |

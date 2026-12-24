@@ -32,6 +32,10 @@ Route, statuses, authorization, candidate query, scopes, row locks and the rebui
 - A second list of 16 questions was not used for tuning and must reach its lines at least 14 times.
 - Route tests cover the reported defect, whole documents, long documents, unmatched words absent from the audit, byte budgets, drift between ranking and locking, and hostile text.
 
+## Clarification: title and text
+
+The first trial of #170 on the real Qwen4 failed: "Cual es el importe total de la factura Sol Norte?" returned insufficient, where base `423f0ec` answered it, with the same evidence digest, in two runs each. The answers instruction made the model judge a source by its document title; the trial title is generic and the company is only in the text, and real files often have generic titles. The instruction now says to use sources about what the question asks about, judged from the title and the text together, and to return insufficient only when a named company, person, place or period appears in no source title or text. The invoice instruction is unchanged. No migration or grant is involved.
+
 ## Known limits
 
 - The corpus, the questions and the vocabulary have the same author. The gate prevents regressions; it does not measure quality on real family documents. That needs the owner's own questions on the Mini.
@@ -39,6 +43,8 @@ Route, statuses, authorization, candidate query, scopes, row locks and the rebui
 - Several bills from one supplier are reported as ambiguous unless the question names a period found in the text or title.
 
 ## Open questions for the owner
+
+The slice brief came from the slice planner under standing delegation; the owner has answered none of the questions below.
 
 1. Is showing the unmatched words of a question on screen wanted?
 2. The answer latency with up to 16 KB of evidence must be measured on the Mini with the pinned model before activation.
