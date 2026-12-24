@@ -421,3 +421,13 @@ Merge facts only; no verification or acceptance.
 - PR #155 (spec 112): merge commit `2ffa7a4953fe81cf0a1ef3e8e976296513df73c5`.
 - PR #156 (spec 113): merge commit `93d4a6c95adc2689b66454b8db50c4c641ad650a`.
 - PR #157 (spec 115): merge commit `2d9402c7890edf6c3f9a2712c8debfc6444b6217`.
+- PR #158 (spec 114): merge commit `74df659`.
+- PR #159 (spec 117): merge commit `21563ab`.
+- PR #160 (Tooling 003, no spec number): merge commit `dc1a455`.
+- PR #161 (spec 116): merge commit `7217a88`.
+- PR #162 (Release cited-answer generation slot, no spec number): merge commit `c21c115`.
+- PR #163 (Bump frontend compatible updates, no spec number): merge commit `c677e5c`.
+- PR #164 (Bump backend compatible updates, no spec number): merge commit `dba0309`.
+- PR #165 (spec 118): merge commit `13d61ad`.
+- PR #166 (spec 119): merge commit `f966f15`.
+- PR #167 (spec 120): merge commit `423f0ec`.
