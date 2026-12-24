@@ -44,18 +44,26 @@ _STOP = (
 
 # Small household vocabulary shared by the three languages, for matching only.
 _GROUPS = (
-    "payer paye paiement régler pay paid payment owe due pagar pago cost coût coûte coûter cuesta "
-    "costar prix price precio total montant amount importe",
+    (
+        "payer paye paiement régler pay paid payment owe due pagar pago cost coût coûte coûter cuesta "
+        "costar prix price precio total montant amount importe"
+    ),
     "total montant amount importe somme sum ttc",
     "facture invoice bill factura",
     "bail lease location locatif loyer rent rental tenancy alquiler arrendamiento",
-    "appartement logement habitation maison home house flat apartment vivienda piso casa bail lease "
-    "location",
-    "préavis notice congé preaviso résiliation résilier terminate termination cancel cancellation "
-    "rescindir rescisión",
+    (
+        "appartement logement habitation maison home house flat apartment vivienda piso casa bail lease "
+        "location"
+    ),
+    (
+        "préavis notice congé preaviso résiliation résilier terminate termination cancel cancellation "
+        "rescindir rescisión"
+    ),
     "quitter congé résilier résiliation leave terminate termination cancel dejar préavis notice",
-    "échéance expire expiration expiry expires expirer vence vencimiento caducidad limite deadline "
-    "due fin end validité valid",
+    (
+        "échéance expire expiration expiry expires expirer vence vencimiento caducidad limite deadline "
+        "due fin end validité valid"
+    ),
     "électricité electricity electricidad électrique electric luz kwh",
     "eau water agua",
     "gaz gas",
