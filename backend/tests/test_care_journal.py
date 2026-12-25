@@ -524,7 +524,9 @@ def test_a_decision_for_a_candidate_that_no_longer_applies_is_stale(world):
     assert stale.json()["items"][0]["candidate"] is None
 
 
-def test_the_server_asks_again_for_a_time_near_an_entry_even_after_the_client_moved_the_entry(world):
+def test_the_server_asks_again_for_a_time_near_an_entry_even_after_the_client_moved_the_entry(
+    world,
+):
     # The review screen drops its duplicate question when the time is edited, so the server is the check that remains.
     original = first_feeding(world)
     b = world.actor("parent-b")

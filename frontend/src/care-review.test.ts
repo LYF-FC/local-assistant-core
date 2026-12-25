@@ -51,7 +51,7 @@ it("a left-out item is never ready, and a clear typed item needs no question", (
   expect(ready({ ...typed, left: true })).toBe(false);
 });
 
-const duplicate = { id: "22222222-2222-4222-8222-222222222222", revision: 1, type: "diaper", values: { kind: "wet" }, occurrence: { precision: "exact", at: AT }, entered_by: "33333333-3333-4333-8333-333333333333", voided: false };
+const duplicate = { id: "22222222-2222-4222-8222-222222222222", journal_id: J, revision: 1, type: "diaper", values: { kind: "wet" }, occurrence: { precision: "exact", at: AT, on: null, source: "explicit" }, note: null, entered_at: AT, updated_at: AT, actor: null, contributors: [], voided: false, void_reason: null };
 
 it("moving the date or time drops a duplicate question that no longer applies", () => {
   const item = toItem(parse({ type: "diaper", status: "clear", occurrence: { precision: "exact", at: AT }, question: null, values: { kind: "wet" }, possible_duplicate: duplicate }));
