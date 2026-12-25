@@ -7,7 +7,13 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from app.config import settings
-from app.local_answer_transport import DEFAULT_DEADLINE, answer_trial, invoice_trial, strict_json
+from app.local_answer_transport import (
+    DEFAULT_DEADLINE,
+    MAX_INPUT,
+    answer_trial,
+    invoice_trial,
+    strict_json,
+)
 
 _slots = BoundedSemaphore(1)
 
@@ -61,6 +67,11 @@ def select_invoice_lines(question, sources):
     return _select(invoice_configuration(), "invoice", question, "en", sources)
 
 
+def label(item):
+    document = item.get("document")
+    return str(document.get("title") or "") if isinstance(document, dict) else ""
+
+
 def _select(profile, task, question, language, sources):
     """Both profiles share one slot: at most one local transport per API process, never queued."""
     outcome = {"status": "unavailable", "invoked": False, "selection": None}
@@ -71,7 +82,11 @@ def _select(profile, task, question, language, sources):
         return outcome
     try:
         references = [
-            {key: item[key] for key in ("source", "start_line", "end_line", "text")}
+            {
+                **{key: item[key] for key in ("source", "start_line", "end_line", "text")},
+                # Only an answer names the document each part comes from (its title, as data).
+                **({"document": label(item)} if task == "answers" else {}),
+            }
             for item in sources
         ]
         body = json.dumps(
@@ -88,7 +103,7 @@ def _select(profile, task, question, language, sources):
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode()
-        if len(body) > 16384:
+        if len(body) > MAX_INPUT:
             return outcome
         # Fixed interpreter/module; question and evidence travel only on stdin.
         with subprocess.Popen(  # nosec B603
