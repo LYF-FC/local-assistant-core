@@ -16,17 +16,27 @@
 set -euo pipefail
 umask 077
 
-# Exit codes: 1 unexpected, 2 configuration/lookup, 3 migration revision mismatch, 4 verification, 5 another run active.
+# Exit codes: 1 unexpected, 2 configuration/lookup, 3 migration revision mismatch, 4 verification, 5 another run active,
+# 6 copy to the NAS folder failed (the local backup is kept), 7 the success observation could not be written,
+# 8 pruning old copies failed (the new backup is complete).
 OUT=${BACKUP_OUTPUT_DIR:-}
 RECIPIENTS=${BACKUP_AGE_RECIPIENT_FILE:-}
 PROJECT=${BACKUP_COMPOSE_PROJECT:-}
 FILE_PATHS=${BACKUP_FILE_PATHS:-}
 APP_REPO=${BACKUP_APP_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)}
+KEEP=${BACKUP_KEEP_COPIES:-14}
+NAS=${BACKUP_NAS_FOLDER:-}
+CADDY_CA=${BACKUP_CADDY_CA_FILE:-}
 
 STATE=""
 STAGE=""
 LOCK=""
 CHILD=""
+PG=""
+DB_USER=""
+DB_NAME=""
+OBS_DONE=""
+NAS_STAGE=""
 STARTED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 NAME="butler-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 
@@ -42,6 +52,19 @@ print(json.dumps({"time_utc": e["F_TIME"], "started_utc": e["F_STARTED"], "exit_
                   "reason": e["F_REASON"], "live_revision": e["F_LIVE"] or None, "deployed_head": e["F_EXPECTED"] or None},
                  sort_keys=True))' >>"$STATE/failures.jsonl" 2>/dev/null || true
   : >"$STATE/recorded.$$"
+  # A failed run is also an observation row, so the operations view can see it. Best effort: the database may be the
+  # very thing that failed. Never after the success row (OBS_DONE) and never before the database is known.
+  if [[ -z "$OBS_DONE" && -n "$PG" && -n "$DB_USER" && -n "$DB_NAME" ]]; then
+    record_observation failed || log "warning: could not write the failed run to recovery_observations"
+  fi
+}
+
+# One append-only row through the job's own connection (the database owner inside the postgres container). Only the
+# closed category goes in: no path, key, time or text. The database sets the time.
+record_observation() { # succeeded|failed
+  [[ "$1" == succeeded || "$1" == failed ]] || return 1
+  docker exec "$PG" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -q -At \
+    -c "INSERT INTO public.recovery_observations (id, kind, outcome) VALUES (gen_random_uuid(), 'backup_recorded', '$1')" >/dev/null 2>&1
 }
 
 fail() { # code message [live] [expected]
@@ -57,6 +80,7 @@ cleanup() {
   trap - EXIT
   if [[ -n "$CHILD" ]]; then kill "$CHILD" 2>/dev/null || true; fi
   if [[ -n "$STAGE" && -d "$STAGE" ]]; then rm -rf "$STAGE"; fi
+  if [[ -n "$NAS_STAGE" && -d "$NAS_STAGE" ]]; then rm -rf "$NAS_STAGE" 2>/dev/null || true; fi
   if [[ -n "$LOCK" && -d "$LOCK" ]]; then rm -rf "$LOCK"; fi
   # fail() may have run in a command-substitution subshell; its marker file tells us the failure is on record.
   if [[ "$status" != 0 && -n "$STATE" && ! -e "$STATE/recorded.$$" ]]; then
@@ -92,6 +116,18 @@ sha256_of() {
 }
 size_of() { wc -c <"$1" | tr -d ' '; }
 
+# A finished backup folder is sound when manifest.json, the dump and SHA256SUMS exist and every listed file hashes as listed.
+folder_verified() { # dir
+  local dir=$1 hash name seen=0
+  [[ -d "$dir" && ! -L "$dir" && -f "$dir/SHA256SUMS" && -f "$dir/manifest.json" && -f "$dir/db.dump.age" ]] || return 1
+  while read -r hash name; do
+    [[ -n "$hash" && -n "$name" && "$name" != */* && -f "$dir/$name" ]] || return 1
+    [[ "$(sha256_of "$dir/$name")" == "$hash" ]] || return 1
+    seen=$((seen + 1))
+  done <"$dir/SHA256SUMS"
+  [[ "$seen" -ge 2 ]]
+}
+
 # ---- configuration (before anything is created) -----------------------------------------------------------------
 [[ -n "$OUT" ]] || { log "FAILED: BACKUP_OUTPUT_DIR is required"; exit 2; }
 [[ "$OUT" == /* ]] || { log "FAILED: BACKUP_OUTPUT_DIR must be an absolute path"; exit 2; }
@@ -101,6 +137,15 @@ if grep -q 'AGE-SECRET-KEY' "$RECIPIENTS"; then
   exit 2
 fi
 grep -q '^age1' "$RECIPIENTS" || { log "FAILED: the recipient file holds no age1 public recipient"; exit 2; }
+[[ "$KEEP" =~ ^[0-9]+$ && "$KEEP" -ge 1 ]] || { log "FAILED: BACKUP_KEEP_COPIES must be a whole number of at least 1"; exit 2; }
+if [[ -n "$CADDY_CA" ]]; then
+  [[ "$CADDY_CA" == /* && -f "$CADDY_CA" ]] || { log "FAILED: BACKUP_CADDY_CA_FILE must be the absolute path of an existing file"; exit 2; }
+  if grep -q 'PRIVATE KEY' "$CADDY_CA"; then
+    log "FAILED: BACKUP_CADDY_CA_FILE holds a private key; give only the public certificate"
+    exit 2
+  fi
+  grep -q 'BEGIN CERTIFICATE' "$CADDY_CA" || { log "FAILED: BACKUP_CADDY_CA_FILE holds no PEM certificate"; exit 2; }
+fi
 for tool in docker age python3 tar; do
   command -v "$tool" >/dev/null 2>&1 || { log "FAILED: required tool not found: $tool"; exit 2; }
 done
@@ -119,8 +164,27 @@ $FILE_PATHS
 EOF
 fi
 
+CA_INCLUDED=false
+if [[ -n "$CADDY_CA" ]]; then
+  FILES+=("$CADDY_CA")
+  RELATIVE+=("${CADDY_CA#/}")
+  CA_INCLUDED=true
+fi
+
 mkdir -p "$OUT"
 chmod 700 "$OUT"
+if [[ -n "$NAS" ]]; then
+  # The NAS folder must already exist: a share that is not mounted must fail, never be created on the local disk.
+  [[ "$NAS" == /* && -d "$NAS" && -w "$NAS" ]] || { log "FAILED: BACKUP_NAS_FOLDER must be an existing, writable, absolute folder (it is not created)"; exit 2; }
+  NAS_REAL=$(cd "$NAS" && pwd -P)
+  OUT_REAL=$(cd "$OUT" && pwd -P)
+  case "$NAS_REAL/" in
+    "$OUT_REAL"/*) log "FAILED: BACKUP_NAS_FOLDER must not be the output folder or inside it"; exit 2 ;;
+  esac
+  case "$OUT_REAL/" in
+    "$NAS_REAL"/*) log "FAILED: BACKUP_OUTPUT_DIR must not be inside BACKUP_NAS_FOLDER"; exit 2 ;;
+  esac
+fi
 STATE="$OUT/.state"
 mkdir -p "$STATE/staging"
 
@@ -170,12 +234,11 @@ PG=$(find_container postgres "$PROJECT") || exit $?
 if [[ -z "$PROJECT" ]]; then
   PROJECT=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$PG")
 fi
+DB_USER=$(docker exec "$PG" printenv POSTGRES_USER) || DB_USER=""
+DB_NAME=$(docker exec "$PG" printenv POSTGRES_DB) || DB_NAME=""
+[[ -n "$DB_USER" && -n "$DB_NAME" ]] || fail 2 "could not read the database name and user from the postgres container"
 API=$(find_container api "$PROJECT") || exit $?
 log "stack: project '$PROJECT'"
-
-DB_USER=$(docker exec "$PG" printenv POSTGRES_USER)
-DB_NAME=$(docker exec "$PG" printenv POSTGRES_DB)
-[[ -n "$DB_USER" && -n "$DB_NAME" ]] || fail 2 "could not read the database name and user from the postgres container"
 
 # ---- the revision gate: live database against the deployed application's own head ------------------------------
 live_revision() {
@@ -219,6 +282,9 @@ if ((${#FILES[@]} > 0)); then
   runw "$WORK/files.tar" "$WORK/files.list" tar -tf - || fail 4 "the file archive is not readable"
   TAR_ENTRIES=$(grep -c . "$WORK/files.list" || true)
   [[ "$TAR_ENTRIES" -gt 0 ]] || fail 4 "the file archive is empty"
+  if [[ "$CA_INCLUDED" == true ]]; then
+    grep -Fxq -- "${CADDY_CA#/}" "$WORK/files.list" || fail 4 "the Caddy CA file is not in the file archive listing"
+  fi
 fi
 
 # ---- encrypt (public recipients only), then remove every plaintext ---------------------------------------------
@@ -243,7 +309,7 @@ else
 fi
 M_CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ) M_STARTED=$STARTED_UTC M_NAME=$NAME M_COMMIT=$COMMIT M_DIRTY=$DIRTY \
   M_IMAGE=$IMAGE M_PROJECT=$PROJECT M_DB=$DB_NAME M_REV=$LIVE M_HEAD=$HEADS M_LIST=$LIST_ENTRIES M_TAR_ENTRIES=$TAR_ENTRIES \
-  M_DUMP_SHA=$DUMP_SHA M_DUMP_SIZE=$DUMP_SIZE M_TAR_SHA=$TAR_SHA M_TAR_SIZE=$TAR_SIZE M_PATHS=${#FILES[@]} \
+  M_DUMP_SHA=$DUMP_SHA M_DUMP_SIZE=$DUMP_SIZE M_TAR_SHA=$TAR_SHA M_TAR_SIZE=$TAR_SIZE M_PATHS=${#FILES[@]} M_CA=$CA_INCLUDED \
   python3 -I -c 'import json, os
 e = os.environ
 files = [{"name": "db.dump.age", "kind": "database_dump", "bytes": int(e["M_DUMP_SIZE"]), "sha256": e["M_DUMP_SHA"],
@@ -260,6 +326,7 @@ manifest = {
     "database": {"name": e["M_DB"], "migration_live": e["M_REV"], "migration_deployed_head": e["M_HEAD"], "match": e["M_REV"] == e["M_HEAD"]},
     "compose_project": e["M_PROJECT"],
     "configured_file_paths": int(e["M_PATHS"]),
+    "caddy_ca_included": e["M_CA"] == "true",
     "files": files,
 }
 print(json.dumps(manifest, indent=2, sort_keys=True))' >"$STAGE/manifest.json" || fail 4 "could not write the manifest"
@@ -270,8 +337,58 @@ print(json.dumps(manifest, indent=2, sort_keys=True))' >"$STAGE/manifest.json" |
   done
 ) >"$STAGE/SHA256SUMS" || true
 
-# ---- the rename is the last step ---------------------------------------------------------------------------------
+# ---- the rename is the last step of making the backup -----------------------------------------------------------
 mv "$STAGE" "$OUT/$NAME"
 STAGE=""
 log "backup complete: $NAME"
+
+# ---- optional copy to the NAS folder (copy only: this script never deletes a finished backup there) -----------------
+copy_to_nas() {
+  local tmp="$NAS/.incoming-$NAME" dest="$NAS/$NAME" stale f
+  [[ ! -e "$dest" ]] || return 1
+  for stale in "$NAS"/.incoming-butler-backup-*; do # leftovers of a killed earlier run of this job; the share may refuse
+    if [[ -d "$stale" ]]; then rm -rf "$stale" 2>/dev/null || true; fi
+  done
+  NAS_STAGE=$tmp
+  mkdir -m 700 "$tmp" || return 1
+  for f in "$OUT/$NAME"/*; do
+    runw - - cp -p "$f" "$tmp/" || return 1
+  done
+  folder_verified "$tmp" || return 1 # the copy is read back and hashed, not assumed
+  mv "$tmp" "$dest" || return 1
+  NAS_STAGE=""
+}
+if [[ -n "$NAS" ]]; then
+  log "copying to the NAS folder"
+  copy_to_nas || fail 6 "the copy to the NAS folder failed or did not verify; the local backup $NAME is kept"
+  log "NAS copy verified: $NAME"
+else
+  log "no NAS folder configured (BACKUP_NAS_FOLDER is empty): local copy only"
+fi
+
+# ---- the observation: counted only after the local folder (and the NAS copy, if configured) are complete -----------
+OBS_DONE=1 # whatever happens now, never write a 'failed' row for a run that already made a good backup
+record_observation succeeded || fail 7 "the backup is complete but the recovery_observations row could not be written"
+
+# ---- retention: only after a fully successful run, never the newest verified copy ---------------------------------
+prune_local() {
+  local names=() n verified="" i=0 removed=0
+  while IFS= read -r n; do
+    if [[ -d "$OUT/$n" && ! -L "$OUT/$n" ]]; then names+=("$n"); fi
+  done < <(ls -1 "$OUT" | grep -E '^butler-backup-[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort -r || true)
+  for n in "${names[@]}"; do
+    if folder_verified "$OUT/$n"; then verified=$n; break; fi
+  done
+  [[ -n "$verified" ]] || { log "no verified copy found: nothing was pruned"; return 1; }
+  for n in "${names[@]}"; do
+    i=$((i + 1))
+    if ((i > KEEP)) && [[ "$n" != "$verified" ]]; then
+      rm -rf -- "${OUT:?}/$n"
+      removed=$((removed + 1))
+    fi
+  done
+  log "retention: keeping the newest $KEEP, pruned $removed; newest verified copy is $verified"
+}
+prune_local || fail 8 "pruning old copies failed; the new backup $NAME is complete"
+
 printf '%s\n' "$OUT/$NAME"

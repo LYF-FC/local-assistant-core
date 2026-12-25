@@ -33,6 +33,13 @@ export BACKUP_OUTPUT_DIR="$T/out"
 export BACKUP_AGE_RECIPIENT_FILE="$T/recipients.txt"
 export BACKUP_COMPOSE_PROJECT=butler-ci
 export BACKUP_FILE_PATHS="$T/settings.env"
+# WPC-3: a synthetic stand-in for the public Caddy CA file, and a folder standing in for the NAS share.
+printf -- '-----BEGIN CERTIFICATE-----\nU1lOVEhFVElD\n-----END CERTIFICATE-----\n' >"$T/family-ca.crt"
+mkdir "$T/nas"
+export BACKUP_CADDY_CA_FILE="$T/family-ca.crt"
+export BACKUP_NAS_FOLDER="$T/nas"
+obs() { psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = '$1'"; }
+[[ "$(obs succeeded)" == 0 && "$(obs failed)" == 0 ]] # the rows are append-only: this disposable stack is the only place they may be made
 
 # 1. A real backup of the real stack.
 FINAL=$(bash scripts/backup/nightly.sh)
@@ -45,6 +52,12 @@ assert m["database"]["migration_live"] == live == m["database"]["migration_deplo
 for f in m["files"]:
     assert hashlib.sha256(open(final + "/" + f["name"], "rb").read()).hexdigest() == f["sha256"], f["name"]
 PY
+
+# 1b. WPC-3: the job wrote one succeeded row through its own connection, the NAS copy matches, the CA file is archived.
+[[ "$(obs succeeded)" == 1 && "$(obs failed)" == 0 ]]
+[[ "$(psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = 'succeeded' and recorded_at >= now() - interval '48 hours'")" == 1 ]]
+diff -r "$FINAL" "$T/nas/$(basename "$FINAL")"
+age -d -i "$T/identity.txt" "$FINAL/files.tar.age" | tar -tf - | grep -Fxq -- "${T#/}/family-ca.crt"
 
 # 2. The encrypted dump decrypts with the synthetic key and restores into a scratch database of the same server.
 age -d -i "$T/identity.txt" -o "$T/plain.dump" "$FINAL/db.dump.age"
@@ -62,4 +75,6 @@ restore_revision
 grep -q '0000_synthetic_mismatch' "$T/mismatch.err"
 [[ "$(find "$T/out" -maxdepth 1 -name 'butler-backup-*' | wc -l)" == "$BEFORE" ]]
 grep -q '"exit_code": 3' "$T/out/.state/failures.jsonl"
+# WPC-3: the failed run is also a (failed) observation row, and it did not add a succeeded one.
+[[ "$(obs failed)" == 1 && "$(obs succeeded)" == 1 ]]
 echo 'Nightly backup stack test verified'

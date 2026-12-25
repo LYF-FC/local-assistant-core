@@ -1,4 +1,4 @@
-# Tasks: spec 125 (written after the first code draft, see convergence.md; boxes reflect the built state)
+# Tasks: spec 125 (written after the code drafts, see convergence.md; boxes reflect the built state)
 
 WPC-1 core port
 - [x] T1 Container lookup by compose label; exactly one postgres and one api; project from the label when not given.
@@ -20,4 +20,12 @@ Tests and wiring
 - [x] T13 Short section in `docs/BACKUP_RESTORE.md`.
 - [x] T14 `convergence.md`.
 
-Not in this slice (later cards): retention, `recovery_observations`, NAS folder, Caddy CA, launchd template and install script, retiring the old job, restore drill.
+WPC-3 retention, observations, NAS folder, CA file
+- [x] T15 `BACKUP_KEEP_COPIES` (default 14, whole number of at least 1) and `prune_local`: exact name pattern, real directories only, newest first, newest verified copy never removed, nothing removed when none verifies (exit 8), only after the success row.
+- [x] T16 `record_observation` through `docker exec psql` as the owner: `succeeded` after local folder and NAS copy, exit 7 if it cannot be written (backup kept, no pruning).
+- [x] T17 `failed` row from `record_failure` for every failure once the database is known; no row after the success row; none for configuration or lookup refusals.
+- [x] T18 `BACKUP_NAS_FOLDER` (empty by default): existing writable absolute folder, not nested with the output folder; copy to hidden `.incoming-`, hash, rename; never deletes finished folders there; exit 6 on failure with the local copy kept.
+- [x] T19 `BACKUP_CADDY_CA_FILE`: public certificate only, added to the encrypted archive, checked in the listing, flagged in the manifest.
+- [x] T20 Script-level tests (sections 10 to 13) and real-stack additions; `docs/BACKUP_RESTORE.md` and `convergence.md` updated.
+
+Not in this slice (later cards): launchd template and install script, retiring the old job, restore drill. Not done anywhere: any real NAS path, real key, real CA file or family stack.
