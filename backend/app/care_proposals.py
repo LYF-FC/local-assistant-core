@@ -390,12 +390,43 @@ NUMBER_WORDS = {
 _NW = "|".join(sorted(NUMBER_WORDS, key=len, reverse=True))
 _HOUR = r"(?:hours?|heures?|horas?)"
 # "an hour and a half", "2 heures et demie", "hora y media", "une heure et quart": folded text.
+# "an hour and three quarters", "une heure et trois quarts", "una hora y tres cuartos" are exact too.
 WORD_HOURS_PART = re.compile(
     rf"(?<![\w.,:/])(?:(?P<n>\d{{1,2}}|{_NW})\s+)?{_HOUR}(?![a-z])\s+(?:and|et|y)\s+"
-    r"(?:(?P<half>a half|half|demie?|media)|(?P<quarter>a quarter|quart|cuarto))(?![a-z])"
+    r"(?:(?P<half>a half|half|demie?|media)|(?P<three>three quarters|trois quarts|tres cuartos)"
+    r"|(?P<quarter>a quarter|quart|cuarto))(?![a-z])"
 )
 HALF_HOUR = re.compile(r"(?<![\w.,:/])(?:half an hour|half hour|demi[- ]heure|media hora)(?![a-z])")
+# "a quarter of an hour", "three quarters of an hour", "un quart d'heure", "tres cuartos de hora".
+QUARTER_HOUR = re.compile(
+    r"(?<![\w.,:/])(?:(?P<three>three quarters|trois quarts|tres cuartos)"
+    r"|(?:(?:a|one|un|une|una)\s+)?(?:quarter|quart|cuarto))"
+    r"\s+(?:of\s+an?\s+hour|d.?\s?heure|de\s+hora)(?![a-z])"
+)
+# "1h moins le quart", "deux heures moins le quart", "una hora menos cuarto": the hours less 15 minutes.
+LESS_QUARTER = re.compile(
+    rf"(?<![\w.,:/])(?P<n>\d{{1,2}}|{_NW})\s*(?:h|{_HOUR})(?![a-z])\s+(?:moins|menos)\s+"
+    r"(?:le\s+|un\s+)?(?:quart|cuarto)(?![a-z])"
+)
 WORD_HOURS = re.compile(rf"(?<![\w.,:/])(?P<n>{_NW})\s+{_HOUR}(?![a-z])")
+# A quantity word beside a duration means the duration is not what it looks like (D1): the text is
+# never read as a round number, it is asked. "of" and "and" count: "an hour of", "an hour and ten".
+_TENS = (
+    "eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
+    "|forty|fifty|sixty|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante"
+    "|soixante|once|doce|trece|catorce|dieciseis|veinte|treinta|cuarenta|cincuenta|sesenta"
+)
+QUANTITY_BEFORE = re.compile(
+    r"(?<![a-z])(?:of|and|et|y|or|ou|o|to|almost|nearly|about|around|under|over|casi|environ"
+    r"|presque|less(?:\s+than)?|more(?:\s+than)?|menos(?:\s+de)?|mas(?:\s+de)?"
+    r"|moins(?:\s+de|\s+d.?)?|plus(?:\s+de|\s+d.?)?|a\s+(?:bit|little))\s*$|[\d-]\s*$"
+)
+QUANTITY_AFTER = re.compile(
+    r"^\s*(?:of|and|et|y|or|ou|o|to|less|more|plus|minus|moins|menos|mas|quarters?|quarts?"
+    rf"|cuartos?|half|demie?|media|{_TENS}|two|three|four|five|six|seven|eight|nine|ten|deux|trois"
+    r"|quatre|cinq|sept|huit|neuf|dix|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?![a-z])"
+    r"|^\s*[\d-]"
+)
 ML = re.compile(r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*ml\b", re.IGNORECASE)
 MEDICINE_AMOUNT = re.compile(
     r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*(?P<u>ml|mg|g|drops?|gouttes?|gotas?)\b",
@@ -568,6 +599,8 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             return False
         if occurrence["precision"] == "date_only":
             return date.fromisoformat(occurrence["on"]) > today
+        if "at" not in occurrence:  # "today" alone: exact with no instant means now
+            return False
         at = datetime.fromisoformat(occurrence["at"])
         return (at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
 
@@ -636,17 +669,39 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
     return occurrence, None, blanked, []
 
 
+def quantity_beside(folded: str, span: tuple[int, int]) -> bool:
+    """True when a quantity word or number sits directly beside the duration words (D1)."""
+    return (
+        QUANTITY_BEFORE.search(folded[: span[0]]) is not None
+        or QUANTITY_AFTER.search(folded[span[1] :]) is not None
+    )
+
+
 def worded_duration(folded: str) -> tuple[int, tuple[int, int]] | None:
-    """Read "an hour and a half", "hora y media", "half an hour", "two hours" (folded text)."""
-    if (m := WORD_HOURS_PART.search(folded)) is not None:
-        raw = m["n"]
-        hours = 1 if raw is None else int(raw) if raw.isdigit() else NUMBER_WORDS[raw]
-        return hours * 60 + (30 if m["half"] else 15), m.span()
-    if (m := HALF_HOUR.search(folded)) is not None:
-        return 30, m.span()
-    if (m := WORD_HOURS.search(folded)) is not None:
-        return NUMBER_WORDS[m["n"]] * 60, m.span()
-    return None
+    """Read "an hour and a half", "three quarters of an hour", "half an hour", "two hours".
+
+    A match with a quantity word beside it is not read (None): the caller leaves the words in the
+    text so they are shown as not understood, never as a round number.
+    """
+
+    def count(raw: str | None) -> int:
+        return 1 if raw is None else int(raw) if raw.isdigit() else NUMBER_WORDS[raw]
+
+    found: tuple[int, tuple[int, int]] | None = None
+    if (m := LESS_QUARTER.search(folded)) is not None:
+        found = count(m["n"]) * 60 - 15, m.span()
+    elif (m := QUARTER_HOUR.search(folded)) is not None:
+        found = (45 if m["three"] else 15), m.span()
+    elif (m := WORD_HOURS_PART.search(folded)) is not None:
+        extra = 30 if m["half"] else 45 if m["three"] else 15
+        found = count(m["n"]) * 60 + extra, m.span()
+    elif (m := HALF_HOUR.search(folded)) is not None:
+        found = 30, m.span()
+    elif (m := WORD_HOURS.search(folded)) is not None:
+        found = NUMBER_WORDS[m["n"]] * 60, m.span()
+    if found is None or quantity_beside(folded, found[1]):
+        return None
+    return found
 
 
 def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
@@ -690,6 +745,8 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
         else:
             for pattern in SLEEP_DURATION:
                 if (m := pattern.search(folded)) is not None:
+                    if quantity_beside(folded, m.span()):
+                        break
                     groups = m.groupdict()
                     hours = int(groups.get("h") or 0)
                     minutes = int(groups.get("m") or groups.get("m3") or 0)
@@ -883,19 +940,33 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 and bool({"medicine", "feeding"} & set(matches))
             )
         )
-        base = {"ref": f"p{index}", "source_text": fragment[:500], "note": None, "followups": []}
+        base = {
+            "ref": f"p{index}",
+            "source_text": fragment[:500],
+            "note": None,
+            "followups": [],
+            "when_question": None,
+        }
         if negated or len(matches) != 1:
             options = type_options(matches, negated)
+            # The time is read here too (D2): a clear time is carried to whatever type is chosen; a
+            # time that needs a question, or was not understood, is asked in its own question and
+            # the item is not ready until that is answered.
+            work = fragment if len(folded) == len(fragment) else folded
+            occurrence, when_q, blanked, unclear_time = read_when(work, now, zone, None)
+            hint_words, _ = unclear_parts("observation", blanked)
+            when_question = ask_question(when_q, occurrence, [*unclear_time, *hint_words], [], None)
             if len(fragment) > 500:
                 options = [o for o in options if o != "observation"]
             proposals.append(
                 {
                     **base,
                     "type": None,
-                    "occurrence": {"precision": "exact"},
+                    "occurrence": occurrence,
                     "values": {},
                     "status": "needs_decision",
                     "question": question_for_types(options),
+                    "when_question": when_question,
                 }
             )
             continue

@@ -177,3 +177,29 @@ Behaviour a reviewer should know:
 - "Ago" with number words (`hace una hora`) is shown as not understood, not read.
 
 Open: the vocabulary is a small list (Q2); the owner has not answered how much more wording to cover. No migration, grant or schema change; nothing here needs owner approval beyond the existing open questions.
+
+## Silent wrong duration and lost time in the journal reader (task 3.22, defects D1 and D2)
+
+Source: A1Claude's probe of 2a2b67a (now = Thursday 24 December 2026, 15:30 Europe/Paris). Starting commit 2a2b67a. Spec item 26 describes the behaviour.
+
+| Defect | Reproduced | Result |
+|---|---|---|
+| D1: `three quarters of an hour`, `a quarter of an hour`, `an hour and three quarters`, `one hour forty`, `dormi une heure quarante`, `1h moins le quart`, `less than an hour`, `almost an hour` all read as 60 minutes and clear | Yes: 52 of the 60 tests then in the new file failed at 2a2b67a (the 8 that passed are plain durations that must stay clear) | Quarter forms (EN, FR, ES) are read exactly (15, 45, 105, or the hours less a quarter); every other duration with a quantity word or number beside it is not read and is shown as "Not understood" |
+| D2: with a type question, `occurrence` was a bare "now" and the time was never read, so `on a oublié le doliprane hier soir` and `didn't give the ibuprofen yesterday at 9am` became "now" once a type was chosen | Yes (same file) | A clear time is carried in `occurrence`; a time that needs a question or was not understood goes in the new `when_question`, and the review item is not ready until it is answered |
+| Found on the way: `wet diaper today` (also `hoy`, `aujourd'hui`) raised `KeyError` in `read_when`, so the draft route would have failed | Yes, at 2a2b67a with the proposer alone | Fixed; `today` alone means now |
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_proposals_duration_time.py` (new), `tests/test_care_proposals.py`, `tests/test_care_journal.py` and `tests/test_care_types.py` together, 344 passed before the last test was added to the new file (unit level for the proposer; SQLite route tests for the draft route, unchanged). `ruff check` and `ruff format` on `backend/app` and `backend/tests`. `make frontend` (`npm ci`, vitest, `tsc -b`, vite build): 56 test files, 1506 tests passed, including `src/care-review.test.ts` (item state: the carried time survives the type choice, the item is not ready while the time question is open, answering by button or by typing a time closes it, parsing of `when_question`). Results of `make check` are in the handoff.
+- Frontend failing-first: the vitest file was written before `care-review.ts` existed, but I could not run it until the code existed, so a red run of the frontend test was not observed; the backend tests were observed failing.
+- Not run: PostgreSQL and browser tests. No browser test was added or changed, so `scripts/test-containers.sh` is unchanged; the review screen's new time question is covered only by the pure state tests, not by rendering it in a browser. A1Claude's probe script was not re-run; the sentences in the brief are covered by the new tests, together with sentences of my own.
+
+Behaviour a reviewer should know:
+
+- The guard is wide on purpose: any `of`, `and`, `or`, `to`, `less`, `more`, `almost`, `about`, number or number word directly beside a duration makes it ask. `slept two hours of sleep` and `slept an hour and ten minutes` ask though a person reads them. `an hour and ten minutes` and `one hour forty` could be read exactly; they are not (open for the owner).
+- A type question now also asks about unclear time words, so `forgot the vitamin D yesterday evening` shows two questions (type and time). Over-asking was preferred to a silent "now".
+- A time question that does not fit the type finally chosen (an appointment after `monday`, or "Yesterday at that time" for an appointment) is still shown; the parent corrects it with the date and time boxes, which also count as answering.
+- Typing a date or time in the two boxes closes an open time question, even if the typed value is the one that was proposed.
+- `CarePanel.tsx` lost its local `Item`, `toItem` and `ready`; they live in `care-review.ts` with the same logic plus `whenOpen`.
+
+Open: the vocabulary and the guard are small deterministic lists (Q2); the owner has not answered which wordings must be read exactly rather than asked. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.

@@ -1,0 +1,59 @@
+import { expect, it } from "vitest";
+import { parseProposals } from "./care-api";
+import type { Proposal } from "./care-api";
+import { answerWhen, chooseType, editWhen, ready, toItem } from "./care-review";
+
+const J = "11111111-1111-4111-8111-111111111111";
+const AT = "2026-12-21T08:00:00Z";
+const typeQuestion = { kind: "choose_type", prompt: "What should this be saved as?", options: ["observation", "medicine", "feeding"] };
+const whenQuestion = { kind: "choose_occurrence", prompt: "Not understood: “soir”. When did this happen?", options: [{ label: "Now (entry time)", occurrence: { precision: "exact" } }, { label: "Time unknown", occurrence: { precision: "unknown" } }] };
+const base = { ref: "p1", source_text: "synthetic forgotten dose", type: null, values: {}, note: null, status: "needs_decision", followups: [], possible_duplicate: null };
+const parse = (change: Record<string, unknown>): Proposal => parseProposals({ journal_id: J, proposals: [{ ...base, ...change }] }, J)[0];
+
+it("keeps a clearly read time when the type is chosen, and is ready at once", () => {
+  const item = toItem(parse({ occurrence: { precision: "exact", at: AT }, question: typeQuestion, when_question: null }));
+  expect(ready(item)).toBe(false);
+  const chosen = { ...item, ...chooseType(item, "medicine") };
+  expect(chosen.occurrence).toEqual({ precision: "exact", at: AT });
+  expect(chosen.type).toBe("medicine");
+  expect(ready(chosen)).toBe(true);
+});
+
+it("is not ready after the type is chosen while the time question is unanswered", () => {
+  const item = toItem(parse({ occurrence: { precision: "date_only", on: "2026-12-21" }, question: typeQuestion, when_question: whenQuestion }));
+  const chosen = { ...item, ...chooseType(item, "observation") };
+  expect(chosen.resolved).toBe(true);
+  expect(ready(chosen)).toBe(false);
+  const answered = { ...chosen, ...answerWhen(chosen, { precision: "unknown" }) };
+  expect(answered.occurrence).toEqual({ precision: "unknown" });
+  expect(ready(answered)).toBe(true);
+});
+
+it("answering the time before the type still waits for the type", () => {
+  const item = toItem(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }));
+  const answered = { ...item, ...answerWhen(item, { precision: "exact" }) };
+  expect(ready(answered)).toBe(false);
+  expect(ready({ ...answered, ...chooseType(answered, "medicine") })).toBe(true);
+});
+
+it("treats a time typed by hand as the answer", () => {
+  const item = toItem(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }));
+  const chosen = { ...item, ...chooseType(item, "medicine") };
+  expect(ready(chosen)).toBe(false);
+  const edited = { ...chosen, ...editWhen({ precision: "exact", at: AT }) };
+  expect(edited.occurrence).toEqual({ precision: "exact", at: AT });
+  expect(ready(edited)).toBe(true);
+});
+
+it("a left-out item is never ready, and a clear typed item needs no question", () => {
+  const typed = toItem(parse({ type: "diaper", status: "clear", occurrence: { precision: "exact" }, question: null, values: { kind: "wet" } }));
+  expect(ready(typed)).toBe(true);
+  expect(ready({ ...typed, left: true })).toBe(false);
+});
+
+it("accepts a proposal without a time question and rejects a malformed one", () => {
+  expect(parse({ occurrence: { precision: "exact" }, question: typeQuestion }).when_question).toBeNull();
+  expect(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }).when_question?.kind).toBe("choose_occurrence");
+  expect(() => parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: typeQuestion })).toThrow("Invalid journal");
+  expect(() => parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: { kind: "choose_occurrence", prompt: "x", options: [{ label: "y", occurrence: { precision: "never" } }] } })).toThrow("Invalid journal");
+});

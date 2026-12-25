@@ -2,19 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
-import type { ConfirmItem, Conflict, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
+import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
+import { answerWhen, chooseType as typeChoice, editWhen, ready, toItem } from "./care-review";
+import type { Item } from "./care-review";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
-type Item = { proposal: Proposal; type: EntryType | null; occurrence: OccurrenceInput; values: Values; candidate: Entry | null; decision: "same" | "different" | null; resolutions: Record<string, "keep_existing" | "use_incoming">; conflicts: Conflict[]; resolved: boolean; left: boolean; notice: string };
 const title = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
 const person = (entry: Entry) => entry.actor?.display_name ?? "A parent";
 
-function toItem(proposal: Proposal): Item {
-  return { proposal, type: proposal.type, occurrence: proposal.occurrence, values: { ...proposal.values }, candidate: proposal.possible_duplicate, decision: null, resolutions: {}, conflicts: [], resolved: proposal.status === "clear", left: false, notice: "" };
-}
-function ready(item: Item) {
-  return !item.left && item.type !== null && item.resolved && (item.candidate === null || (item.decision !== null && item.conflicts.every(c => item.decision !== "same" || item.resolutions[c.field] !== undefined)));
-}
 function payload(items: Item[]): ConfirmItem[] {
   return items.map(item => {
     const decision: Decision | undefined = item.candidate && item.decision ? { decision: item.decision, candidate_id: item.candidate.id, candidate_revision: item.candidate.revision, ...(item.decision === "same" && Object.keys(item.resolutions).length ? { resolutions: item.resolutions } : {}) } : undefined;
@@ -102,10 +97,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       if (live.current) { setItems(proposals.map(toItem)); attempt.current = null; }
     } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
   }
-  function chooseType(item: Item, option: string) {
-    const type = option as EntryType;
-    update(item.proposal.ref, { type, values: type === "observation" ? { text: item.proposal.source_text.slice(0, 500) } : {}, resolved: true });
-  }
+  function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
   function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
     const values = { ...item.values };
     if (!raw.trim()) delete values[field]; else values[field] = kind === "number" ? Number(raw) : raw.trim();
@@ -203,8 +195,9 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
           <p className="hint">“{item.proposal.source_text}”</p>
           {item.proposal.question?.kind === "choose_type" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option} onClick={() => chooseType(item, option)}>{title(option)}</button>)}</div>}
           {item.proposal.question?.kind === "choose_occurrence" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, { occurrence: option.occurrence, resolved: true })}>{option.label}</button>)}</div>}
+          {item.whenOpen && item.proposal.when_question?.kind === "choose_occurrence" && <div role="group" aria-label={item.proposal.when_question.prompt}><p>{item.proposal.when_question.prompt}</p>{item.proposal.when_question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, answerWhen(item, option.occurrence))}>{option.label}</button>)}</div>}
           {item.resolved && item.proposal.followups.filter(f => item.type === item.proposal.type).map(f => <label key={f.field}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)}><option value="">Skip</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)} />}</label>)}
-          {item.resolved && item.type && <WhenFields occurrence={item.occurrence} timezone={timezone} today={today} onChange={next => update(item.proposal.ref, { occurrence: next })} />}
+          {item.resolved && item.type && <WhenFields occurrence={item.occurrence} timezone={timezone} today={today} onChange={next => update(item.proposal.ref, editWhen(next))} />}
           {item.candidate && (() => { const ask = duplicateQuestion(item, session.user.id, timezone); return <div role="group" aria-label="Possible duplicate"><p>{ask.text}</p>
             <button type="button" aria-pressed={item.decision === "same"} onClick={() => update(item.proposal.ref, { decision: "same" })}>{ask.same}</button>
             <button type="button" aria-pressed={item.decision === "different"} onClick={() => update(item.proposal.ref, { decision: "different", conflicts: [], resolutions: {} })}>{ask.different}</button></div>; })()}

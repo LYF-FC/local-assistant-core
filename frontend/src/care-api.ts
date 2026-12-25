@@ -15,7 +15,7 @@ export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
-export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
+export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -96,6 +96,12 @@ function question(v: unknown): Question | null {
   }
   return invalid();
 }
+// The time question asked beside a type question (D2). It is always a choose_occurrence question or absent.
+function whenQuestion(v: unknown): Question | null {
+  if (v === undefined || v === null) return null;
+  const asked = question(v);
+  return asked !== null && asked.kind === "choose_occurrence" ? asked : invalid();
+}
 function followup(v: unknown): Followup {
   if (!object(v) || !/^[a-z_]{1,24}$/.test(String(v.field)) || !["number", "choice", "text"].includes(v.kind as string) || !text(v.label, 80) || !(v.options === undefined || (Array.isArray(v.options) && v.options.every(o => text(o, 32))))) invalid();
   return { field: v.field as string, kind: v.kind as Followup["kind"], label: v.label, ...(v.options ? { options: v.options as string[] } : {}) };
@@ -105,7 +111,7 @@ export function parseProposals(v: unknown, journal: string): Proposal[] {
   return v.proposals.map(p => {
     if (!object(p) || !/^p\d{1,2}$/.test(String(p.ref)) || !text(p.source_text, 500) || !(p.type === null || entryTypes.includes(p.type as EntryType)) || !["clear", "needs_decision"].includes(p.status as string) || !Array.isArray(p.followups) || p.followups.length > 4) invalid();
     const note = p.note === null ? null : invalid();
-    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
+    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
   });
 }
 const reviewCodes: ReviewCode[] = ["decision_required", "stale_decision", "conflicts_require_review"];
