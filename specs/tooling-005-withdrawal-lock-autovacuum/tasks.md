@@ -1,4 +1,4 @@
-# Tooling 004 — tasks
+# Tooling 005 — tasks
 
 - [x] T1 Read the failing test, `_begin`, the fixtures and helpers for a leaked connection (reading only).
 - [x] T2 R1: `WITHDRAWAL_LOCKED_TABLES`, `quiet_background_maintenance`, call in `storage_case`.

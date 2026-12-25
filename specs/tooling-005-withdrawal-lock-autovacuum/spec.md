@@ -1,4 +1,4 @@
-# Tooling 004 — Source-withdrawal test failed with LockNotAvailable (hosted run 51676672721)
+# Tooling 005 — Source-withdrawal test failed with LockNotAvailable (hosted run 51676672721)
 
 Tooling batch, not a product feature. Source: the slice brief (task t_a977fdf0), released under the owner's standing
 delegation; this text does not treat that as owner acceptance. Based on `main` at `423f0ec`. Synthetic data only.
