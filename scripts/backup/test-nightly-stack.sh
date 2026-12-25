@@ -21,6 +21,7 @@ cleanup() {
   set +e
   restore_revision
   docker exec "$PG" dropdb -U "$DB_USER" --if-exists backup_scratch >/dev/null 2>&1
+  psql_q 'drop table if exists public.drill_synthetic_notes' >/dev/null 2>&1
   rm -rf "$T"
   exit "$status"
 }
@@ -40,6 +41,10 @@ export BACKUP_CADDY_CA_FILE="$T/family-ca.crt"
 export BACKUP_NAS_FOLDER="$T/nas"
 obs() { psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = '$1'"; }
 [[ "$(obs succeeded)" == 0 && "$(obs failed)" == 0 ]] # the rows are append-only: this disposable stack is the only place they may be made
+
+# WPC-5: a small synthetic table for the restore drill to compare (the rest of this stack keeps changing: workers,
+# the success row written after the dump). It is dropped again at exit; this is not a migration.
+psql_q "create table public.drill_synthetic_notes (id integer primary key, body text, noted_at timestamptz); insert into public.drill_synthetic_notes values (1, 'synthetic one', '2026-01-02 03:04:05+00'), (2, null, '2026-02-03 04:05:06.789+00'), (3, 'ünïcode synthetic', null)" >/dev/null
 
 # 1. A real backup of the real stack.
 FINAL=$(bash scripts/backup/nightly.sh)
@@ -65,6 +70,29 @@ docker exec -i "$PG" pg_restore --list <"$T/plain.dump" >/dev/null
 docker exec "$PG" createdb -U "$DB_USER" backup_scratch
 docker exec -i "$PG" pg_restore -U "$DB_USER" -d backup_scratch --no-owner <"$T/plain.dump" >/dev/null 2>&1 || true
 [[ "$(psql_q 'select version_num from alembic_version' backup_scratch)" == "$LIVE" ]]
+
+# 2b. WPC-5: the restore drill restores this backup into its own throwaway server and compares the synthetic table and the
+# migration table with this live stack. Then a change in the live table must make the comparison fail (exit 5).
+export DRILL_COMPARE_PROJECT=butler-ci
+export DRILL_COMPARE_TABLES=public.alembic_version,public.drill_synthetic_notes
+bash scripts/backup/restore-drill.sh --backup "$FINAL" --identity "$T/identity.txt" --report "$T/drill.json"
+python3 -I - "$T/drill.json" "$LIVE" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["result"] == "passed" and r["failed_step"] is None, r
+assert r["comparison"]["status"] == "identical" and r["comparison"]["tables_compared"] == 2, r["comparison"]
+assert r["facts"]["restored_revision"] == sys.argv[2] and r["facts"]["restored_rows_total"] == 4, r["facts"]
+assert r["quarantine"] == "not_done" and all(s["status"] == "ok" for s in r["steps"]), r
+PY
+[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]] # the throwaway server was removed
+psql_q "insert into public.drill_synthetic_notes values (4, 'added after the backup', now())" >/dev/null
+status=0
+bash scripts/backup/restore-drill.sh --backup "$FINAL" --identity "$T/identity.txt" --report "$T/drill-differs.json" 2>/dev/null || status=$?
+[[ "$status" == 5 ]]
+python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["comparison"]["row_count_differs"] == ["public.drill_synthetic_notes"], r["comparison"]' "$T/drill-differs.json"
+psql_q "delete from public.drill_synthetic_notes where id = 4" >/dev/null
+unset DRILL_COMPARE_PROJECT DRILL_COMPARE_TABLES
+[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]]
 
 # 3. A database that is not at the deployed head is a loud failure with nothing new in the output folder.
 BEFORE=$(find "$T/out" -maxdepth 1 -name 'butler-backup-*' | wc -l)
