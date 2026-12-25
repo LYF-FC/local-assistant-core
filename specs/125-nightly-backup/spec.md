@@ -1,14 +1,17 @@
-# Spec 125 (provisional number): nightly encrypted backup script with verification, manifest, retention, observation record and NAS folder
+# Spec 125 (provisional number): nightly encrypted backup script with verification, manifest, retention, observation record, NAS folder, installer and restore drill
 
-**The number 125 is provisional.** 123 and 124 are taken by PRs #170 and #171; 121 and 122 are used by branches not yet merged. Synthetic data only. No schedule is installed, no real key, no family stack, no launchd job, no NAS path is touched. This document claims no gate acceptance and no status change; the master, decision log, register and generated views are updated in the A6 step.
+**The number 125 is provisional.** 123 and 124 are taken by PRs #170 and #171; 121 and 122 are used by branches not yet merged. Synthetic data only. This work installs no schedule: no real key, family stack, launchd job or NAS path was touched, and the installer it adds is run by the owner, not by anyone here. This document claims no gate acceptance and no status change; the master, decision log, register and generated views are updated in the A6 step.
 
-**State: written after the code drafts and their script-level tests, for WPC-1/WPC-2 and again for WPC-3 (see the order deviation in `convergence.md`); it describes the code as built. `convergence.md` says what was built and tested.**
+**State: written after the code drafts and their script-level tests, for WPC-1/WPC-2, again for WPC-3 and again for WPC-4/WPC-5 (see the order deviation in `convergence.md`); it describes the code as built. `convergence.md` says what was built and tested.**
 
 **Folder choice for WPC-3.** The task asked for the next free `specs/<NNN>-nightly-backup/` folder. 125 is already this branch's folder for the same feature (WPC-1 and WPC-2 are committed here), so WPC-3 extends it instead of opening a second folder for one script. If the slice planner wants a separate folder, this is a file move and a renumbering, no code change.
+
+**Folder choice for WPC-4 and WPC-5.** Same reasoning: the brief `t_7a6b888d` again asked for the next free `specs/<NNN>-nightly-backup/` folder; the installer and the drill belong to the same feature as the script they install and test, so they extend folder 125.
 
 ## Source of this contract
 
 - **The slice briefs** are kanban task `t_81510b50` (WPC-1 and WPC-2 of the A2 plan `wpc-a2-plan.md`, 24 December 2026) and `t_929aa9f4` (WPC-3: retention, observation record, NAS folder setting, Caddy CA file). They come from the slice planner and were released by standing delegation; they are not owner decisions. The A1 corrections in the task win over the plan: next free spec folder, running-container lookup instead of a worktree path, no migration, grant or database role (use the existing owner connection), no static allowlist of revisions.
+- **`t_7a6b888d` (WPC-4 and WPC-5)** is a further slice brief of the same kind (not an owner decision). Its A1 correction wins over the plan: the installed job must run from a **fixed installed copy at a recorded commit**, not from `~/Developer/local-assistant-core` or any worktree (agents change those; a deleted worktree broke the current job); it is installed under the **same launchd label** so there is never a second schedule; the owner runs it. The guide covers making the key pair off the Mini, two copies, and one restore to prove it. Synthetic data and disposable stacks only; no migration, grant or role.
 - The plan describes an existing, uncommitted job (`backup.sh` in the family installation folder) that is failing because a deleted worktree path was hard-coded, and whose revision gate is a static list that would fail silently after migration `0056`. **I did not read, run or touch that job or anything in the family folder**; the script here is written from the plan's description only. Whether it matches the old job line for line is unknown.
 
 ## Problem
@@ -66,9 +69,40 @@ The run now continues after step 8 (the rename) with, in order:
 
 **Failed runs.** Any failure after the postgres container and its database are known (revision mismatch, damaged dump, verification, NAS copy, termination by TERM, INT or HUP, an unexpected error) also writes one `outcome = 'failed'` row, best effort (the database may be what failed; a warning is logged if the row cannot be written). A failed run never prunes. After the success row exists, no failed row is written for that run (exit 7 or 8 leave a line in `failures.jsonl` only). Failures before the database is known (configuration, container lookup) and SIGKILL write no row: the operations view's 48-hour staleness is what shows those. The existing view counts only `succeeded` rows towards freshness, so a failed row never makes a backup look fresh.
 
+## Behaviour added by WPC-4: install under the same label, from a fixed copy
+
+Files: `infra/launchd/local.butler.family-alpha-backup.plist.tmpl` (the template) and `scripts/backup/install-launchd.sh` (the installer). Run by the **owner** on the Mac; the repository's tests run it only against a fake `launchctl` and temporary folders.
+
+Settings are the environment variables of `nightly.sh` (`BACKUP_OUTPUT_DIR` and `BACKUP_AGE_RECIPIENT_FILE` required, the rest optional), given when the installer runs and written into the plist's `EnvironmentVariables` (XML-escaped; the installer parses the result back and requires it to equal what was given). Relocation and test knobs: `BACKUP_INSTALL_DIR` (default `~/.local/share/butler-backup`), `BACKUP_LAUNCHD_DIR` (default `~/Library/LaunchAgents`), `BACKUP_INSTALL_LAUNCHCTL`, `BACKUP_INSTALL_JOB_PATH` (the `PATH` the job gets, also searched by the installer for `docker`, `age` and `python3`).
+
+Steps, in order; any refusal exits 2 before anything is written:
+
+1. **Validate, reading no secret.** Absolute paths; the recipient file must hold an `age1...` line and **no** `AGE-SECRET-KEY` or `PRIVATE KEY` (refused without printing it); retention a whole number of at least 1; `docker`, `age` and `python3` found on the job's `PATH`.
+2. **Take the exact committed bytes.** `git show <commit>:scripts/backup/nightly.sh` (default `HEAD`, or `--commit`) into a temporary file; it must be non-empty and parse with `bash -n`. A differing working copy only produces a note. The installer refuses an install folder inside any git repository (the script's default for the manifest's application commit is the git folder above it) and refuses to overwrite an already recorded copy of the same commit whose bytes differ.
+3. **One schedule only.** Any other `*.plist` in the LaunchAgents folder that mentions `nightly.sh`, `butler-backup` or `backup.sh` makes it stop and ask for a manual decision.
+4. **Render** the template (label, script path, log folder, environment, daily at 02:15, no run at load) and validate it with `plistlib` and, when present, `plutil -lint`.
+5. **Write** (unless `--dry-run`): `<install dir>/releases/<full commit>/nightly.sh` (mode 0500), `INSTALLED` beside it (commit, SHA-256, UTC time, source path), the previous plist copied to `previous-plists/`, the new plist through a temporary name and `mv`.
+6. **Replace by label.** `launchctl bootout gui/<uid>/<label>` (whatever is loaded under that label, from any file), then `launchctl bootstrap`. If bootstrap fails the previous plist is put back and the exit is 1. Afterwards `launchctl list` must show exactly one job with the label, otherwise exit 1. `--no-load` stops after the writes and calls no `launchctl`. `--check` is read-only and fails unless the plist's label and script path, the copy's SHA-256 against `INSTALLED`, and exactly one loaded job agree. `--dry-run` writes nothing and calls no `launchctl`.
+
+The installer does not run the backup, does not read a key, and does not touch the old uncommitted `backup.sh`, any database, any container or any file outside the install and LaunchAgents folders. **Retiring the old script is an owner step** after the first verified restore (see the guide in `docs/BACKUP_RESTORE.md`); nothing here moves or deletes it. A later installation from a newer commit adds a new release folder and keeps the older ones.
+
+## Behaviour added by WPC-5: restore drill
+
+`scripts/backup/restore-drill.sh --backup <finished folder> --identity <age identity file> [--report <file>]` restores one finished backup into a throwaway PostgreSQL container and reports. It never uses the live stack unless asked to compare.
+
+Steps (each timed in the report): (1) the manifest's sizes and SHA-256 and `SHA256SUMS` re-verify; (2) a container is started from `DRILL_POSTGRES_IMAGE` (default `postgres:17`) with **`--network none`, no published port, no mount**, and the dump is decrypted **into a pipe** and read by `pg_restore --list` (entries, and `alembic_version` present); (3) the file archive is decrypted into a pipe and listed with `tar -t` (nothing is extracted); (4) the dump is restored with `pg_restore --no-owner --no-acl`; (5) the restored `alembic_version` must equal the manifest's revision; (6) per-table row counts and an `md5` of the sorted row text are taken (tables above `DRILL_HASH_MAX_ROWS` by count only; session settings are pinned so values print identically on both sides); (7) the number of unrevoked rows in `public.auth_sessions` is counted (`unknown` if unreadable). The container is removed with its volumes on every exit path.
+
+Comparison (optional): `DRILL_COMPARE_PROJECT` names a running compose project; its postgres container is found by label and the same inventory is taken there (read only) and compared. `DRILL_COMPARE_TABLES` limits both sides to named `schema.table`s; it is needed for a system in use, because a live database keeps changing (for example the success observation the job writes after its dump). A difference exits 5; the report lists table names only.
+
+Exit codes: 0 passed, 1 unexpected, 2 configuration or tool missing, 3 the files do not verify or the key does not decrypt, 4 the restore failed or restored another revision, 5 the data differs. The JSON report (standard output, or a new mode-0600 `--report` file) holds the time of each step and in total, the backup folder's name, the manifest's creation time and application commit, the revisions, counts, the comparison result and `quarantine: "not_done"`; **no row content, no key, no host path**. `pg_restore` messages are never printed (they can quote data); only their line count is.
+
+The private key is passed only to `age -d -i`. An identity file inside the backup folder, a public-recipient file, or any file without a private key is refused.
+
 ## What this does not do
 
-- No schedule, launchd template or install script (WPC-4); no restore drill (WPC-5).
+- This work installs nothing on any Mac and runs no backup or restore of real data.
+- **The drill does not run the session quarantine** (spec 037, `docs/RESTORED_SESSION_QUARANTINE.md`). That procedure needs the application image, an active technical-admin UUID in the restored data and reviewed batches; automating it could not be built and tested here. The report says `quarantine: not_done` and counts the unrevoked sessions so nobody mistakes the drill database for a recovered system. The plan listed quarantine as part of the drill: that part is **not done** (open question 13).
+- The drill does not restore owners, grants or roles (`--no-owner --no-acl`), does not restore archived files to disk, does not start the application against the restore, and does not record a `restore_recorded` observation (that would write to the live stack).
 - No NAS retention (the weekly/monthly share is the owner's design) and no deletion on the NAS. Whether the real share is one the Mac cannot delete from is not known; the script behaves the same either way.
 - **The Caddy CA's private key is not archived.** `family-ca.crt` is only the public certificate. A restored stack that does not also get Caddy's data volume would issue certificates from a new CA, and devices would have to trust the new one (open question 9).
 - The check that the operations view flips to stale after 48 hours is not repeated here: that is spec 084's view logic, tested there. Here only a row with the right category and a database-set time is written.
@@ -79,7 +113,7 @@ The run now continues after step 8 (the rename) with, in order:
 
 ## Database change
 
-**None.** No migration, no grant, no database role. The observation row is written through the existing owner connection (the job's own connection, not the runtime role, which has `SELECT` only). A dedicated read-only dump role and an `INSERT` grant on `recovery_observations` (plan §4.2) would be migrations and grants, which are the owner's decision; they **await owner approval** and are not part of this slice. Rows in `recovery_observations` are append-only and cannot be deleted by anyone, so a test that writes them runs only in a disposable stack (the stack test here) and never in the shared migrated test database.
+**None** (WPC-4 and WPC-5 add no migration, grant or role either; the drill writes only into its own throwaway container, and the stack test creates and drops one synthetic table in the disposable stack). No migration, no grant, no database role. The observation row is written through the existing owner connection (the job's own connection, not the runtime role, which has `SELECT` only). A dedicated read-only dump role and an `INSERT` grant on `recovery_observations` (plan §4.2) would be migrations and grants, which are the owner's decision; they **await owner approval** and are not part of this slice. Rows in `recovery_observations` are append-only and cannot be deleted by anyone, so a test that writes them runs only in a disposable stack (the stack test here) and never in the shared migrated test database.
 
 ## Open questions (the owner has not answered any of these)
 
@@ -93,7 +127,15 @@ The run now continues after step 8 (the rename) with, in order:
 8. Whether a failed NAS copy should write a `failed` row (built: yes, the run did not meet its contract; the local copy stays) or a `succeeded` row because the local backup is sound.
 9. Whether Caddy's CA private key (in its data volume) belongs in the backup, and what the family expects after a restore: the same CA or a new one.
 10. The real values for `BACKUP_NAS_FOLDER` and `BACKUP_CADDY_CA_FILE` on the family installation; both stay empty until named.
+11. (WPC-4) Where the family installation's git folder is, so that `BACKUP_APP_REPO` can name it (not a worktree, not the install folder). Without it the manifest records the application commit as `unknown`.
+12. (WPC-4) Whether `~/.local/share/butler-backup` is where the owner wants the fixed copy and the logs, and whether the old job's logs (`backup.log`, `backup-errors.log` in the plan) should keep their place. The old folder was not looked at.
+13. (WPC-5) Whether the drill must automate the session quarantine (needs the application image, an operator UUID and the reviewed-batch loop) or whether the documented manual step after a real recovery is enough.
+14. (WPC-5) Whether a successful real drill should write a `restore_recorded` observation into the live stack (needs the owner connection and a decision on who may run it).
+15. (WPC-5) Whether a drill that decrypts real family data on the machine holding the key is acceptable there, and which machine that is. The guide says "where family data may be" and decides nothing.
+16. (WPC-4) Whether a second LaunchAgent file that mentions a backup script should stop the installer (built: yes; conservative, and it may stop on an unrelated file) or only warn.
 
 ## Evidence
+
+WPC-4/WPC-5: `scripts/backup/test-install.sh` (fake `launchctl`, throwaway git repository, every folder redirected) and `scripts/backup/test-restore-drill.sh` (fake `docker`, real `age`) run in `make policy` and in the repository checks job; a real-stack drill (real `pg_restore` from a pipe, the inventory SQL, a deliberate difference giving exit 5) is added to `scripts/backup/test-nightly-stack.sh` and runs only in the containers job. Not run here: that real-stack part, and launchd itself.
 
 Hosted CI (not run here): a script-level test with a fake `docker` and real `age` in the repository checks job; a real-stack test in the containers job with real `pg_dump`, `pg_restore`, `alembic heads`, a scratch restore, real observation rows (also the failed one), a stand-in NAS folder and a synthetic CA certificate, using only the disposable `butler-ci` project and a synthetic key. See `convergence.md` for what ran.
