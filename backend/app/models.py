@@ -1736,3 +1736,145 @@ class OcrJob(Base):
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OidcLink(Base):
+    """An issuer and subject explicitly linked to one existing account by the local operator (spec 122)."""
+
+    __tablename__ = "oidc_links"
+    __table_args__ = (
+        Index(
+            "uq_oidc_link_subject",
+            "issuer",
+            "subject",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+            sqlite_where=text("revoked_at IS NULL"),
+        ),
+        Index(
+            "uq_oidc_link_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+            sqlite_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    issuer: Mapped[str] = mapped_column(String(512), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OidcEnrollment(Base):
+    """A single-use, short-lived request to link one account; it can only become a pending pairing (spec 122)."""
+
+    __tablename__ = "oidc_enrollments"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('open','started','pending','confirmed','cancelled')",
+            name="ck_oidc_enrollment_state",
+        ),
+        CheckConstraint(
+            "(state IN ('pending','confirmed') AND pending_issuer IS NOT NULL AND pending_subject IS NOT NULL AND recorded_at IS NOT NULL) OR (state NOT IN ('pending','confirmed') AND pending_issuer IS NULL AND pending_subject IS NULL AND pending_hint IS NULL AND recorded_at IS NULL) OR state = 'cancelled'",
+            name="ck_oidc_enrollment_pending",
+        ),
+        CheckConstraint("length(code_hash) = 64", name="ck_oidc_enrollment_code"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
+    )
+    environment: Mapped[str] = mapped_column(String(32), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    state: Mapped[str] = mapped_column(String(12), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pending_issuer: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    pending_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    pending_hint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OidcBrowser(Base):
+    """A browser device cookie, pending until the local operator approves it for one account (spec 122)."""
+
+    __tablename__ = "oidc_browsers"
+    __table_args__ = (
+        CheckConstraint("state IN ('pending','approved','revoked')", name="ck_oidc_browser_state"),
+        CheckConstraint(
+            "(state = 'pending' AND user_id IS NULL AND approved_at IS NULL AND revoked_at IS NULL AND label IS NULL AND last_signin_at IS NULL) OR (state = 'approved' AND user_id IS NOT NULL AND approved_at IS NOT NULL AND revoked_at IS NULL AND label IS NOT NULL AND last_signin_at IS NOT NULL AND last_signin_at >= approved_at) OR (state = 'revoked' AND revoked_at IS NOT NULL)",
+            name="ck_oidc_browser_shape",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    cookie_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    pairing_code: Mapped[str] = mapped_column(String(12), nullable=False, unique=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
+    label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The approval time, then the time of each successful sign-in. The browser is valid for 180 days after it.
+    last_signin_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OidcTransaction(Base):
+    """One authorization request. Consumed exactly once; the PKCE verifier is cleared on use (spec 122)."""
+
+    __tablename__ = "oidc_transactions"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('login','enroll')", name="ck_oidc_transaction_purpose"),
+        CheckConstraint(
+            "(purpose = 'login' AND browser_id IS NOT NULL AND enrollment_id IS NULL) OR (purpose = 'enroll' AND enrollment_id IS NOT NULL AND browser_id IS NULL)",
+            name="ck_oidc_transaction_shape",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    state_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    nonce_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    binding_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_verifier: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    purpose: Mapped[str] = mapped_column(String(8), nullable=False)
+    environment: Mapped[str] = mapped_column(String(32), nullable=False)
+    enrollment_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("oidc_enrollments.id"), nullable=True
+    )
+    browser_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("oidc_browsers.id"), nullable=True
+    )
+    # Hash of the session cookie the browser held when it started the sign-in (the Strict cookie is not sent on the
+    # provider's cross-site redirect, so the start is the only moment it can be seen). Revoked on success only.
+    prior_session_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OidcSession(Base):
+    """Labels an ordinary session with the link and browser it came from, so revoking either revokes it."""
+
+    __tablename__ = "oidc_sessions"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("auth_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    link_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("oidc_links.id"), nullable=False, index=True
+    )
+    browser_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("oidc_browsers.id"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

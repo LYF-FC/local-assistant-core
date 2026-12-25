@@ -19,9 +19,11 @@ from app.finance_routes import router as finance_router
 from app.installation_routes import router as installation_router
 from app.invoice_routes import router as invoice_router
 from app.job_routes import router as job_router
+from app.log_redaction import install as install_log_redaction
 from app.memory_routes import router as memory_router
 from app.needs_routes import router as needs_router
 from app.notification_routes import router as notification_router
+from app.oidc_routes import router as oidc_router
 from app.operations_routes import router as operations_router
 from app.policy_routes import router as policy_router
 from app.reminder_routes import router as reminder_router
@@ -37,6 +39,7 @@ def require_identity_foundation() -> None:
 
 
 def create_app() -> FastAPI:
+    install_log_redaction()
     if settings.env in {"staging", "production"}:
         raise RuntimeError(
             "This foundation is development/test only; production gates are incomplete"
@@ -55,6 +58,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(auth_router)
+    application.include_router(oidc_router)
     application.include_router(approval_router)
     application.include_router(job_router)
     application.include_router(memory_router)
@@ -86,7 +90,8 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # A route may set its own policy first (the OIDC form pages need same-origin: see oidc_routes.page).
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return response
 

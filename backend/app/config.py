@@ -76,6 +76,18 @@ class Settings(BaseSettings):
     pdf_socket_directory: Path | None = None
     # Spec 120 (provisional number): isolated background OCR candidate; development and test only.
     ocr_background_enabled: bool = False
+    # Spec 122 (provisional number): OIDC sign-in with locally confirmed links. Off by default; the redirect URI is
+    # the exact callback path on BUTLER_OIDC_REDIRECT_ORIGIN, or on BUTLER_AUTH_ORIGIN while that is blank. The request
+    # guard keeps accepting only BUTLER_AUTH_ORIGIN; this setting never widens what the application accepts.
+    oidc_enabled: bool = False
+    oidc_redirect_origin: str = ""
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_require_pkce: bool = True
+    # A private certificate authority file for the provider back channel. Development and test only: the disposable
+    # browser stack uses it to trust its fake provider. A real provider with a private authority is an owner decision.
+    oidc_ca_file: str = ""
     document_answers_enabled: bool = False
     document_answer_model: str = ""
     document_answer_digest: str = ""
@@ -102,6 +114,43 @@ class Settings(BaseSettings):
         if self.ocr_background_enabled and self.env not in {"development", "test"}:
             raise ValueError("Background OCR is an isolated development or test candidate")
         return self
+
+    @model_validator(mode="after")
+    def oidc_configuration(self):
+        if self.oidc_ca_file and (
+            not self.oidc_enabled
+            or self.env not in {"development", "test"}
+            or not re.fullmatch(r"/[A-Za-z0-9_./-]{1,200}\.(?:pem|crt)", self.oidc_ca_file)
+            or ".." in self.oidc_ca_file
+        ):
+            raise ValueError("An OIDC certificate authority file is a development or test option")
+        if not self.oidc_enabled:
+            return self
+        if self.env not in {"development", "test", "family_alpha"}:
+            raise ValueError("OIDC sign-in is not available in this environment")
+        parsed = urlsplit(self.oidc_issuer)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or self.oidc_issuer != self.oidc_issuer.strip()
+            or len(self.oidc_issuer) > 512
+        ):
+            raise ValueError("OIDC sign-in requires an exact HTTPS issuer")
+        _ = parsed.port
+        client_id = self.oidc_client_id
+        if not re.fullmatch(r"[\x21-\x7e]{1,128}", client_id):
+            raise ValueError("OIDC sign-in requires a client identifier")
+        if not self.oidc_client_secret.get_secret_value():
+            raise ValueError("OIDC sign-in requires a client secret")
+        return self
+
+    @property
+    def oidc_redirect_uri(self) -> str:
+        return (self.oidc_redirect_origin or self.auth_origin) + "/api/v1/auth/oidc/callback"
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
@@ -209,6 +258,11 @@ class Settings(BaseSettings):
     def invoice_runtime_only(cls, value: str) -> str:
         # The exact spec 082 relay address is accepted here and nowhere else.
         return value if value == INVOICE_RELAY_URL else local_runtime_address(value)
+
+    @field_validator("oidc_redirect_origin")
+    @classmethod
+    def valid_oidc_redirect_origin(cls, value: str) -> str:
+        return value and cls.valid_auth_origin(value)
 
     @field_validator("auth_origin")
     @classmethod
