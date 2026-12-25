@@ -211,6 +211,71 @@ check 'a failed bootstrap exits 1' test "$STATUS" = 1
 check 'the previous plist is back in place' test "$(shasum -a 256 "$AGENTS/$LABEL.plist" | cut -d' ' -f1)" = "$PREV_PLIST_SHA"
 rm -f "$LCTL/fail_bootstrap"
 
+# ---- 7b. a file step fails halfway (disk full, permissions) ----------------------------------------------------
+# Shims for cp and mv that fail on request, ahead of the real ones on the installer's own PATH.
+FAILBIN="$T/failbin"
+mkdir -p "$FAILBIN"
+cat >"$FAILBIN/cp" <<'FAKECP'
+#!/bin/sh
+if [ -f "$LCTL/fail_stage_cp" ]; then
+  case "$*" in *.plist.new) echo 'cp: No space left on device' >&2; exit 1 ;; esac
+fi
+exec /bin/cp "$@"
+FAKECP
+cat >"$FAILBIN/mv" <<'FAKEMV'
+#!/bin/sh
+if [ -f "$LCTL/fail_move_new" ]; then
+  case "$1" in *.plist.new) echo 'mv: Permission denied' >&2; exit 1 ;; esac
+fi
+exec /bin/mv "$@"
+FAKEMV
+chmod +x "$FAILBIN/cp" "$FAILBIN/mv"
+fresh_old() { # install the current commit, then commit a change so the next install is a real replacement
+  reset
+  run --
+  OLD_SHA=$(shasum -a 256 "$AGENTS/$LABEL.plist" | cut -d' ' -f1)
+  printf '#!/usr/bin/env bash\necho "stand-in %s"\n' "$RANDOM" >"$REPO/scripts/backup/nightly.sh"
+  git_ commit -q -am next
+  : >"$LCTL/calls" # forget the first install's launchctl calls
+}
+plist_sha() { shasum -a 256 "$AGENTS/$LABEL.plist" | cut -d' ' -f1; }
+
+fresh_old
+touch "$LCTL/fail_stage_cp"
+run PATH="$FAILBIN:$PATH" --
+rm -f "$LCTL/fail_stage_cp"
+check 'staging failure before bootout exits non-zero' test "$STATUS" != 0
+check 'staging failure: the old job is still loaded' test "$(loaded)" = 1
+check 'staging failure: launchctl was never asked to boot anything out' bash -c '! grep -q "^bootout" "$1"' _ "$LCTL/calls"
+check 'staging failure: the old plist is unchanged' test "$(plist_sha)" = "$OLD_SHA"
+check 'staging failure: the message says the old job is still loaded' grep -q 'still loaded' "$T/last.err"
+
+fresh_old
+touch "$LCTL/fail_move_new"
+run PATH="$FAILBIN:$PATH" --
+rm -f "$LCTL/fail_move_new"
+check 'move failure after bootout exits 1' test "$STATUS" = 1
+check 'move failure: the previous plist is back' test "$(plist_sha)" = "$OLD_SHA"
+check 'move failure: the previous job is loaded again' test "$(loaded)" = 1
+check 'move failure: the message says it was loaded again' grep -q 'loaded again' "$T/last.err"
+check 'move failure: no stray staging file' test "$(ls "$AGENTS" | wc -l | tr -d ' ')" = 1
+
+fresh_old
+# the move fails, and the reload of the previous plist fails too
+touch "$LCTL/fail_move_new" "$LCTL/fail_bootstrap"
+run PATH="$FAILBIN:$PATH" --
+rm -f "$LCTL/fail_move_new" "$LCTL/fail_bootstrap"
+check 'move and reload both failing exits 1' test "$STATUS" = 1
+check 'both failing: nothing is loaded' test "$(loaded)" = 0
+check 'both failing: the message says NO NIGHTLY BACKUP IS LOADED' grep -q 'NO NIGHTLY BACKUP IS LOADED' "$T/last.err"
+check 'both failing: the message prints the exact load command' grep -q "launchctl bootstrap .* $AGENTS/$LABEL.plist" "$T/last.err"
+
+fresh_old
+touch "$LCTL/fail_bootstrap"
+run --
+rm -f "$LCTL/fail_bootstrap"
+check 'bootstrap and reload both failing exits 1 and says NO NIGHTLY BACKUP IS LOADED' bash -c 'test "$1" = 1 && grep -q "NO NIGHTLY BACKUP IS LOADED" "$2"' _ "$STATUS" "$T/last.err"
+
 # ---- 8. --no-load and a duplicate job ---------------------------------------------------------------------------
 reset
 run -- --no-load

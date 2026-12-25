@@ -33,7 +33,7 @@ Not in this slice (later cards): launchd template and install script, retiring t
 WPC-4 installer
 - [x] T21 `infra/launchd/local.butler.family-alpha-backup.plist.tmpl`: placeholders only, 02:15 daily, no run at load.
 - [x] T22 `install-launchd.sh`: validation without reading a secret (private-key recipient refused), exact committed bytes at a recorded commit, record file with SHA-256, install folder not inside a repository, no overwrite of a differing recorded copy.
-- [x] T23 Same label: other backup plists stop the install; bootout by label then bootstrap; exactly one loaded job or exit 1; previous plist kept and restored on a failed bootstrap; `--dry-run`, `--no-load`, `--check`.
+- [x] T23 Same label: other backup plists stop the install; bootout by label then bootstrap; exactly one loaded job or exit 1; previous plist kept and restored on a failed bootstrap (see T34); `--dry-run`, `--no-load`, `--check`.
 - [x] T24 `test-install.sh` (fake `launchctl`, throwaway repository) and its wiring in `Makefile` `policy` and the CI `scope` job.
 
 WPC-5 restore drill
@@ -50,3 +50,7 @@ Fix after the first real run (`t_efbf774b`)
 - [x] T31 `test-restore-drill.sh`: fake `docker` models roles and the server log; cases for default roles, a needed role that is missing, `DRILL_ROLES`, refused names, SQLSTATE count (87 checks).
 - [x] T32 Every bare `[[ ]]` check in `scripts/backup/test-*.sh` stops explicitly (10 in `test-nightly-stack.sh`, 1 in each other test).
 - [x] T33 `spec.md`, `plan.md`, this file, `convergence.md` and the guide sentence updated. Not run here: the real-stack test (no Docker); A1Claude reruns it.
+
+Fix: failed install must not leave the old job unloaded silently (`t_e90def5b`)
+- [x] T34 `install-launchd.sh`: stage the new plist and a rollback copy of the previous plist before the bootout; after it, a failed move or bootstrap removes `$PLIST.new` (both with and without a previous plist), restores and reloads the previous plist, and prints a NO NIGHTLY BACKUP IS LOADED banner with the load command when that fails.
+- [x] T35 `test-install.sh` section 7b: `cp`/`mv` shims for a staging failure, a move failure, move plus reload failure, bootstrap plus reload failure; `fresh_old` empties the launchctl call log after the first install.

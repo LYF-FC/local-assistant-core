@@ -220,21 +220,42 @@ if [[ -n "$NO_LOAD" ]]; then
   exit 0
 fi
 
-# Replace by label: whatever is loaded under this label goes first, wherever its plist came from.
-"$LAUNCHCTL" bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
-cp "$WORK/new.plist" "$PLIST.new"
-mv "$PLIST.new" "$PLIST"
-if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST"; then
-  echo 'install: launchctl bootstrap FAILED; restoring the previous plist' >&2
-  if [[ -n "$PREV" ]]; then
-    cp "$PREV" "$PLIST.new"
-    mv "$PLIST.new" "$PLIST"
-    "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || echo 'install: the previous job could not be loaded either' >&2
+# Replace by label. Every file step that can fail (disk full, permissions) happens BEFORE the old job is booted out, so a
+# failure there leaves the old job loaded and untouched. After the bootout, any failure restores and reloads the
+# previous plist; if that fails too, say loudly that no nightly backup is loaded.
+cp "$WORK/new.plist" "$PLIST.new" || { rm -f "$PLIST.new"; die "could not stage the new plist ($PLIST.new); the previous backup job is still loaded and unchanged"; }
+RESTORE=""
+if [[ -n "$PREV" ]]; then
+  RESTORE="$PLIST.restore"
+  cp "$PREV" "$RESTORE" || { rm -f "$PLIST.new"; die "could not stage the previous plist for rollback; the previous backup job is still loaded and unchanged"; }
+fi
+no_job_loaded() {
+  {
+    echo '################################################################################'
+    echo "install: NO NIGHTLY BACKUP IS LOADED. $1"
+    echo "install: load one now with: launchctl bootstrap $DOMAIN $PLIST"
+    echo '################################################################################'
+  } >&2
+}
+rollback() { # $1 = what failed; restores the previous plist and loads it again
+  echo "install: $1; restoring the previous plist" >&2
+  rm -f "$PLIST.new"
+  if [[ -n "$RESTORE" ]]; then
+    if mv "$RESTORE" "$PLIST" && "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST"; then
+      echo 'install: the previous backup job is loaded again' >&2
+    else
+      no_job_loaded 'The previous job could not be restored or loaded either.'
+    fi
   else
     rm -f "$PLIST"
+    no_job_loaded 'There was no previous plist to restore.'
   fi
   exit 1
-fi
+}
+"$LAUNCHCTL" bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+mv "$PLIST.new" "$PLIST" || rollback "moving the new plist into place failed"
+"$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST" || rollback "launchctl bootstrap FAILED"
+rm -f "$RESTORE"
 n=$(loaded_count)
 if [[ "$n" != 1 ]]; then
   echo "install: FAILED: $n loaded jobs with label $LABEL (expected exactly 1)" >&2
