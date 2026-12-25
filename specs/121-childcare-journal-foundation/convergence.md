@@ -203,3 +203,26 @@ Behaviour a reviewer should know:
 - `CarePanel.tsx` lost its local `Item`, `toItem` and `ready`; they live in `care-review.ts` with the same logic plus `whenOpen`.
 
 Open: the vocabulary and the guard are small deterministic lists (Q2); the owner has not answered which wordings must be read exactly rather than asked. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.
+
+## Clock minutes with am/pm, day-parts and the unread sleep length (task 3.23, defect F1)
+
+Source: A4's finding F1, reproduced by A1Claude at 2a2b67a, plus A1Claude's run at 47c1958 for the sleep question. Starting commit 47c1958. Spec item 27 describes the behaviour.
+
+| Defect | Reproduced | Result |
+|---|---|---|
+| F1: `gave paracetamol 5 ml yesterday at 7:30 pm` clear at 07:30; `12:15 am` read as midday | Yes: 121 of the 133 tests in the new file failed at 47c1958 (the 12 passing are controls) | Minutes with am/pm are read in every spelling, 12 am is 00 and 12 pm is 12, an impossible one asks |
+| A day-part beside a clock was left as an unread word | Yes (same file) | Applied when it agrees with the clock, asked when not; `last night` and `la nuit dernière` always ask |
+| An unread sleep length asked `When did this happen?` | Yes (same file) | Asks for the length: "Save without the length" and a `duration_min` follow-up |
+
+Tested at which level:
+
+- Run here, passing: `tests/test_care_proposals_clock.py` (new), `tests/test_care_proposals.py`, `tests/test_care_proposals_duration_time.py` and `tests/test_care_types.py` (unit level for the proposer), and `tests/test_care_journal.py` plus `tests/test_care_provisioning_cli.py` with `--allow-unix-socket` (SQLite route tests, unchanged). `ruff check` and `ruff format` on `backend/app` and `backend/tests`. Results of `make check` are in the handoff.
+- Not run: PostgreSQL and browser tests (no code they cover changed; no browser test was added, so `scripts/test-containers.sh` is unchanged). The review screen was not rendered: the length question reuses the existing question and follow-up display. A1Claude's probe script was not re-run.
+
+Behaviour a reviewer should know:
+
+- The 24 unread-length sentences in `test_care_proposals_duration_time.py` still pass: the prompt still starts with "Not understood"; only the rest of the question changed.
+- A day-part word anywhere in the same fragment as a clock time is applied to it; two different day-parts in one fragment ask.
+- A time such as `7:30 du soir` without am/pm is read as 19:30.
+
+Open: the vocabulary is a small deterministic list (Q2); whether `one hour forty` should be read as 100 minutes is still the owner's decision. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.

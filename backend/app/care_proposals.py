@@ -278,15 +278,36 @@ EAT_VERBS = re.compile(
 )
 CONJUNCTION = re.compile(r"\s+(?:and|et|y|with|avec|con|&)\s+|,", re.IGNORECASE)
 SPLITTERS = re.compile(
-    r"[;!?\n]+|\.(?=\s|$)|\s+(?:then|puis|ensuite|luego|despues|después)\s+", re.IGNORECASE
+    r"[;!?\n]+|(?<!\b[ap]\.m)\.(?=\s|$)|\s+(?:then|puis|ensuite|luego|despues|después)\s+",
+    re.IGNORECASE,
 )
 AND_SPLIT = re.compile(r"\s+(?:and|et|y)\s+", re.IGNORECASE)
 CLOCK = re.compile(
-    r"(?<![\w:])(?P<h1>[01]?\d|2[0-3]):(?P<m1>[0-5]\d)(?!\d)"
-    r"|(?<![\w:])(?P<h2>1[0-2]|0?[1-9])\s*(?P<ampm>am|pm)\b"
+    r"(?:\b(?:at|à|a las|a la|vers)\s+)?(?<![\w:.])(?P<h2>\d{1,2})(?:[:.](?P<m2>\d{2}))?\s*"
+    r"(?P<ampm>[ap]\.?m(?![a-z])\.?)"
+    r"|(?<![\w:])(?P<h1>[01]?\d|2[0-3]):(?P<m1>[0-5]\d)(?!\d)"
     r"|\b(?:at|à|a las|a la|vers)\s+(?P<h3>[01]?\d|2[0-3])\s*[:h]\s*(?P<m3>[0-5]\d)?(?!\d)",
     re.IGNORECASE,
 )
+_PART_WORD = (
+    r"(?P<part>morning|afternoon|evening|night|matin|apres-midi|soir|nuit|tarde|noche|madrugada"
+    r"|(?<=la )manana)(?![a-z])"
+)
+_PART_PREFIX = r"(?:(?:in the|of the|at|in|this|du|de la|de l['’]|del|por la|en la|de|la)\s*)?"
+# "at 7 in the evening": an hour with no minutes is read only when a day-part follows it directly.
+HOUR_BEFORE_PART = re.compile(
+    rf"(?<![\w:.])(?:at|a las?|a|vers)\s+(?P<h>\d{{1,2}})(?=\s+{_PART_PREFIX}\b{_PART_WORD})"
+)
+# Day-parts beside a clock time (folded text). "last night" and "la nuit derniere" are the night
+# before, which a clock on today's date would get wrong, so they are never applied (C1).
+DAY_PART = re.compile(
+    rf"(?P<last>\blast\s+)?{_PART_PREFIX}\b{_PART_WORD}(?P<after>\s+(?:derniere|pasada)\b)?"
+)
+PART_KIND = {
+    **dict.fromkeys(("morning", "matin", "manana", "madrugada"), "am"),
+    **dict.fromkeys(("afternoon", "evening", "apres-midi", "soir", "tarde"), "pm"),
+    **dict.fromkeys(("night", "nuit", "noche"), "night"),
+}
 # Everything below that reads a time works on folded (lower-case, accent-free) text of equal length.
 DAY_WORDS = re.compile(
     r"\b(?P<two>avant[- ]hier|day before yesterday|anteayer|antier)\b"
@@ -337,8 +358,8 @@ _WD = "|".join(WEEKDAYS)
 # A time-like word or number that no rule above understood. It is never ignored (C1).
 TIME_HINT = re.compile(
     r"(?<![\w.,:/])\d{1,2}\s*(?:hours?|hrs?|heures?|horas?|h)(?![a-z])(?:\s*\d{2}(?![\d:]))?"
+    r"|(?<![\w.,:/])\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m(?![a-z])\.?"
     r"|(?<![\w.,:/])\d{1,2}:\d{2}"
-    r"|(?<![\w.,:/])\d{1,2}\s*(?:am|pm)\b"
     r"|(?<![\w.,:/])\d{1,2}/\d{1,2}(?:/\d{2,4})?"
     r"|\b(?:at|a las?|vers|a)\s+\d{1,2}(?![\d.,/])"
     rf"|\b(?:\d{{1,2}}(?:st|nd|rd|th|er)?\s+(?:de\s+)?)?(?:{_MONTHS})\b"
@@ -348,6 +369,14 @@ TIME_HINT = re.compile(
     r"|tarde|noche|yesterday|hier|ayer|today|hoy)\b"
     rf"|\b(?:{_WD})\b"
     r"|\b(?:hours?|heures?|horas?|half|demie?|media)\b"
+)
+# A sleep that names a length nothing could read: the length is asked, not the time.
+DURATION_UNIT = re.compile(
+    r"\b(?:hours?|hrs?|heures?|horas?|minutes?|mins?|minutos?|mn|half|demie?|media|quarters?"
+    r"|quarts?|cuartos?)\b|\d\s*h\b"
+)
+DURATION_HINT = re.compile(
+    r"\b(?:hours?|heures?|horas?|half|demie?|media)\b|\dh\b|\d\s*(?:hours?|hrs?|h)\b"
 )
 LEFTOVER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*")
 UNITLESS_TEMPERATURE = re.compile(
@@ -521,6 +550,20 @@ def read_dates(fw: str, today: date) -> tuple[list[tuple[date, bool]], tuple[int
     return [(d, written is not None) for d in found], (m.span() if found else None)
 
 
+def hour_for_part(hour: int, part: str, explicit_ampm: bool) -> int | None:
+    """The 24-hour hour once a day-part is applied, or None when the two do not fit (asked)."""
+    if explicit_ampm:  # already 0..23 from am/pm: the day-part may only agree
+        agrees = {"am": 1 <= hour <= 11, "pm": 12 <= hour <= 23, "night": hour >= 18 or hour <= 5}
+        return hour if agrees[part] else None
+    if part == "am":
+        return hour if hour <= 11 else None
+    if part == "pm":
+        return hour + 12 if 1 <= hour <= 11 else hour if hour >= 12 else None
+    if hour >= 18:
+        return hour
+    return hour + 12 if 6 <= hour <= 11 else None
+
+
 NOW_OR_NO_TIME = [("Now (entry time)", {"precision": "exact"}), ("Time unknown", NO_TIME)]
 
 
@@ -538,15 +581,35 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         texts.append(work[span[0] : span[1]].strip())
         blank[span[0] : span[1]] = " " * (span[1] - span[0])
 
-    clock = None
+    clock, explicit_ampm, spans = None, False, []
     if (match := CLOCK.search(work)) is not None:
-        if match["h1"] is not None:
-            clock = (int(match["h1"]), int(match["m1"]))
-        elif match["h2"] is not None:
-            clock = (int(match["h2"]) % 12 + (12 if match["ampm"].lower() == "pm" else 0), 0)
+        if match["ampm"] is not None:
+            hour, minute = int(match["h2"]), int(match["m2"] or 0)
+            # 19:30 am, 0:30 pm, 7:75 pm cannot be read: nothing is eaten, so it is shown as unclear.
+            if 1 <= hour <= 12 and minute <= 59:
+                pm = match["ampm"][0].lower() == "p"
+                clock, spans = (hour % 12 + (12 if pm else 0), minute), [match.span()]
+                explicit_ampm = True
+        elif match["h1"] is not None:
+            clock, spans = (int(match["h1"]), int(match["m1"])), [match.span()]
         else:
-            clock = (int(match["h3"]), int(match["m3"] or 0))
-        eat(match.span())
+            clock, spans = (int(match["h3"]), int(match["m3"] or 0)), [match.span()]
+    elif (match := HOUR_BEFORE_PART.search(fw)) is not None and int(match["h"]) <= 23:
+        clock, spans = (int(match["h"]), 0), [match.span()]
+    if clock is not None:
+        parts = list(DAY_PART.finditer(fw))
+        if parts:
+            kinds = {PART_KIND[m["part"]] for m in parts}
+            hour24 = None
+            if len(kinds) == 1 and not any(m["last"] or m["after"] for m in parts):
+                hour24 = hour_for_part(clock[0], kinds.pop(), explicit_ampm)
+            if hour24 is None:
+                clock, spans = None, []  # asked: the clock and the day-part words stay as unclear
+            else:
+                clock = (hour24, clock[1])
+                spans += [m.span() for m in parts]
+    for span in spans:
+        eat(span)
     offsets = []
     for match in DAY_WORDS.finditer(fw):
         offsets.append(2 if match["two"] else 1 if match["one"] else 0)
@@ -902,6 +965,7 @@ def ask_question(
     unclear_time: list[str],
     unclear: list[str],
     sentence: str | None,
+    keep_label: str | None = None,
 ) -> dict | None:
     """Fold every doubt about one fragment into a single inline question the parent can answer."""
     if question is None and not (unclear_time or unclear or sentence):
@@ -921,7 +985,7 @@ def ask_question(
     else:
         if not sentence:
             parts.append("Check it before saving.")
-        label = "Yes, keep it" if sentence else "Save as shown"
+        label = keep_label or ("Yes, keep it" if sentence else "Save as shown")
         options = [{"label": label, "occurrence": occurrence}]
     return {"kind": "choose_occurrence", "prompt": " ".join(parts)[:200], "options": options}
 
@@ -988,8 +1052,31 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
         if entry_type == "temperature" and "value" not in values:
             sentence, extra_followups, leftover = unit_check(leftover, values)
         hint_words, numbers = unclear_parts(entry_type, leftover)
+        keep_label, length_followups = None, []
+        if entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
+            # The length was written but not read: ask for the length, never for the time.
+            length = [w for w in hint_words if DURATION_HINT.search(fold(w))]
+            words = [*length, *numbers][:4]
+            if words:
+                hint_words = [w for w in hint_words if w not in length]
+                numbers = []
+                shown_words = ", ".join(shown(w) for w in words)
+                length_sentence = f"Not understood: {shown_words}. Enter the sleep length after, or"
+                if sentence is None and not (unclear_time or hint_words):
+                    sentence = f"{length_sentence} save without it."
+                    keep_label = "Save without the length"
+                else:
+                    sentence = f"{length_sentence} leave it out."
+                    keep_label = None
+                length_followups = [
+                    {
+                        "field": "duration_min",
+                        "kind": "number",
+                        "label": "How long, in minutes? (optional)",
+                    }
+                ]
         question = ask_question(
-            question, occurrence, [*unclear_time, *hint_words], numbers, sentence
+            question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
         )
         proposals.append(
             {
@@ -1001,7 +1088,11 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 else {},
                 "status": "needs_decision" if question else "clear",
                 "question": question,
-                "followups": [*followups_for(entry_type, values), *extra_followups],
+                "followups": [
+                    *followups_for(entry_type, values),
+                    *extra_followups,
+                    *length_followups,
+                ],
             }
         )
     if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):
