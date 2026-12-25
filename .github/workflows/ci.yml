@@ -38,6 +38,8 @@ jobs:
       - run: python3 scripts/test_mvp01_owner.py && python3 -B scripts/test_mvp01_isolated_preflight.py
       # Local co-developer harness and host readiness: stand-ins and a loopback stub only; no model, container or download.
       - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py && python3 -B scripts/test_recording.py
+      # Nightly backup script (spec 125): fake docker on PATH, real age; synthetic keys and data only.
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends age && bash scripts/backup/test-nightly.sh && bash scripts/backup/test-install.sh && bash scripts/backup/test-restore-drill.sh
       - id: scope
         env:
           BUTLER_CI_EVENT: ${{ github.event_name }}
@@ -137,7 +139,7 @@ jobs:
           BUTLER_RECORDING_LANE: mocked-local
         run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts original-filing.spec.ts recording-selftest.spec.ts
         working-directory: frontend
-      - run: sudo apt-get install -y libnss3-tools
+      - run: sudo apt-get install -y libnss3-tools age
       - run: bash scripts/test-containers.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

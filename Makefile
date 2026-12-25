@@ -15,4 +15,7 @@ policy:
 	python3 -B scripts/test_mvp01_isolated_preflight.py
 	python3 -B scripts/cobrain/test_cobrain.py
 	python3 -B scripts/readiness/test_readiness.py
+	bash scripts/backup/test-nightly.sh
+	bash scripts/backup/test-install.sh
+	bash scripts/backup/test-restore-drill.sh
 	python3 -B scripts/test_recording.py

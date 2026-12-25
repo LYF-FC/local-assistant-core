@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template for the one nightly backup LaunchAgent (spec 125). Rendered by scripts/backup/install-launchd.sh, never
+     edited by hand. The label is the SAME as the job it replaces, so launchd never holds two schedules. The program
+     is a fixed copy of scripts/backup/nightly.sh at a recorded commit, not a checkout or worktree. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>@LABEL@</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@SCRIPT@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+@ENVIRONMENT@
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>2</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>@LOG_DIR@/backup.log</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG_DIR@/backup-errors.log</string>
+</dict>
+</plist>
