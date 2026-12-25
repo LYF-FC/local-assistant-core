@@ -44,3 +44,9 @@ WPC-5 restore drill
 - [x] T29 `convergence.md` updated.
 
 Not done in WPC-4/WPC-5: running the installer on a real Mac or any real launchd; the session quarantine inside the drill; a `restore_recorded` observation; a restore of a real backup with a real key; the real-data drill from the NAS copy (owner-gated); retiring the old `backup.sh` (owner step).
+
+Fix after the first real run (`t_efbf774b`)
+- [x] T30 `restore-drill.sh`: create the `DRILL_ROLES` stand-in roles (NOLOGIN, no password) in the throwaway server after `createdb`; validate the names; report restore failures as counts per SQLSTATE plus missing role names, never server text.
+- [x] T31 `test-restore-drill.sh`: fake `docker` models roles and the server log; cases for default roles, a needed role that is missing, `DRILL_ROLES`, refused names, SQLSTATE count (87 checks).
+- [x] T32 Every bare `[[ ]]` check in `scripts/backup/test-*.sh` stops explicitly (10 in `test-nightly-stack.sh`, 1 in each other test).
+- [x] T33 `spec.md`, `plan.md`, this file, `convergence.md` and the guide sentence updated. Not run here: the real-stack test (no Docker); A1Claude reruns it.

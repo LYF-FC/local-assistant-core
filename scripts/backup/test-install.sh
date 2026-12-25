@@ -229,4 +229,4 @@ check 'the installer names no family folder and no checkout path' bash -c '! gre
 check 'the template hardcodes no label and no script path' test "$(grep -c -e '<string>local' -e '/nightly.sh</string>' "$ROOT/infra/launchd/$LABEL.plist.tmpl")" = 0
 
 echo "passed: $PASS, failed: $FAILED"
-[[ "$FAILED" == 0 ]]
+[[ "$FAILED" == 0 ]] || exit 1

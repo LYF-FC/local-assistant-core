@@ -32,7 +32,7 @@ Read through by the author after the code: spec.md, plan.md and tasks.md name th
 
 **Ran here, passed (WPC-4 and WPC-5), through `make policy` on macOS (system bash, real `age`, real `git`, real `shasum`, `plistlib`)**
 - `scripts/backup/test-install.sh`: `passed: 74, failed: 0`. It runs the installer from a throwaway git repository with a fake `launchctl`, fake `docker` and `age` on the job's PATH, and every folder in a temporary directory. This is script-level evidence of the installer's logic only; the real `launchctl`, the real LaunchAgents folder and the real family folder were not touched or read.
-- `scripts/backup/test-restore-drill.sh`: `passed: 71, failed: 0` with a fake `docker` and real `age`. It shows the drill's logic (verification before anything starts, decryption into pipes with the exact bytes arriving at `pg_restore`, isolation flags, removal, exit codes, comparison, no server text or key in output). It does not show that a real `pg_restore` accepts a real dump from a pipe.
+- `scripts/backup/test-restore-drill.sh`: `passed: 71, failed: 0` (87 after the fix below) with a fake `docker` and real `age`. It shows the drill's logic (verification before anything starts, decryption into pipes with the exact bytes arriving at `pg_restore`, isolation flags, removal, exit codes, comparison, no server text or key in output). It does not show that a real `pg_restore` accepts a real dump from a pipe.
 - `make policy` in full, including the 107-check `test-nightly.sh`, which still passes (`nightly.sh` was not changed).
 
 **Written, not run here (no Docker, PostgreSQL client or Linux here)**
@@ -55,3 +55,11 @@ Read through by the author after the code: spec.md, plan.md and tasks.md name th
 - Owner actions before anything is proven: create the key pair off the Mini (two copies), run the installer, run the job once, run the drill on a real backup (best from the NAS copy), then retire the old script. None was done or simulated on real data.
 - The quarantine step of the plan's drill is not implemented (spec open question 13).
 - Status records are updated in the A6 step.
+
+## Fix after the first real run (`t_efbf774b`)
+
+**Implemented:** the restore drill creates empty NOLOGIN stand-in roles (`DRILL_ROLES`, default `butler,butler_runtime`) in the throwaway server right after `createdb`, so `pg_restore` can restore the 15 `TO butler` policies that made every real backup fail with exit 4. Other restore errors still fail with exit 4 and print only a count per SQLSTATE and plain-identifier names of missing roles. Every bare `[[ ]]` check in `scripts/backup/test-*.sh` now stops explicitly (bash 3.2). Details in `spec.md` ("Fix after the first real run"), `plan.md` and `tasks.md` T30 to T33.
+
+**Tested:** `make policy` on macOS (system bash 3.2, real `age`, fake `docker`): `test-restore-drill.sh` `passed: 87, failed: 0`, `test-nightly.sh` 107 and `test-install.sh` 74 passed (the final `[[ ]]` change in those two was covered by this run). The new fake-`docker` cases cover the missing-role path, but the fake models what a real server does only as far as I wrote it: whether a real server logs `ERROR:  42704:` lines under `log_error_verbosity=verbose`, whether `pg_restore` then succeeds with the stand-in roles, and whether the real-stack test now passes is **not run here** (no Docker). A1Claude reruns `scripts/backup/test-nightly-stack.sh` through the containers job. `make check` as a whole was started once: `ruff` passed, but the backend pytest run stopped with failures in `tests/test_calendar_fetch.py` and tests that build a recovery set (`tests/recovery_set_support.py`, `internal_error`); I did not touch those areas and did not investigate, so I cannot say whether they fail on the base commit. The frontend step and the PostgreSQL and browser tests were not run.
+
+**Remains:** open question 17 in `spec.md` (stand-in roles acceptable; are those the only roles). The owner role name is not in the manifest; it is set by `DRILL_ROLES` when it differs. Status records are updated in the A6 step.

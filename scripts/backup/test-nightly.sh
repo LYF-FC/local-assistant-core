@@ -432,4 +432,4 @@ check "script parses under bash -n" bash -n "$SCRIPT"
 check "stack test parses under bash -n" bash -n "$ROOT/scripts/backup/test-nightly-stack.sh"
 
 echo "passed: $PASS, failed: $FAILED"
-[[ "$FAILED" == 0 ]]
+[[ "$FAILED" == 0 ]] || exit 1

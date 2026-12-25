@@ -26,6 +26,8 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+# bash 3.2 (macOS) does not stop on a failed bare [[ ... ]] under set -e, so every such check ends in || check_failed.
+check_failed() { echo "check failed at line ${BASH_LINENO[0]}" >&2; exit 1; }
 
 age-keygen -o "$T/identity.txt" 2>/dev/null
 age-keygen -y "$T/identity.txt" >"$T/recipients.txt"
@@ -40,7 +42,7 @@ mkdir "$T/nas"
 export BACKUP_CADDY_CA_FILE="$T/family-ca.crt"
 export BACKUP_NAS_FOLDER="$T/nas"
 obs() { psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = '$1'"; }
-[[ "$(obs succeeded)" == 0 && "$(obs failed)" == 0 ]] # the rows are append-only: this disposable stack is the only place they may be made
+[[ "$(obs succeeded)" == 0 && "$(obs failed)" == 0 ]] || check_failed # the rows are append-only: this disposable stack is the only place they may be made
 
 # WPC-5: a small synthetic table for the restore drill to compare (the rest of this stack keeps changing: workers,
 # the success row written after the dump). It is dropped again at exit; this is not a migration.
@@ -48,7 +50,7 @@ psql_q "create table public.drill_synthetic_notes (id integer primary key, body 
 
 # 1. A real backup of the real stack.
 FINAL=$(bash scripts/backup/nightly.sh)
-[[ -f "$FINAL/manifest.json" && -f "$FINAL/db.dump.age" && -f "$FINAL/files.tar.age" ]]
+[[ -f "$FINAL/manifest.json" && -f "$FINAL/db.dump.age" && -f "$FINAL/files.tar.age" ]] || check_failed
 python3 -I - "$FINAL" "$LIVE" <<'PY'
 import hashlib, json, sys
 final, live = sys.argv[1:3]
@@ -59,8 +61,8 @@ for f in m["files"]:
 PY
 
 # 1b. WPC-3: the job wrote one succeeded row through its own connection, the NAS copy matches, the CA file is archived.
-[[ "$(obs succeeded)" == 1 && "$(obs failed)" == 0 ]]
-[[ "$(psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = 'succeeded' and recorded_at >= now() - interval '48 hours'")" == 1 ]]
+[[ "$(obs succeeded)" == 1 && "$(obs failed)" == 0 ]] || check_failed
+[[ "$(psql_q "select count(*) from public.recovery_observations where kind = 'backup_recorded' and outcome = 'succeeded' and recorded_at >= now() - interval '48 hours'")" == 1 ]] || check_failed
 diff -r "$FINAL" "$T/nas/$(basename "$FINAL")"
 age -d -i "$T/identity.txt" "$FINAL/files.tar.age" | tar -tf - | grep -Fxq -- "${T#/}/family-ca.crt"
 
@@ -69,7 +71,7 @@ age -d -i "$T/identity.txt" -o "$T/plain.dump" "$FINAL/db.dump.age"
 docker exec -i "$PG" pg_restore --list <"$T/plain.dump" >/dev/null
 docker exec "$PG" createdb -U "$DB_USER" backup_scratch
 docker exec -i "$PG" pg_restore -U "$DB_USER" -d backup_scratch --no-owner <"$T/plain.dump" >/dev/null 2>&1 || true
-[[ "$(psql_q 'select version_num from alembic_version' backup_scratch)" == "$LIVE" ]]
+[[ "$(psql_q 'select version_num from alembic_version' backup_scratch)" == "$LIVE" ]] || check_failed
 
 # 2b. WPC-5: the restore drill restores this backup into its own throwaway server and compares the synthetic table and the
 # migration table with this live stack. Then a change in the live table must make the comparison fail (exit 5).
@@ -84,15 +86,15 @@ assert r["comparison"]["status"] == "identical" and r["comparison"]["tables_comp
 assert r["facts"]["restored_revision"] == sys.argv[2] and r["facts"]["restored_rows_total"] == 4, r["facts"]
 assert r["quarantine"] == "not_done" and all(s["status"] == "ok" for s in r["steps"]), r
 PY
-[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]] # the throwaway server was removed
+[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]] || check_failed # the throwaway server was removed
 psql_q "insert into public.drill_synthetic_notes values (4, 'added after the backup', now())" >/dev/null
 status=0
 bash scripts/backup/restore-drill.sh --backup "$FINAL" --identity "$T/identity.txt" --report "$T/drill-differs.json" 2>/dev/null || status=$?
-[[ "$status" == 5 ]]
+[[ "$status" == 5 ]] || check_failed
 python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["comparison"]["row_count_differs"] == ["public.drill_synthetic_notes"], r["comparison"]' "$T/drill-differs.json"
 psql_q "delete from public.drill_synthetic_notes where id = 4" >/dev/null
 unset DRILL_COMPARE_PROJECT DRILL_COMPARE_TABLES
-[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]]
+[[ -z "$(docker ps -aq --filter label=butler.restore-drill=1)" ]] || check_failed
 
 # 3. A database that is not at the deployed head is a loud failure with nothing new in the output folder.
 BEFORE=$(find "$T/out" -maxdepth 1 -name 'butler-backup-*' | wc -l)
@@ -101,8 +103,8 @@ sleep 1
 if bash scripts/backup/nightly.sh >/dev/null 2>"$T/mismatch.err"; then echo 'mismatch was not refused' >&2; exit 1; fi
 restore_revision
 grep -q '0000_synthetic_mismatch' "$T/mismatch.err"
-[[ "$(find "$T/out" -maxdepth 1 -name 'butler-backup-*' | wc -l)" == "$BEFORE" ]]
+[[ "$(find "$T/out" -maxdepth 1 -name 'butler-backup-*' | wc -l)" == "$BEFORE" ]] || check_failed
 grep -q '"exit_code": 3' "$T/out/.state/failures.jsonl"
 # WPC-3: the failed run is also a (failed) observation row, and it did not add a succeeded one.
-[[ "$(obs failed)" == 1 && "$(obs succeeded)" == 1 ]]
+[[ "$(obs failed)" == 1 && "$(obs succeeded)" == 1 ]] || check_failed
 echo 'Nightly backup stack test verified'

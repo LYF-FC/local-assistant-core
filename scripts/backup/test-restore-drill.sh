@@ -30,6 +30,7 @@ case "$1" in
     echo c-drill-id
     ;;
   rm) : >"$FAKE/removed" ;;
+  logs) cat "$FAKE/server.log" 2>/dev/null || true ;;
   ps)
     service="" project=""
     for a in "$@"; do
@@ -54,7 +55,19 @@ case "$1" in
           [[ "$input" == PGDMP* ]] || { echo 'pg_restore: error: unsupported version in file header' >&2; exit 1; }
           printf ';\n; Archive\n1; 1259 1 TABLE public alembic_version butler\n2; 1259 2 TABLE public notes butler\n'
         else
-          [[ ! -f "$FAKE/restore_fail" ]] || { echo 'pg_restore: error: duplicate key (secret-row-value)' >&2; exit 1; }
+          if [[ -f "$FAKE/restore_fail" ]]; then
+            echo 'pg_restore: error: could not execute query: ERROR:  duplicate key (secret-row-value)' >&2
+            echo 'ERROR:  23505: duplicate key (secret-row-value)' >"$FAKE/server.log"
+            exit 1
+          fi
+          # A dump whose policies are TO <role>: the real server refuses them when the role does not exist.
+          if [[ -f "$FAKE/needs_role" ]] && ! grep -qx "$(cat "$FAKE/needs_role")" "$FAKE/roles" 2>/dev/null; then
+            for _ in 1 2 3; do
+              echo "pg_restore: error: could not execute query: ERROR:  role \"$(cat "$FAKE/needs_role")\" does not exist" >&2
+              echo "ERROR:  42704: role \"$(cat "$FAKE/needs_role")\" does not exist" >>"$FAKE/server.log"
+            done
+            exit 1
+          fi
           printf '%s' "$input" >"$FAKE/restored.dump"
         fi
         ;;
@@ -66,6 +79,7 @@ case "$1" in
         done
         printf '%s\n----\n' "$sql" >>"$FAKE/sql.log"
         case "$sql" in
+          "create role "*" nologin") printf '%s\n' "$sql" | sed 's/^create role "\(.*\)" nologin$/\1/' >>"$FAKE/roles" ;;
           *"from alembic_version"*) cat "$FAKE/restored_rev" ;;
           *auth_sessions*) [[ ! -f "$FAKE/no_sessions" ]] || exit 1; echo 3 ;;
           *pg_tables*) if [[ "$target" == c-src ]]; then cat "$FAKE/inventory_source.tsv"; else cat "$FAKE/inventory_restored.tsv"; fi ;;
@@ -214,6 +228,32 @@ check 'a failing pg_restore exits 4' test "$STATUS" = 4
 check 'the server messages (which can quote data) are not printed' bash -c '! grep -q secret-row-value "$1" "$2"' _ "$T/err.txt" "$T/out.json"
 check 'the failing restore is in the report' test "$(jq_ 'd["failed_step"]')" = restore
 check 'the container is removed after the failed restore' test -f "$FAKE/removed"
+check 'the failure names the error count per SQLSTATE' grep -q 'SQLSTATE: 23505 x1' "$T/err.txt"
+
+# ---- 3b. roles the dump's policies refer to (real Butler dumps hold "CREATE POLICY ... TO butler") ---------------------
+reset
+drill -- --backup "$T/backups/good" --identity "$T/identity.txt"
+check 'the default stand-in roles are created before the restore' test "$(tr '\n' ' ' <"$FAKE/roles")" = 'butler butler_runtime '
+check 'they are created without login and without a password' bash -c 'grep -c "nologin" "$1" | grep -qx 2 && ! grep -qi -e password -e superuser -e createdb -e " login" "$1"' _ "$FAKE/sql.log"
+check 'roles are created in the throwaway server only' bash -c '! grep -q "create role" "$1" || ! grep -q "c-src" "$1"' _ "$FAKE/calls"
+
+reset
+echo butler >"$FAKE/needs_role"
+drill -- --backup "$T/backups/good" --identity "$T/identity.txt"
+check 'a dump that needs the default role restores' test "$STATUS" = 0
+
+reset
+echo other_owner >"$FAKE/needs_role"
+drill -- --backup "$T/backups/good" --identity "$T/identity.txt"
+check 'a dump that needs a role nobody created fails (exit 4)' test "$STATUS" = 4
+check 'the missing role is named' grep -q 'missing role(s): other_owner' "$T/err.txt"
+check 'the errors are counted per SQLSTATE' grep -q 'SQLSTATE: 42704 x3' "$T/err.txt"
+check 'the failure is not ignored: the report fails at the restore step' test "$(jq_ '(d["result"], d["failed_step"])')" = "('failed', 'restore')"
+
+reset
+echo other_owner >"$FAKE/needs_role"
+drill DRILL_ROLES=butler,other_owner -- --backup "$T/backups/good" --identity "$T/identity.txt"
+check 'naming that role in DRILL_ROLES makes the same dump restore' test "$STATUS" = 0
 
 reset
 echo 0001_another_revision >"$FAKE/restored_rev"
@@ -281,6 +321,9 @@ refuses 'report file that exists' -- --backup "$T/backups/good" --identity "$T/i
 refuses 'a table name that is not schema.table' DRILL_COMPARE_PROJECT=livestack "DRILL_COMPARE_TABLES=notes;drop" -- --backup "$T/backups/good" --identity "$T/identity.txt"
 refuses 'a table list without a project' DRILL_COMPARE_TABLES=public.notes -- --backup "$T/backups/good" --identity "$T/identity.txt"
 refuses 'a bad row cap' DRILL_HASH_MAX_ROWS=lots -- --backup "$T/backups/good" --identity "$T/identity.txt"
+refuses 'a role list with a quoted or odd name' 'DRILL_ROLES=butler;drop' -- --backup "$T/backups/good" --identity "$T/identity.txt"
+refuses 'the postgres role as a stand-in' DRILL_ROLES=butler,postgres -- --backup "$T/backups/good" --identity "$T/identity.txt"
+refuses 'a pg_ role as a stand-in' DRILL_ROLES=pg_monitor -- --backup "$T/backups/good" --identity "$T/identity.txt"
 refuses 'an unknown argument' -- --frobnicate
 
 # ---- 6. text checks --------------------------------------------------------------------------------------------------
@@ -288,4 +331,4 @@ check 'the drill names no family folder, no checkout path and no live launchd jo
 check 'the drill never writes a decrypted dump to a file' bash -c '! grep -n -e "age -d[^|]*-o " -e "> *\"\$WORK/db.dump" "$1"' _ "$DRILL"
 
 echo "passed: $PASS, failed: $FAILED"
-[[ "$FAILED" == 0 ]]
+[[ "$FAILED" == 0 ]] || exit 1

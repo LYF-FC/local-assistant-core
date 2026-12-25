@@ -13,6 +13,9 @@
 #   DRILL_COMPARE_PROJECT    compose project of a RUNNING stack whose database is compared with the restore
 #   DRILL_COMPARE_TABLES     comma-separated schema.table names to compare (default: every user table). A live system
 #                            keeps changing, so for a real database name the tables that are stable
+#   DRILL_ROLES              comma-separated names of the roles the dump's policies refer to (default butler,butler_runtime).
+#                            They are created in the throwaway server (NOLOGIN, no password, no privileges) so pg_restore
+#                            can restore the row-level-security policies; set it if the database's role names differ
 #   DRILL_HASH_MAX_ROWS      tables with more rows than this are compared by row count only (default 200000)
 #
 # Steps, in order (each timed in the report): 1 files of the backup re-hash as listed, 2 the dump decrypts and
@@ -23,12 +26,12 @@
 #
 # What this does NOT do: it does not start the application, API or any worker against the restored database; it does not
 # run the session quarantine (docs/RESTORED_SESSION_QUARANTINE.md): a drill database is discarded, a real recovery needs
-# that step before anything is started; it does not restore owners, grants or roles (--no-owner --no-acl); it does not
+# that step before anything is started; it does not restore owners or grants (--no-owner --no-acl) and creates only empty, login-less stand-ins for the roles named by DRILL_ROLES; it does not
 # restore the archived files to disk; it does not touch the live stack. Plaintext is never written to disk: the dump and
 # the archive are decrypted into pipes. The report holds no row content, no path outside the backup folder's own name, no key.
 #
 # Exit codes: 0 passed, 1 unexpected, 2 configuration or tool missing, 3 the backup files do not verify or decrypt,
-# 4 the restore failed or restored another revision, 5 the restored data differs from the compared live database.
+# 4 the restore failed (any pg_restore error fails the drill; only error counts per SQLSTATE and missing role names are printed) or restored another revision, 5 the restored data differs from the compared live database.
 # Bash 3.2 compatible.
 set -euo pipefail
 umask 077
@@ -49,6 +52,7 @@ IMAGE=${DRILL_POSTGRES_IMAGE:-postgres:17}
 COMPARE_PROJECT=${DRILL_COMPARE_PROJECT:-}
 COMPARE_TABLES=${DRILL_COMPARE_TABLES:-}
 HASH_MAX=${DRILL_HASH_MAX_ROWS:-200000}
+ROLES=${DRILL_ROLES:-butler,butler_runtime}
 RESTORE_DB=butler_drill
 NAME="butler-restore-drill-$(date -u +%Y%m%dT%H%M%S)-$$"
 WORK=""
@@ -76,6 +80,7 @@ grep -q 'AGE-SECRET-KEY-' "$IDENTITY" || die 2 'the identity file holds no age p
 if [[ -n "$COMPARE_TABLES" ]]; then
   [[ "$COMPARE_TABLES" =~ ^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*(,[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)*$ ]] || die 2 'DRILL_COMPARE_TABLES must be comma-separated schema.table names (lower case, digits, underscore)'
 fi
+[[ "$ROLES" =~ ^[a-z_][a-z0-9_]{0,62}(,[a-z_][a-z0-9_]{0,62})*$ && ",$ROLES," != *,postgres,* && ",$ROLES," != *,pg_* ]] || die 2 'DRILL_ROLES must be comma-separated plain role names (lower case, digits, underscore; not postgres, not pg_*)'
 [[ -z "$COMPARE_TABLES" || -n "$COMPARE_PROJECT" ]] || die 2 'DRILL_COMPARE_TABLES needs DRILL_COMPARE_PROJECT'
 for tool in age docker python3 shasum tar; do command -v "$tool" >/dev/null || die 2 "$tool is required"; done
 if [[ -n "$REPORT" ]]; then
@@ -171,7 +176,7 @@ finish
 # ---- 2. the dump decrypts with this identity and pg_restore can read its table of contents -------------------------
 begin start_container
 CONTAINER=$(docker run -d --name "$NAME" --network none --label butler.restore-drill=1 -e POSTGRES_HOST_AUTH_METHOD=trust \
-  -e POSTGRES_USER=postgres "$IMAGE") || die 4 "could not start the throwaway server from $IMAGE (is the image present?)"
+  -e POSTGRES_USER=postgres "$IMAGE" -c log_error_verbosity=verbose) || die 4 "could not start the throwaway server from $IMAGE (is the image present?)"
 CONTAINER=$NAME
 ready=""
 for _ in $(seq 1 90); do
@@ -180,6 +185,12 @@ for _ in $(seq 1 90); do
 done
 [[ -n "$ready" ]] || die 4 'the throwaway server did not become ready'
 docker exec "$CONTAINER" createdb -U postgres "$RESTORE_DB" || die 4 'could not create the drill database'
+# The dump's row-level-security policies are "TO <role>": without these roles pg_restore fails. They are empty stand-ins.
+IFS=, read -r -a ROLE_LIST <<<"$ROLES"
+for role in "${ROLE_LIST[@]}"; do
+  docker exec "$CONTAINER" psql -U postgres -d "$RESTORE_DB" -v ON_ERROR_STOP=1 -q -c "create role \"$role\" nologin" >/dev/null ||
+    die 4 "could not create the stand-in role $role in the throwaway server"
+done
 finish
 
 begin verify_dump
@@ -203,8 +214,13 @@ fi
 begin restore
 if ! age -d -i "$IDENTITY" "$BACKUP/db.dump.age" 2>>"$WORK/age.err" |
   docker exec -i "$CONTAINER" pg_restore -U postgres -d "$RESTORE_DB" --no-owner --no-acl >"$WORK/restore.out" 2>"$WORK/restore.err"; then
-  # The server's messages can quote data, so only their number is shown.
-  die 4 "pg_restore reported problems ($(grep -c . "$WORK/restore.err" || true) message line(s); they are not printed because they can quote data)"
+  # The server's messages can quote data, so they are never printed. The server log (verbose, so each line carries its
+  # SQLSTATE) is reduced to a count per SQLSTATE; roles are named only when they match a plain identifier.
+  codes=$(docker logs "$CONTAINER" 2>&1 | sed -n 's/.*ERROR:  \([0-9A-Z]\{5\}\): .*/\1/p' | sort | uniq -c | awk '{printf "%s%s x%s", sep, $2, $1; sep=", "}') || codes=""
+  missing=$(sed -n 's/.*role "\([a-z_][a-z0-9_]*\)" does not exist.*/\1/p' "$WORK/restore.err" | sort -u | head -5 | tr '\n' ' ') || missing=""
+  msg="pg_restore reported problems; errors by SQLSTATE: ${codes:-none read from the server log}"
+  [[ -z "$missing" ]] || msg="$msg; missing role(s): ${missing% } (name them in DRILL_ROLES)"
+  die 4 "$msg (messages are not printed because they can quote data)"
 fi
 finish
 
