@@ -188,3 +188,13 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 | Browser phase (already switched on in `scripts/test-containers.sh`, phase `oidc`) | the new output and the log-test guard | **not run** (no Docker or browser here) |
 
 **Remains.** A hosted run to read the `[restart-diagnosis]` lines and decide the cause. Open questions 24-25 in `spec.md`. Risks: if hosted Compose does not support `restart --no-deps` the test fails at that call; a Playwright worker restart after a failure would reset the container baseline for the log test (the run is already red then); the served-certificate read after a failed verification may be unavailable. Status records are updated in the A6 step.
+
+## Eighth slice: last sign-in expectation corrected (task `t_cb49d6dd`, base `98a5e67`)
+
+**Hosted result (run 51679462699 at `98a5e67`).** With `--no-deps` the certificate error was not seen in that one hosted run; only the `api` container restarted and the certificates and CAs were unchanged. **The mechanism of the earlier failure remains unproven**; one run does not show that `--no-deps` removed it.
+
+**Cause of the new failure.** The test expected no session cookie after the denied sign-in at `oidc-sign-in.spec.ts:465`. The cookie found had an expiry 8 hours before 22:48:07 UTC, earlier than the API restart: it is the old desktop cookie, revoked by `revoke-link`, not a new session. Read in the code: `finish_login` returns the denied page without setting the session cookie when `decide_login` refuses, `deny` and the other denied branches of the callback set none, and the only deletion of that cookie is on sign-out (`auth_routes.py`). So no product defect: a denied callback cannot issue a session.
+
+**Implemented (test file only).** The test records the session cookie value before `revoke-link`. After the denied sign-in it asserts (1) the cookie is undefined or exactly the old value, (2) `POST /api/v1/auth/session` with the browser's cookies answers 401 `{"detail":"Access denied"}`, and (3) `expectSignedOut` passes. Diagnostics kept. No product code, migration or grant.
+
+**Tested.** Browser phase `oidc` (already switched on in `scripts/test-containers.sh`): **not run** (no Docker or browser here). TypeScript check: **not run** (approval for the command was not given). `make check` did not finish within 10 minutes; before that point it showed errors and failures in recovery-set tests (no Python changed). Status records are updated in the A6 step.

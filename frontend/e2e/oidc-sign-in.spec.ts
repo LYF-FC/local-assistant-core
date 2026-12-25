@@ -447,6 +447,8 @@ test("revoking a link ends the session, and a restart of the API keeps it ended"
   expect(admin("revoke-link", "--slug", "oidc-parent-a")).toContain("sessions revoked");
   await page.getByRole("button", { name: "Refresh session", exact: true }).click();
   await expect(page.getByRole("form", { name: "Sign in", exact: true })).toBeVisible();
+  // The product only deletes the session cookie on sign-out, so the revoked desktop cookie stays in the browser.
+  const oldSession = (await cookie(page, SESSION))?.value;
   const before = await snapshot("before the restart");
   // --no-deps keeps the restart to the API alone. It is not a proven fix for the failure seen on the hosted runner.
   compose("restart", "--no-deps", "api");
@@ -462,7 +464,14 @@ test("revoking a link ends the session, and a restart of the API keeps it ended"
   }
   await chooseAtProvider(page, "Continue as Synthetic Parent A");
   await expect(denied(page)).toBeVisible(); // the link is revoked: a valid provider account no longer signs in
-  expect(await cookie(page, SESSION)).toBeUndefined();
+  // A denied callback issues no session: the cookie is absent or is exactly the old, already revoked one ...
+  const afterDenied = (await cookie(page, SESSION))?.value;
+  if (afterDenied !== undefined) expect(afterDenied, "a new session cookie was issued by the denied sign-in").toBe(oldSession);
+  // ... and the server refuses whatever the browser still holds (real shape: 401 {"detail":"Access denied"}).
+  const check = await page.request.post("/api/v1/auth/session", { headers: { "Content-Type": "application/json", Origin: new URL(page.url()).origin }, data: {} });
+  expect(check.status()).toBe(401);
+  expect(await check.json()).toEqual({ detail: "Access denied" });
+  await expectSignedOut(page);
 });
 
 // --- the request limiter, then the logs ------------------------------------------------------------------------
