@@ -169,7 +169,10 @@ test("a mistaken medicine entry is corrected, voided on the phone screen and bot
   await selected.getByLabel("unit", { exact: true }).selectOption("");
   await selected.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(selected).toContainText("revision 3");
-  await expect(selected).not.toContainText("ml");
+  // The unit menu always lists "ml", so the cleared values are read from the fields, not from the text.
+  await expect(selected.getByLabel("amount", { exact: true })).toHaveValue("");
+  await expect(selected.getByLabel("unit", { exact: true })).toHaveValue("");
+  await expect(selected.getByLabel("name", { exact: true })).toHaveValue("synthetic-syrup");
   expect(await fitsTheScreen(page)).toBe(true);
   await page.screenshot({ path: "test-results/care-mobile-void-form.png" });
 

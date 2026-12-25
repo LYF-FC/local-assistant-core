@@ -226,3 +226,23 @@ Behaviour a reviewer should know:
 - A time such as `7:30 du soir` without am/pm is read as 19:30.
 
 Open: the vocabulary is a small deterministic list (Q2); whether `one hour forty` should be read as 100 minutes is still the owner's decision. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.
+
+## Two failed browser tests of hosted run 51736098751 (task 3.24)
+
+Source: the hosted run at d538a88: `care-journal.spec.ts` 2 failed, 2 passed. Spec item 28 describes the behaviour.
+
+| Failure | Cause | Result |
+|---|---|---|
+| Browser test 2, line 172: `not.toContainText("ml")` | Test mistake: the unit menu always lists `ml` (see the received text in the log). | Now asserts the amount and unit fields are empty and the name is kept, after "revision 3". |
+| Browser test 3, line 227: no `Save confirmed entries (1)` button | Read in the code, not reproduced: test 1 leaves another parent's diaper near now, so "Wet diaper" came back with `possible_duplicate`; `editWhen`/`answerWhen` kept that candidate after the date moved, so the item was never ready. | `editWhen` and `answerWhen` drop candidate, decision, resolutions and conflicts. |
+
+Other steps of browser tests 2 and 3, read for the same two mistakes: no other negative text assertion depends on a menu or label that is always present (lines 82, 85, 184, 193, 195 look at lists or groups that hold only entries or the question). `find_candidate` compares the creator of an entry, so "Bottle 77 ml" is not offered test 1's feeding (created by the same parent, and only medicine is asked for the same parent), and the medicine steps match the rule they assert (the first save sees only a voided medicine). This was read, not run.
+
+Tested at which level:
+
+- Frontend unit test, written before the fix. I could not run it: the test runner needed an approval that was not available in this session, so neither its failure before the fix nor its pass after was observed. The cause is therefore still unconfirmed by a failing test; it rests on reading the code and the log.
+- Backend, run here: `test_the_server_asks_again_for_a_time_near_an_entry_even_after_the_client_moved_the_entry` (SQLite route level) passes together with `test_the_second_parents_likely_duplicate_asks_and_stores_nothing_until_decided`. It shows 409 `decision_required`, one entry and one receipt stored, then a save at a far time.
+- `make check`: backend `ruff` passed; the backend pytest run had failures in calendar fetch and recovery-set generation tests (`internal_error`, outside this change; not investigated), and `make` stopped before the frontend step, so frontend tests, type-check and build were not run by me.
+- Not run: browser and PostgreSQL tests (A1Claude runs the browser tests). `scripts/test-containers.sh` already runs `care-journal.spec.ts`; no browser test was added.
+
+Open: a parent who moves the time back beside the other entry is asked by the server at save, not before. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.

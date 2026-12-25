@@ -524,6 +524,22 @@ def test_a_decision_for_a_candidate_that_no_longer_applies_is_stale(world):
     assert stale.json()["items"][0]["candidate"] is None
 
 
+def test_the_server_asks_again_for_a_time_near_an_entry_even_after_the_client_moved_the_entry(world):
+    # The review screen drops its duplicate question when the time is edited, so the server is the check that remains.
+    original = first_feeding(world)
+    b = world.actor("parent-b")
+    world.clock.advance(minutes=20)
+    near = {"at": "2026-12-22T15:10:00Z"}
+    asked = confirm(b, world, [bottle(occurrence=near)], key="synthetic-moved-1")
+    assert asked.status_code == 409 and asked.json()["code"] == "decision_required"
+    assert asked.json()["items"][0]["candidate"]["id"] == original["id"]
+    assert count(world, CareEntry) == 1 and count(world, CareConfirmationReceipt) == 1
+    # Moved to another day, the same item needs no decision and is saved.
+    far = {"at": "2026-12-10T08:15:00Z"}
+    saved = confirm(b, world, [bottle(occurrence=far)], key="synthetic-moved-1")
+    assert saved.status_code == 201 and count(world, CareEntry) == 2
+
+
 def test_the_same_parent_is_not_asked_about_their_own_entries_and_other_types_do_not_match(world):
     a = world.actor("parent-a")
     first_feeding(world)

@@ -51,6 +51,24 @@ it("a left-out item is never ready, and a clear typed item needs no question", (
   expect(ready({ ...typed, left: true })).toBe(false);
 });
 
+const duplicate = { id: "22222222-2222-4222-8222-222222222222", revision: 1, type: "diaper", values: { kind: "wet" }, occurrence: { precision: "exact", at: AT }, entered_by: "33333333-3333-4333-8333-333333333333", voided: false };
+
+it("moving the date or time drops a duplicate question that no longer applies", () => {
+  const item = toItem(parse({ type: "diaper", status: "clear", occurrence: { precision: "exact", at: AT }, question: null, values: { kind: "wet" }, possible_duplicate: duplicate }));
+  expect(item.candidate).not.toBeNull();
+  expect(ready(item)).toBe(false);
+  const decided = { ...item, decision: "same" as const, resolutions: { occurrence: "use_incoming" as const }, conflicts: [{ field: "occurrence" } as never] };
+  const moved = { ...decided, ...editWhen({ precision: "exact", at: "2026-12-10T08:15:00Z" }) };
+  expect(moved.candidate).toBeNull();
+  expect(moved.decision).toBeNull();
+  expect(moved.resolutions).toEqual({});
+  expect(moved.conflicts).toEqual([]);
+  expect(ready(moved)).toBe(true);
+  const answered = { ...item, ...answerWhen(item, { precision: "exact", at: "2026-12-10T08:15:00Z" }) };
+  expect(answered.candidate).toBeNull();
+  expect(ready(answered)).toBe(true);
+});
+
 it("accepts a proposal without a time question and rejects a malformed one", () => {
   expect(parse({ occurrence: { precision: "exact" }, question: typeQuestion }).when_question).toBeNull();
   expect(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }).when_question?.kind).toBe("choose_occurrence");

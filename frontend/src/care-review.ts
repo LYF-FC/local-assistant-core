@@ -20,10 +20,16 @@ export function chooseType(item: Item, option: string): Partial<Item> {
 
 /** Answering the time question sets the time and closes the question. */
 export function answerWhen(_item: Item, occurrence: OccurrenceInput): Partial<Item> {
-  return { occurrence, whenOpen: false };
+  return { occurrence, whenOpen: false, ...forgetDuplicate() };
 }
 
 /** A time typed by hand in the date and time fields is also an answer. */
 export function editWhen(occurrence: OccurrenceInput): Partial<Item> {
-  return { occurrence, whenOpen: false };
+  return { occurrence, whenOpen: false, ...forgetDuplicate() };
+}
+
+/** A new time can make the earlier duplicate question no longer apply, so it and every answer to it are dropped. The
+ * server checks again on confirm and asks again if an entry is still close by. */
+function forgetDuplicate(): Partial<Item> {
+  return { candidate: null, decision: null, resolutions: {}, conflicts: [] };
 }
