@@ -45,8 +45,9 @@ docker exec -i "$CONTAINER_ID" psql -U postgres -d butler_test -v ON_ERROR_STOP=
 INSERT INTO users (id,slug,display_name,is_active,created_at,updated_at)
 VALUES ('22222222-2222-4222-8222-222222222222','synthetic-queue-restore','Synthetic',true,now(),now());
 -- Spec 097: a declared holiday date must survive the restore with its scope and creator.
+-- The date is fixed and long past: the routine fixture's window (two days back to four ahead of the run) can never contain it (tooling 006).
 INSERT INTO routine_holidays (id,scope_key,holiday_date,created_by,created_at)
-VALUES ('99999999-9999-4999-8999-000000000971','household_shared','2026-12-25','22222222-2222-4222-8222-222222222222',now());
+VALUES ('99999999-9999-4999-8999-000000000971','household_shared','2020-01-01','22222222-2222-4222-8222-222222222222',now());
 -- Spec 099: a viewer's candidate choice must survive the restore.
 INSERT INTO needs_candidate_states (id,owner_id,scope_key,rule,source_type,source_id,state,created_at,updated_at)
 VALUES ('99999999-9999-4999-8999-000000000991','22222222-2222-4222-8222-222222222222','household_shared','task_overdue','manual_task','99999999-9999-4999-8999-000000000992','dismissed',now(),now());
@@ -312,7 +313,7 @@ RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -At
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT certificate || ':' || to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD') FROM certificate_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == local_https:2027-01-02 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT model || ':' || availability FROM model_availability_observations WHERE recorded_at='2026-01-02T03:04:05Z'")" == embedding_model:unavailable ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT o.asset || ':' || o.status || ':' || o.observed_version || ':' || t.target_version FROM asset_version_observations o JOIN asset_version_targets t USING (asset) WHERE o.recorded_at='2026-01-02T03:04:05Z'")" == database_engine:reported:16.3:16.4 ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT scope_key || ':' || holiday_date FROM routine_holidays WHERE id='99999999-9999-4999-8999-000000000971'")" == household_shared:2026-12-25 ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT scope_key || ':' || holiday_date FROM routine_holidays WHERE id='99999999-9999-4999-8999-000000000971'")" == household_shared:2020-01-01 ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT rule || ':' || state FROM needs_candidate_states WHERE id='99999999-9999-4999-8999-000000000991'")" == task_overdue:dismissed ]]
 [[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT connector || ':' || action_class || ':' || (revoked_at IS NOT NULL) FROM connector_policies WHERE id='99999999-9999-4999-8999-000000001021'")" == synthetic_stub:external_send:true ]]
 for statement in "UPDATE recovery_observations SET outcome='succeeded'" "INSERT INTO recovery_observations (id,kind,outcome,recorded_at) VALUES ('99999999-9999-4999-8999-000000000843','backup_recorded','succeeded',now()-interval '1 day')"; do
