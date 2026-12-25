@@ -110,3 +110,7 @@ Order of work, stated honestly: the failing tests were written first and run (al
 38. Check and `convergence.md`.
 
 Decision: the test only reports differences and does not fail on them (the cause is unknown, so no assertion would be justified); the log test is the only new hard check.
+
+## Sign-in status reply (task `t_c0daceb4`)
+
+39. `getOidcStatus`: read the reply text first, then check `ok`, then parse. 40. Unit test: the body of a 404 and a 500 reply is consumed (`bodyUsed`), result `null`. 41. Check and `convergence.md`.

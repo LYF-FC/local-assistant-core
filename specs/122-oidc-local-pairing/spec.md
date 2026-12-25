@@ -242,3 +242,11 @@ The number 180 appears in the trigger SQL and in `BROWSER_LIFETIME`; a test fail
 4. The log test now fails if the `api`, `caddy` or `fake_idp` container has a different id than at the start of the run (recorded in a `beforeAll`), so it cannot pass on the empty logs of a recreated container.
 
 **Open questions (not answered by the owner).** 24: if the next hosted run shows the provider certificate or CA changing, which part is to be changed (compose, the phase script or the test)? Not decided. 25: `docker compose restart --no-deps` needs a Compose version that supports the flag; the hosted version has not been checked, and an older one would fail the test at that call.
+
+## Ninth slice: sign-in status reply read on every path (task `t_c0daceb4`, base `919d35b`)
+
+**Defect (product, not a flake).** `getOidcStatus` in `frontend/src/oidc-api.ts` returned on `!response.ok` without reading the reply. While the feature is off the API answers 404; Chromium keeps such an unread request open, so the page never becomes network-idle and `calendars.spec.ts:68` timed out at reload. Found by A1Claude (receipt `122-a1claude-reload-hang`), not reproduced by me (no browser here).
+
+**Change.** The function reads the reply text before looking at the status, then parses it; any failure still returns `null`. Nothing else changes. `calendars.spec.ts` untouched. No migration, grant or backend change.
+
+**Open (not answered by the owner / not checked).** 26: whether cancelling the body (`response.body?.cancel()`) would also leave nothing open was not tested; reading it is the option A1Claude proved, so it was used.

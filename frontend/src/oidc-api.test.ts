@@ -23,3 +23,12 @@ it("hides the feature while it is off, on any failure and on an unexpected answe
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
   expect(await getOidcStatus()).toBeNull();
 });
+
+it("reads the body of an error reply so the request does not stay open", async () => {
+  for (const status of [404, 500]) {
+    const response = new Response("Not found", { status });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    expect(await getOidcStatus()).toBeNull();
+    expect(response.bodyUsed).toBe(true);
+  }
+});

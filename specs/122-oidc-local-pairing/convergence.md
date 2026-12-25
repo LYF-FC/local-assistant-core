@@ -198,3 +198,17 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 **Implemented (test file only).** The test records the session cookie value before `revoke-link`. After the denied sign-in it asserts (1) the cookie is undefined or exactly the old value, (2) `POST /api/v1/auth/session` with the browser's cookies answers 401 `{"detail":"Access denied"}`, and (3) `expectSignedOut` passes. Diagnostics kept. No product code, migration or grant.
 
 **Tested.** Browser phase `oidc` (already switched on in `scripts/test-containers.sh`): **not run** (no Docker or browser here). TypeScript check: **not run** (approval for the command was not given). `make check` did not finish within 10 minutes; before that point it showed errors and failures in recovery-set tests (no Python changed). Status records are updated in the A6 step.
+
+## Ninth slice: sign-in status reply read (task `t_c0daceb4`, base `919d35b`)
+
+**Implemented.** `getOidcStatus` now reads the reply text before checking `ok` (`frontend/src/oidc-api.ts`); failures still return `null`. This is a product defect in this PR, not a flake: the unread 404 reply kept the request open and the page never became network-idle. No earlier line in the spec 122 records called it a flake (searched `flak`, `reload`, `network idle`, `calendars.spec`: no hits), so none was corrected.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| Unit | new test: 404 and 500 replies have `bodyUsed` true and the result is `null` | `make frontend`: 55 files, 1472 tests passed, build passed. I did **not** run the new test against the old code; I only reasoned that it fails there (old code never touches the body) |
+| Browser | `calendars.spec.ts:68` reload | **not run** (no Docker or browser here) |
+| PostgreSQL | none touched | not run |
+
+**Remains.** Hosted run for `calendars.spec.ts`. Cancelling instead of reading was not tested (question 26). Status records are updated in the A6 step.

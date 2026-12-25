@@ -11,8 +11,11 @@ const states: readonly string[] = ["unknown", "pending", "approved", "revoked"];
 export async function getOidcStatus(signal?: AbortSignal): Promise<OidcStatus | null> {
   try {
     const response = await fetch("/api/v1/auth/oidc/status", { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+    // Read the body on every path, even a 404 with nothing to use: an unread reply keeps the request open in Chromium and
+    // the page never becomes network-idle.
+    const text = await response.text();
     if (!response.ok) return null;
-    const body: unknown = await response.json();
+    const body: unknown = JSON.parse(text);
     if (typeof body !== "object" || body === null) return null;
     const value = body as Record<string, unknown>;
     if (value.enabled !== true || typeof value.browser !== "string" || !states.includes(value.browser)) return null;

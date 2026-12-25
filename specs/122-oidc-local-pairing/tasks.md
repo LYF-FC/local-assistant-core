@@ -100,3 +100,9 @@ Ticked after the work; plan and tasks were written after the code in this slice 
 - [x] T66 Log test fails if `api`, `caddy` or `fake_idp` was recreated since the start of the run.
 - [ ] T67 Hosted run of the browser phase to read the output: not possible here. Awaits hosted CI.
 - [ ] T68 TypeScript check of the spec file: not run (the command needed an approval that was not given in this session).
+
+## Sign-in status reply (task `t_c0daceb4`)
+
+- [x] T69 `getOidcStatus` reads the reply on every path.
+- [x] T70 Unit test in `oidc-api.test.ts` (body consumed on 404 and 500; fails on the old code by reading it, not run against the old code).
+- [ ] T71 Hosted browser run showing `calendars.spec.ts:68` passes: not possible here. Awaits hosted CI.
