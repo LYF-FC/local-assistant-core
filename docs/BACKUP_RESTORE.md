@@ -101,3 +101,7 @@ Spec060 [installation configuration](INSTALLATION_SETUP.md) participates in full
 A logical restore of the whole database leaves the synthetic local-folder pilot closed for writing until an explicit
 new activation, and restored filing requests never write. Physical rollback of the database cannot be recognised:
 withdraw writes first. See [LOCAL_FOLDER_PILOT](LOCAL_FOLDER_PILOT.md).
+
+## Nightly backup script — spec 125 (WPC-1, WPC-2; not scheduled)
+
+`scripts/backup/nightly.sh` backs up a running Butler compose stack: containers found by compose label, the live migration revision compared with the deployed api image's own `alembic heads` (a mismatch fails loudly and is recorded), `pg_dump -Fc`, `pg_restore --list` before encryption, optional host files named in `BACKUP_FILE_PATHS`, age encryption to public recipients, a manifest with commit, revision, sizes and SHA-256, and a final atomic rename so the output folder never shows a partial backup. It installs no schedule, prunes nothing, writes no `recovery_observations` row and copies nothing to a NAS (later cards). `pg_restore --list` does not read every data block: only a restore proves a backup. No real key, family stack or off-site copy has been used or proven. See [spec 125](../specs/125-nightly-backup/spec.md).

@@ -210,4 +210,6 @@ compose run --rm -T migrate python - container_after < scripts/recovery-assessme
 compose run --rm -T migrate python - < scripts/restored-credential-fixtures.py
 compose run --rm -T migrate python - container < scripts/work-source-withdrawal-fixtures.py
 compose run --rm -T migrate python - container < scripts/work-source-checkpoint-fixtures.py
+# Nightly backup (spec 125): real pg_dump, pg_restore --list and `alembic heads` against this disposable stack.
+bash scripts/backup/test-nightly-stack.sh
 echo "Development TLS/container smoke verified"
