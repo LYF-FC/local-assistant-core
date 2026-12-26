@@ -8,6 +8,7 @@ from app.answer_routes import router as answer_router
 from app.approval_routes import router as approval_router
 from app.auth_routes import router as auth_router
 from app.calendar_routes import router as calendar_router
+from app.care_routes import router as care_router
 from app.config import settings
 from app.context_routes import router as context_router
 from app.db import SessionLocal
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     application.include_router(discovery_router)
     application.include_router(context_router)
     application.include_router(work_router)
+    application.include_router(care_router)
 
     @application.exception_handler(RequestValidationError)
     async def sanitized_validation_error(request, exc):

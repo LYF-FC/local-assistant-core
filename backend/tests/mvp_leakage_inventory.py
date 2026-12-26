@@ -480,6 +480,91 @@ group(
         ),
     ],
 )
+CARE_REASON = (
+    "parent-only childcare journal (spec 121): the caller needs the parents_child scope and an active "
+    "membership of the named journal, so household access and technical_admin see nothing; every "
+    "refusal is the same 403, and an unknown entry in an accessible journal is a 404"
+)
+CARE_ACCESS = (
+    "test_care_journal.py::test_only_active_members_with_the_parent_scope_can_use_a_journal"
+)
+group(
+    "/api/v1/care",
+    [
+        (
+            "POST",
+            "/journals",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_journals_lists_only_the_callers_active_journals",
+            ),
+        ),
+        (
+            "POST",
+            "/timeline",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_the_day_follows_the_journal_timezone_and_precisions_stay_explicit",
+            ),
+        ),
+        (
+            "POST",
+            "/draft",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_the_draft_is_stateless_and_leaves_no_text_anywhere",
+            ),
+        ),
+        (
+            "POST",
+            "/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_revocation_denies_an_existing_session_for_reads_and_writes",
+            ),
+        ),
+        (
+            "POST",
+            "/entries/{entry_id}/read",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_membership_of_one_journal_gives_nothing_in_another",
+            ),
+        ),
+        (
+            "POST",
+            "/entries/{entry_id}/history",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_same_merges_only_supplied_fields_and_keeps_both_contributions",
+            ),
+        ),
+        (
+            "POST",
+            "/entries/{entry_id}/correct",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_corrections_append_history_merge_only_supplied_fields_and_guard_the_revision",
+            ),
+        ),
+        (
+            "POST",
+            "/entries/{entry_id}/void",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_a_voided_entry_leaves_timeline_latest_and_duplicate_checks_but_stays_in_history",
+            ),
+        ),
+    ],
+)
 group(
     "/api/v1/tasks",
     [

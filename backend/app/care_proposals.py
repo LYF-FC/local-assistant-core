@@ -1,0 +1,1100 @@
+"""Spec 121: a deterministic local proposer for typed capture. No model, network or storage.
+
+Its output is an untrusted proposal: the confirmation endpoint validates everything again and only a
+parent's explicit Save creates events. The proposer never invents a value. It extracts only what the
+text states, leaves everything else unknown, and turns any doubt (no recognised event, two possible
+event types, an explicit time that would lie in the future) into an inline question with concrete
+options. Keyword coverage for English, French and Spanish is deliberately small (open question Q2).
+"""
+
+import re
+import unicodedata
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from app.care_types import (
+    ENTRY_TYPES,
+    FUTURE_TOLERANCE_MINUTES,
+    OccurrenceInput,
+    canonical_values,
+    value_problem,
+)
+
+# Order is the tie-break for a single strong match; two different matches always ask.
+KEYWORDS: dict[str, tuple[str, ...]] = {
+    "vaccine": ("vaccine", "vaccin", "vacuna", "vaccination"),
+    "appointment": ("appointment", "rdv", "rendez-vous", "rendezvous", "cita"),
+    "temperature": ("temperature", "fever", "fievre", "temperatura", "fiebre", "degrees", "degres"),
+    "medicine": (
+        "vitamin",
+        "vitamine",
+        "vitamina",
+        "medicine",
+        "medication",
+        "paracetamol",
+        "ibuprofen",
+        "ibuprofene",
+        "ibuprofeno",
+        "sirop",
+        "jarabe",
+        "gouttes",
+        "drops",
+        "gotas",
+        "medicament",
+        "medicamento",
+        # Common brand names (C7): a brand alone is enough to recognise a medicine.
+        "doliprane",
+        "efferalgan",
+        "dafalgan",
+        "calpol",
+        "nurofen",
+        "advil",
+        "tylenol",
+        "motrin",
+        "panadol",
+        "dalsy",
+        "apiretal",
+        "junifen",
+    ),
+    "growth": (
+        "weighs",
+        "weighed",
+        "weight",
+        "poids",
+        "pese",
+        "peso",
+        "pesa",
+        "length",
+        "taille",
+        "talla",
+        "mide",
+    ),
+    "diaper": (
+        "diaper",
+        "nappy",
+        "poop",
+        "pooped",
+        "pee",
+        "peed",
+        "couche",
+        "selle",
+        "selles",
+        "caca",
+        "pipi",
+        "panal",
+        "popo",
+        "cambio de panal",
+    ),
+    "feeding": (
+        "milk",
+        "bottle",
+        "biberon",
+        "lait",
+        "leche",
+        "breast",
+        "allait",
+        "teta",
+        "pecho",
+        "ate",
+        "eat",
+        "eaten",
+        "mange",
+        "mangé",
+        "comio",
+        "comido",
+        "meal",
+        "repas",
+        "comida",
+        "puree",
+        "compote",
+        "papilla",
+        "lunch",
+        "dejeuner",
+        "almuerzo",
+        "dinner",
+        "diner",
+        "cena",
+        "snack",
+        "goute",
+        "merienda",
+        "fed",
+        "nursed",
+        "biberón",
+    ),
+    "sleep": (
+        "slept",
+        "sleep",
+        "nap",
+        "napped",
+        "woke",
+        "asleep",
+        "dort",
+        "dormi",
+        "sieste",
+        "reveille",
+        "endormi",
+        "durmio",
+        "siesta",
+        "desperto",
+        "dormido",
+        "se endormit",
+        "sommeil",
+        "sueno",
+    ),
+    "hygiene": (
+        "bath",
+        "bain",
+        "bano",
+        "shower",
+        "nails",
+        "ongles",
+        "unas",
+        "teeth",
+        "dents",
+        "dientes",
+        "cream",
+        "creme",
+        "crema",
+        "shampoo",
+        "shampooing",
+        "champu",
+    ),
+    "symptom": (
+        "cough",
+        "coughing",
+        "toux",
+        "tos",
+        "rash",
+        "eruption",
+        "erupcion",
+        "vomit",
+        "vomited",
+        "vomi",
+        "vomito",
+        "runny nose",
+        "nez qui coule",
+        "mocos",
+        "colic",
+        "coliques",
+        "colicos",
+    ),
+    "mood": (
+        "fussy",
+        "cranky",
+        "grumpy",
+        "happy",
+        "calm",
+        "cried",
+        "crying",
+        "tired",
+        "irritable",
+        "grognon",
+        "heureux",
+        "calme",
+        "pleure",
+        "fatigue",
+        "feliz",
+        "contento",
+        "tranquilo",
+        "lloro",
+        "llora",
+        "cansado",
+    ),
+    "milestone": (
+        "first steps",
+        "first step",
+        "first time",
+        "first word",
+        "premier pas",
+        "premiere fois",
+        "premiers pas",
+        "primer paso",
+        "primeros pasos",
+        "primera vez",
+        "rolled over",
+        "crawled",
+        "smiled for the first",
+    ),
+}
+
+DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mojado", "orina")
+DIAPER_DIRTY = (
+    "poop",
+    "pooped",
+    "poo",
+    "caca",
+    "selle",
+    "selles",
+    "dirty",
+    "sucia",
+    "sucio",
+    "popo",
+)
+SLEEP_STARTED = (
+    "went to sleep",
+    "fell asleep",
+    "asleep",
+    "endormi",
+    "se endormit",
+    "se durmio",
+    "dormido",
+    "put down",
+)
+SLEEP_ENDED = ("woke", "wake", "reveille", "desperto", "se reveille", "wake up")
+MOOD_WORDS = {
+    "happy": ("happy", "heureux", "feliz", "contento"),
+    "calm": ("calm", "calme", "tranquilo"),
+    "fussy": ("fussy", "cranky", "grumpy", "irritable", "grognon"),
+    "crying": ("cried", "crying", "pleure", "lloro", "llora"),
+    "tired": ("tired", "fatigue", "cansado"),
+}
+HYGIENE_KIND = {
+    "bath": ("bath", "bain", "bano", "shower"),
+    "nails": ("nails", "ongles", "unas"),
+    "teeth": ("teeth", "dents", "dientes"),
+    "skin_care": ("cream", "creme", "crema"),
+    "hair": ("shampoo", "shampooing", "champu"),
+}
+SYMPTOM_NAME = (
+    "cough",
+    "toux",
+    "tos",
+    "rash",
+    "eruption",
+    "erupcion",
+    "vomit",
+    "vomi",
+    "vomito",
+    "runny nose",
+    "nez qui coule",
+    "mocos",
+    "colic",
+    "coliques",
+    "colicos",
+)
+EAT_VERBS = re.compile(
+    r"\b(?:ate|eats|eating|had|mange|mangé|a mange|comio|comió|tomo)\s+(?P<foods>.+)$",
+    re.IGNORECASE,
+)
+CONJUNCTION = re.compile(r"\s+(?:and|et|y|with|avec|con|&)\s+|,", re.IGNORECASE)
+SPLITTERS = re.compile(
+    r"[;!?\n]+|(?<!\b[ap]\.m)\.(?=\s|$)|\s+(?:then|puis|ensuite|luego|despues|después)\s+",
+    re.IGNORECASE,
+)
+AND_SPLIT = re.compile(r"\s+(?:and|et|y)\s+", re.IGNORECASE)
+CLOCK = re.compile(
+    r"(?:\b(?:at|à|a las|a la|vers)\s+)?(?<![\w:.])(?P<h2>\d{1,2})(?:[:.](?P<m2>\d{2}))?\s*"
+    r"(?P<ampm>[ap]\.?m(?![a-z])\.?)"
+    r"|(?<![\w:])(?P<h1>[01]?\d|2[0-3]):(?P<m1>[0-5]\d)(?!\d)"
+    r"|\b(?:at|à|a las|a la|vers)\s+(?P<h3>[01]?\d|2[0-3])\s*[:h]\s*(?P<m3>[0-5]\d)?(?!\d)",
+    re.IGNORECASE,
+)
+_PART_WORD = (
+    r"(?P<part>morning|afternoon|evening|night|matin|apres-midi|soir|nuit|tarde|noche|madrugada"
+    r"|(?<=la )manana)(?![a-z])"
+)
+_PART_PREFIX = r"(?:(?:in the|of the|at|in|this|du|de la|de l['’]|del|por la|en la|de|la)\s*)?"
+# "at 7 in the evening": an hour with no minutes is read only when a day-part follows it directly.
+HOUR_BEFORE_PART = re.compile(
+    rf"(?<![\w:.])(?:at|a las?|a|vers)\s+(?P<h>\d{{1,2}})(?=\s+{_PART_PREFIX}\b{_PART_WORD})"
+)
+# Day-parts beside a clock time (folded text). "last night" and "la nuit derniere" are the night
+# before, which a clock on today's date would get wrong, so they are never applied (C1).
+DAY_PART = re.compile(
+    rf"(?P<last>\blast\s+)?{_PART_PREFIX}\b{_PART_WORD}(?P<after>\s+(?:derniere|pasada)\b)?"
+)
+PART_KIND = {
+    **dict.fromkeys(("morning", "matin", "manana", "madrugada"), "am"),
+    **dict.fromkeys(("afternoon", "evening", "apres-midi", "soir", "tarde"), "pm"),
+    **dict.fromkeys(("night", "nuit", "noche"), "night"),
+}
+# Everything below that reads a time works on folded (lower-case, accent-free) text of equal length.
+DAY_WORDS = re.compile(
+    r"\b(?P<two>avant[- ]hier|day before yesterday|anteayer|antier)\b"
+    r"|\b(?P<one>yesterday|hier|ayer)\b|\b(?P<zero>today|aujourd'hui|hoy)\b"
+)
+_HM = (
+    r"(?<![\w.,:/])(?P<h>\d{1,2})\s*(?:hours?|hrs?|heures?|horas?|h)(?![a-z])"
+    r"(?:\s*(?:and|et|y)?\s*(?:(?P<m>[0-5]?\d)\s*(?:minutes?|mins?|minutos?|mn)(?![a-z])"
+    r"|(?<=h)(?P<m3>[0-5]\d)(?![\d.,:/])))?"
+)
+_MIN = r"(?<![\w.,:/])(?P<m>\d{1,4})\s*(?:minutes?|mins?|minutos?|mn)(?![a-z])"
+_DAYS = r"(?<![\w.,:/])(?P<d>\d{1,3})\s*(?:days?|jours?|dias?)(?![a-z])"
+SLEEP_DURATION = [re.compile(_HM), re.compile(_MIN)]
+AGO = [
+    *(re.compile(rf"\b(?:il y a|hace)\s+{p}") for p in (_HM, _MIN, _DAYS)),
+    *(re.compile(rf"{p}\s+ago\b") for p in (_HM, _MIN, _DAYS)),
+]
+DATE_ISO = re.compile(r"(?<![\w/.:-])(?P<y>\d{4})-(?P<mo>\d{2})-(?P<d>\d{2})(?![\w/:]|[.-]\d)")
+DATE_NUM = re.compile(
+    r"(?<![\w/.:-])(?P<d>\d{1,2})/(?P<mo>\d{1,2})(?:/(?P<y>\d{4}|\d{2}))?(?![\w/:]|[.-]\d)"
+)
+_MONTHS = (
+    "january|february|march|april|may|june|july|august|september|october|november|december"
+    "|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre"
+    "|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|noviembre|diciembre"
+)
+WEEKDAYS = {
+    **{
+        n: i
+        for i, n in enumerate(
+            ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+        )
+    },
+    **{
+        n: i
+        for i, n in enumerate(
+            ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+        )
+    },
+    **{
+        n: i
+        for i, n in enumerate(
+            ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+        )
+    },
+}
+_WD = "|".join(WEEKDAYS)
+# A time-like word or number that no rule above understood. It is never ignored (C1).
+TIME_HINT = re.compile(
+    r"(?<![\w.,:/])\d{1,2}\s*(?:hours?|hrs?|heures?|horas?|h)(?![a-z])(?:\s*\d{2}(?![\d:]))?"
+    r"|(?<![\w.,:/])\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m(?![a-z])\.?"
+    r"|(?<![\w.,:/])\d{1,2}:\d{2}"
+    r"|(?<![\w.,:/])\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+    r"|\b(?:at|a las?|vers|a)\s+\d{1,2}(?![\d.,/])"
+    rf"|\b(?:\d{{1,2}}(?:st|nd|rd|th|er)?\s+(?:de\s+)?)?(?:{_MONTHS})\b"
+    r"|\b(?:\d{1,3}\s*)?(?:days?|jours?|dias?|weeks?|semaines?|semanas?|months?|mois|mes|meses)\b"
+    r"|\b(?:ago|il y a|hace|tonight|tomorrow|demain|noon|midnight|midi|minuit|mediodia"
+    r"|medianoche|anoche|morning|afternoon|evening|night|matin|soir|nuit|apres-midi|manana"
+    r"|tarde|noche|yesterday|hier|ayer|today|hoy)\b"
+    rf"|\b(?:{_WD})\b"
+    r"|\b(?:hours?|heures?|horas?|half|demie?|media)\b"
+)
+# A sleep that names a length nothing could read: the length is asked, not the time.
+DURATION_UNIT = re.compile(
+    r"\b(?:hours?|hrs?|heures?|horas?|minutes?|mins?|minutos?|mn|half|demie?|media|quarters?"
+    r"|quarts?|cuartos?)\b|\d\s*h\b"
+)
+DURATION_HINT = re.compile(
+    r"\b(?:hours?|heures?|horas?|half|demie?|media)\b|\dh\b|\d\s*(?:hours?|hrs?|h)\b"
+)
+LEFTOVER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*")
+UNITLESS_TEMPERATURE = re.compile(
+    r"(?<![\w.,:/])(?P<n>\d{2,3}(?:[.,]\d{1,2})?)\s*°?(?![\w:/]|\s*[a-z]|[.,]\d)"
+)
+NEGATION = re.compile(
+    r"\b(?:no|non|not|never|none|nothing|without|nunca|nada|ningun[oa]?|ni|sin|sans|jamais"
+    r"|aucun[e]?|ne)\b|\bn['’]|\b\w+n['’]t\b|(?<!premier )(?<!premiers )(?<!premiere )\bpas\b"
+)
+# A refused, missed or forgotten dose or feed did not happen as written: it is never "given".
+NOT_DONE = re.compile(
+    r"\b(?:refus\w*|declin\w*|reject\w*|rejet\w*|forg[eo]t\w*|miss(?:ed|es|ing)?|skip\w*|omit\w*"
+    r"|oubli\w*|manqu\w*|saut(?:e|ee|er|es)|rechaz\w*|rehus\w*|olvid\w*|se nego|nego a"
+    r"|salt(?:o|aron|ar))\b"
+)
+# Spat out or thrown up: counts only next to a medicine or feed (vomiting alone is a symptom).
+GIVEN_BACK = re.compile(
+    r"\b(?:spat|spit\w*|threw up|throw(?:s|ing)? up|vomit\w*|vomi|cracher?|crache\w*|recrach\w*"
+    r"|rendu|escup\w*|devolv\w*|devolvi\w*|regurgit\w*)\b"
+)
+NO_TIME = {"precision": "unknown"}
+WEEKDAY = re.compile(rf"\b(?P<day>{_WD})\b")
+# "next Monday", "this Monday", "lundi prochain", "el proximo lunes": not a past day, not resolved.
+WEEKDAY_NOT_PAST = re.compile(
+    rf"\b(?:next|this|ce|cet|este|proximo|prochain)\s+(?:{_WD})\b"
+    rf"|\b(?:{_WD})\s+(?:next|prochain|proximo)\b"
+)
+NUMBER_WORDS = {
+    **dict.fromkeys(("a", "an", "one", "un", "une", "una", "uno"), 1),
+    **dict.fromkeys(("two", "deux", "dos"), 2),
+    **dict.fromkeys(("three", "trois", "tres"), 3),
+    **dict.fromkeys(("four", "quatre", "cuatro"), 4),
+    **dict.fromkeys(("five", "cinq", "cinco"), 5),
+    **dict.fromkeys(("six", "seis"), 6),
+    **dict.fromkeys(("seven", "sept", "siete"), 7),
+    **dict.fromkeys(("eight", "huit", "ocho"), 8),
+    **dict.fromkeys(("nine", "neuf", "nueve"), 9),
+    **dict.fromkeys(("ten", "dix", "diez"), 10),
+}
+_NW = "|".join(sorted(NUMBER_WORDS, key=len, reverse=True))
+_HOUR = r"(?:hours?|heures?|horas?)"
+# "an hour and a half", "2 heures et demie", "hora y media", "une heure et quart": folded text.
+# "an hour and three quarters", "une heure et trois quarts", "una hora y tres cuartos" are exact too.
+WORD_HOURS_PART = re.compile(
+    rf"(?<![\w.,:/])(?:(?P<n>\d{{1,2}}|{_NW})\s+)?{_HOUR}(?![a-z])\s+(?:and|et|y)\s+"
+    r"(?:(?P<half>a half|half|demie?|media)|(?P<three>three quarters|trois quarts|tres cuartos)"
+    r"|(?P<quarter>a quarter|quart|cuarto))(?![a-z])"
+)
+HALF_HOUR = re.compile(r"(?<![\w.,:/])(?:half an hour|half hour|demi[- ]heure|media hora)(?![a-z])")
+# "a quarter of an hour", "three quarters of an hour", "un quart d'heure", "tres cuartos de hora".
+QUARTER_HOUR = re.compile(
+    r"(?<![\w.,:/])(?:(?P<three>three quarters|trois quarts|tres cuartos)"
+    r"|(?:(?:a|one|un|une|una)\s+)?(?:quarter|quart|cuarto))"
+    r"\s+(?:of\s+an?\s+hour|d.?\s?heure|de\s+hora)(?![a-z])"
+)
+# "1h moins le quart", "deux heures moins le quart", "una hora menos cuarto": the hours less 15 minutes.
+LESS_QUARTER = re.compile(
+    rf"(?<![\w.,:/])(?P<n>\d{{1,2}}|{_NW})\s*(?:h|{_HOUR})(?![a-z])\s+(?:moins|menos)\s+"
+    r"(?:le\s+|un\s+)?(?:quart|cuarto)(?![a-z])"
+)
+WORD_HOURS = re.compile(rf"(?<![\w.,:/])(?P<n>{_NW})\s+{_HOUR}(?![a-z])")
+# A quantity word beside a duration means the duration is not what it looks like (D1): the text is
+# never read as a round number, it is asked. "of" and "and" count: "an hour of", "an hour and ten".
+_TENS = (
+    "eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty"
+    "|forty|fifty|sixty|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante"
+    "|soixante|once|doce|trece|catorce|dieciseis|veinte|treinta|cuarenta|cincuenta|sesenta"
+)
+QUANTITY_BEFORE = re.compile(
+    r"(?<![a-z])(?:of|and|et|y|or|ou|o|to|almost|nearly|about|around|under|over|casi|environ"
+    r"|presque|less(?:\s+than)?|more(?:\s+than)?|menos(?:\s+de)?|mas(?:\s+de)?"
+    r"|moins(?:\s+de|\s+d.?)?|plus(?:\s+de|\s+d.?)?|a\s+(?:bit|little))\s*$|[\d-]\s*$"
+)
+QUANTITY_AFTER = re.compile(
+    r"^\s*(?:of|and|et|y|or|ou|o|to|less|more|plus|minus|moins|menos|mas|quarters?|quarts?"
+    rf"|cuartos?|half|demie?|media|{_TENS}|two|three|four|five|six|seven|eight|nine|ten|deux|trois"
+    r"|quatre|cinq|sept|huit|neuf|dix|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?![a-z])"
+    r"|^\s*[\d-]"
+)
+ML = re.compile(r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*ml\b", re.IGNORECASE)
+MEDICINE_AMOUNT = re.compile(
+    r"(?<![\w.])(?P<n>\d{1,5}(?:[.,]\d{1,2})?)\s*(?P<u>ml|mg|g|drops?|gouttes?|gotas?)\b",
+    re.IGNORECASE,
+)
+MINUTES = re.compile(r"(?<![\w.])(?P<n>\d{1,4})\s*(?:min|mins|minutes?|mn)\b", re.IGNORECASE)
+TEMPERATURE = re.compile(
+    r"(?<![\w.])(?P<n>\d{2}(?:[.,]\d)?)\s*(?:°\s*(?P<u1>[cf])?|(?P<u2>[cf])\b|degrees?\s*(?P<u3>[cf])?|degres?\s*(?P<u4>[cf])?)",
+    re.IGNORECASE,
+)
+WEIGHT_KG = re.compile(r"(?<![\w.])(?P<n>\d{1,2}(?:[.,]\d{1,3})?)\s*kg\b", re.IGNORECASE)
+LENGTH_CM = re.compile(r"(?<![\w.])(?P<n>\d{2,3}(?:[.,]\d)?)\s*cm\b", re.IGNORECASE)
+VITAMIN = re.compile(r"\b(?:vitamin|vitamine|vitamina)\s+(?P<l>[a-eA-E]\d?)\b", re.IGNORECASE)
+
+
+def fold(text: str) -> str:
+    stripped = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in stripped if not unicodedata.combining(c))
+
+
+def has(text: str, words: tuple[str, ...]) -> bool:
+    return any(re.search(rf"(?<![a-z]){re.escape(fold(w))}(?![a-z])", text) for w in words)
+
+
+def classify(folded: str) -> list[str]:
+    return [name for name, words in KEYWORDS.items() if has(folded, words)]
+
+
+def number(raw: str) -> str:
+    return raw.replace(",", ".")
+
+
+def fragments(text: str) -> list[str]:
+    result: list[str] = []
+    for part in SPLITTERS.split(text):
+        for piece in re.split(r",\s*(?=\D)", part or ""):
+            piece = piece.strip(" ,")
+            if not piece:
+                continue
+            halves = AND_SPLIT.split(piece)
+            # Split on a conjunction only when each side is itself a recognised event.
+            if len(halves) > 1 and all(len(classify(fold(h))) == 1 for h in halves):
+                result.extend(h.strip() for h in halves)
+            else:
+                result.append(piece)
+    return result[:20]
+
+
+def iso_utc(at: datetime) -> str:
+    return at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def occurrence_is_valid(occurrence: dict) -> bool:
+    try:
+        OccurrenceInput.model_validate(occurrence)
+    except ValueError:
+        return False
+    return True
+
+
+def choose_when(prompt: str, options: list[tuple[str, dict]]) -> dict:
+    return {
+        "kind": "choose_occurrence",
+        "prompt": prompt,
+        "options": [{"label": label, "occurrence": occ} for label, occ in options],
+    }
+
+
+def read_dates(fw: str, today: date) -> tuple[list[tuple[date, bool]], tuple[int, int] | None]:
+    """Return ([(day, year_was_written)], span) for a numeric date, or ([], None).
+
+    ``20/12`` is day/month; ``12/20`` can only be month/day; ``03/04`` has two readings.
+    """
+    if (m := DATE_ISO.search(fw)) is not None:
+        try:
+            return [(date(int(m["y"]), int(m["mo"]), int(m["d"])), True)], m.span()
+        except ValueError:
+            return [], None
+    if (m := DATE_NUM.search(fw)) is None:
+        return [], None
+    first, second = int(m["d"]), int(m["mo"])
+    written = m["y"]
+    year = (2000 + int(written) if len(written) == 2 else int(written)) if written else today.year
+    found: list[date] = []
+    for day_, month_ in ((first, second), (second, first)):
+        try:
+            candidate = date(year, month_, day_)
+        except ValueError:
+            continue
+        if candidate not in found:
+            found.append(candidate)
+    return [(d, written is not None) for d in found], (m.span() if found else None)
+
+
+def hour_for_part(hour: int, part: str, explicit_ampm: bool) -> int | None:
+    """The 24-hour hour once a day-part is applied, or None when the two do not fit (asked)."""
+    if explicit_ampm:  # already 0..23 from am/pm: the day-part may only agree
+        agrees = {"am": 1 <= hour <= 11, "pm": 12 <= hour <= 23, "night": hour >= 18 or hour <= 5}
+        return hour if agrees[part] else None
+    if part == "am":
+        return hour if hour <= 11 else None
+    if part == "pm":
+        return hour + 12 if 1 <= hour <= 11 else hour if hour >= 12 else None
+    if hour >= 18:
+        return hour
+    return hour + 12 if 6 <= hour <= 11 else None
+
+
+NOW_OR_NO_TIME = [("Now (entry time)", {"precision": "exact"}), ("Time unknown", NO_TIME)]
+
+
+def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
+    """Return (occurrence, question, blanked text, unclear time words).
+
+    Understood time words are blanked (same length) so later steps never read them again as a
+    duration or an amount. Anything time-like that no rule understands is reported, never ignored.
+    """
+    fw = fold(work)
+    blank = list(work)
+    texts: list[str] = []
+
+    def eat(span: tuple[int, int]) -> None:
+        texts.append(work[span[0] : span[1]].strip())
+        blank[span[0] : span[1]] = " " * (span[1] - span[0])
+
+    clock, explicit_ampm, spans = None, False, []
+    if (match := CLOCK.search(work)) is not None:
+        if match["ampm"] is not None:
+            hour, minute = int(match["h2"]), int(match["m2"] or 0)
+            # 19:30 am, 0:30 pm, 7:75 pm cannot be read: nothing is eaten, so it is shown as unclear.
+            if 1 <= hour <= 12 and minute <= 59:
+                pm = match["ampm"][0].lower() == "p"
+                clock, spans = (hour % 12 + (12 if pm else 0), minute), [match.span()]
+                explicit_ampm = True
+        elif match["h1"] is not None:
+            clock, spans = (int(match["h1"]), int(match["m1"])), [match.span()]
+        else:
+            clock, spans = (int(match["h3"]), int(match["m3"] or 0)), [match.span()]
+    elif (match := HOUR_BEFORE_PART.search(fw)) is not None and int(match["h"]) <= 23:
+        clock, spans = (int(match["h"]), 0), [match.span()]
+    if clock is not None:
+        parts = list(DAY_PART.finditer(fw))
+        if parts:
+            kinds = {PART_KIND[m["part"]] for m in parts}
+            hour24 = None
+            if len(kinds) == 1 and not any(m["last"] or m["after"] for m in parts):
+                hour24 = hour_for_part(clock[0], kinds.pop(), explicit_ampm)
+            if hour24 is None:
+                clock, spans = None, []  # asked: the clock and the day-part words stay as unclear
+            else:
+                clock = (hour24, clock[1])
+                spans += [m.span() for m in parts]
+    for span in spans:
+        eat(span)
+    offsets = []
+    for match in DAY_WORDS.finditer(fw):
+        offsets.append(2 if match["two"] else 1 if match["one"] else 0)
+        eat(match.span())
+    ago: tuple[str, int] | None = None
+    for pattern in AGO:
+        if (match := pattern.search(fw)) is not None:
+            groups = match.groupdict()
+            if groups.get("d"):
+                ago = ("days", int(groups["d"]))
+            else:
+                minutes = int(groups.get("h") or 0) * 60
+                ago = ("minutes", minutes + int(groups.get("m") or groups.get("m3") or 0))
+            eat(match.span())
+            break
+    today = now.astimezone(zone).date()
+    dates, date_span = read_dates(fw, today)
+    if date_span is not None:
+        eat(date_span)
+    weekdays: list[int] = []
+    # An appointment may lie ahead, so a bare weekday is not read for it; "next Monday" is never read.
+    if entry_type != "appointment" and WEEKDAY_NOT_PAST.search(fw) is None:
+        for match in WEEKDAY.finditer(fw):
+            weekdays.append(WEEKDAYS[match["day"]])
+            eat(match.span())
+
+    exact = {"precision": "exact"}
+    if not (clock or offsets or ago or dates or weekdays):
+        return exact, None, "".join(blank), []
+    understood = [t for t in texts if t]
+    if (
+        len(offsets) > 1
+        or len(weekdays) > 1
+        or (ago and (clock or offsets or dates or weekdays))
+        or (offsets and dates)
+        or (weekdays and (offsets or dates))
+    ):
+        return exact, None, "".join(blank), understood
+
+    def on(day: date) -> dict:
+        if clock is None:
+            return {"precision": "date_only", "on": day.isoformat()}
+        return {
+            "precision": "exact",
+            "at": iso_utc(datetime.combine(day, time(*clock), tzinfo=zone)),
+        }
+
+    def is_future(occurrence: dict) -> bool:
+        if entry_type == "appointment":
+            return False
+        if occurrence["precision"] == "date_only":
+            return date.fromisoformat(occurrence["on"]) > today
+        if "at" not in occurrence:  # "today" alone: exact with no instant means now
+            return False
+        at = datetime.fromisoformat(occurrence["at"])
+        return (at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
+
+    def label(occurrence: dict) -> str:
+        return occurrence.get("on") or occurrence["at"]
+
+    blanked = "".join(blank)
+    if ago is not None:
+        if ago[0] == "days":
+            occurrence = on(today - timedelta(days=ago[1]))
+        else:
+            occurrence = {"precision": "exact", "at": iso_utc(now - timedelta(minutes=ago[1]))}
+    elif weekdays:
+        back = (today.weekday() - weekdays[0]) % 7
+        days = [today - timedelta(days=back or 7)]
+        if back == 0:
+            days.insert(0, today)
+        options = [(label(o), o) for o in map(on, days) if not is_future(o)]
+        if not options or not all(occurrence_is_valid(o) for _, o in options):
+            return exact, None, blanked, understood
+        prompt = (
+            "Today is that weekday. Which day did you mean?"
+            if back == 0
+            else ("That weekday is read as the most recent one. Which day did you mean?")
+        )
+        return exact, choose_when(prompt, [*options, *NOW_OR_NO_TIME]), blanked, []
+    elif dates:
+        usable: list[tuple[dict, bool]] = []
+        for day, written in dates:
+            moved = False
+            if day > today and entry_type != "appointment" and not written:
+                try:
+                    day, moved = day.replace(year=day.year - 1), True
+                except ValueError:
+                    continue
+            if occurrence_is_valid(on(day)) and not is_future(on(day)):
+                usable.append((on(day), moved))
+        if len(usable) > 1:
+            prompt = "That date can be read two ways. Which did you mean?"
+            options = [(label(o), o) for o, _ in usable]
+            return exact, choose_when(prompt, options), blanked, []
+        if len(usable) == 1 and usable[0][1]:
+            prompt = "That date is later than today. Which did you mean?"
+            options = [(label(usable[0][0]), usable[0][0]), *NOW_OR_NO_TIME]
+            return exact, choose_when(prompt, options), blanked, []
+        if not usable:
+            if not occurrence_is_valid(on(dates[0][0])):
+                return exact, None, blanked, understood
+            prompt = "That date is later than today. Which did you mean?"
+            return exact, choose_when(prompt, NOW_OR_NO_TIME), blanked, []
+        occurrence = usable[0][0]
+    else:
+        back = offsets[0] if offsets else 0
+        occurrence = exact if clock is None and not back else on(today - timedelta(days=back))
+        if not occurrence_is_valid(occurrence):
+            return exact, None, blanked, understood
+        if is_future(occurrence):
+            if back:
+                return exact, None, blanked, understood
+            earlier = on(today - timedelta(days=1))
+            options = [("Yesterday at that time", earlier), ("Now (entry time)", exact)]
+            question = choose_when("That time is later than now. Which did you mean?", options)
+            return occurrence, question, blanked, []
+    if not occurrence_is_valid(occurrence):
+        return exact, None, blanked, understood
+    return occurrence, None, blanked, []
+
+
+def quantity_beside(folded: str, span: tuple[int, int]) -> bool:
+    """True when a quantity word or number sits directly beside the duration words (D1)."""
+    return (
+        QUANTITY_BEFORE.search(folded[: span[0]]) is not None
+        or QUANTITY_AFTER.search(folded[span[1] :]) is not None
+    )
+
+
+def worded_duration(folded: str) -> tuple[int, tuple[int, int]] | None:
+    """Read "an hour and a half", "three quarters of an hour", "half an hour", "two hours".
+
+    A match with a quantity word beside it is not read (None): the caller leaves the words in the
+    text so they are shown as not understood, never as a round number.
+    """
+
+    def count(raw: str | None) -> int:
+        return 1 if raw is None else int(raw) if raw.isdigit() else NUMBER_WORDS[raw]
+
+    found: tuple[int, tuple[int, int]] | None = None
+    if (m := LESS_QUARTER.search(folded)) is not None:
+        found = count(m["n"]) * 60 - 15, m.span()
+    elif (m := QUARTER_HOUR.search(folded)) is not None:
+        found = (45 if m["three"] else 15), m.span()
+    elif (m := WORD_HOURS_PART.search(folded)) is not None:
+        extra = 30 if m["half"] else 45 if m["three"] else 15
+        found = count(m["n"]) * 60 + extra, m.span()
+    elif (m := HALF_HOUR.search(folded)) is not None:
+        found = 30, m.span()
+    elif (m := WORD_HOURS.search(folded)) is not None:
+        found = NUMBER_WORDS[m["n"]] * 60, m.span()
+    if found is None or quantity_beside(folded, found[1]):
+        return None
+    return found
+
+
+def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
+    """Extract values. ``used`` maps each value to the (start, end) of the text it came from."""
+    values: dict = {}
+    if entry_type == "feeding":
+        if has(folded, ("breast", "allait", "teta", "pecho", "nursed")):
+            values["kind"] = "breast"
+        elif has(folded, ("bottle", "biberon")):
+            values["kind"] = "bottle"
+        if (m := ML.search(fragment)) is not None:
+            values["amount_ml"] = number(m["n"])
+            used["amount_ml"] = m.span()
+        if (m := MINUTES.search(fragment)) is not None:
+            values["duration_min"] = int(m["n"])
+            used["duration_min"] = m.span()
+        eaten = EAT_VERBS.search(fragment)
+        if eaten:
+            body = CLOCK.sub("", eaten["foods"])
+            foods = [f.strip(" .") for f in CONJUNCTION.split(body)]
+            foods = [f for f in foods if f and len(f) <= 64 and not re.search(r"\d", f)]
+            if foods and "kind" not in values:
+                values["kind"] = "solid"
+            if foods:
+                values["foods"] = foods[:12]
+    elif entry_type == "diaper":
+        wet, dirty = has(folded, DIAPER_WET), has(folded, DIAPER_DIRTY)
+        if wet and dirty:
+            values["kind"] = "both"
+        elif wet:
+            values["kind"] = "wet"
+        elif dirty:
+            values["kind"] = "dirty"
+    elif entry_type == "sleep":
+        if has(folded, SLEEP_ENDED):
+            values["phase"] = "ended"
+        elif has(folded, SLEEP_STARTED):
+            values["phase"] = "started"
+        if (found := worded_duration(folded)) is not None:
+            values["duration_min"], used["duration_min"] = found
+        else:
+            for pattern in SLEEP_DURATION:
+                if (m := pattern.search(folded)) is not None:
+                    if quantity_beside(folded, m.span()):
+                        break
+                    groups = m.groupdict()
+                    hours = int(groups.get("h") or 0)
+                    minutes = int(groups.get("m") or groups.get("m3") or 0)
+                    values["duration_min"] = hours * 60 + minutes
+                    used["duration_min"] = m.span()
+                    break
+    elif entry_type == "hygiene":
+        for kind, words in HYGIENE_KIND.items():
+            if has(folded, words):
+                values["kind"] = kind
+                break
+    elif entry_type == "medicine":
+        values["kind"] = (
+            "vitamin" if has(folded, ("vitamin", "vitamine", "vitamina")) else "medicine"
+        )
+        if (m := VITAMIN.search(fragment)) is not None:
+            values["name"] = f"vitamin {m['l'].upper()}"
+            used["name"] = m.span()
+        if (m := MEDICINE_AMOUNT.search(fragment)) is not None:
+            unit = m["u"].lower()
+            unit = "drops" if unit.startswith(("drop", "goutte", "gota")) else unit
+            values["amount"], values["unit"] = number(m["n"]), unit
+            used["amount"] = m.span()
+    elif entry_type == "temperature":
+        if (m := TEMPERATURE.search(fragment)) is not None:
+            unit = next((m[g] for g in ("u1", "u2", "u3", "u4") if m[g]), None)
+            if unit:
+                values["value"], values["unit"] = number(m["n"]), unit.upper()
+                used["value"] = m.span()
+    elif entry_type == "symptom":
+        for word in SYMPTOM_NAME:
+            found = re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", fold(fragment))
+            if found:
+                values["name"] = word
+                break
+    elif entry_type == "mood":
+        for mood, words in MOOD_WORDS.items():
+            if has(folded, words):
+                values["mood"] = mood
+                break
+    elif entry_type == "growth":
+        if (m := WEIGHT_KG.search(fragment)) is not None:
+            values["weight_g"] = str(round(float(number(m["n"])) * 1000, 1)).rstrip("0").rstrip(".")
+            used["weight_g"] = m.span()
+        if (m := LENGTH_CM.search(fragment)) is not None:
+            values["length_cm"] = number(m["n"])
+            used["length_cm"] = m.span()
+    elif entry_type in {"milestone", "observation"}:
+        values["text"] = fragment.strip()
+    elif entry_type == "appointment":
+        values["title"] = fragment.strip()[:200]
+    return values
+
+
+def followups_for(entry_type: str, values: dict) -> list[dict]:
+    result = []
+    if (
+        entry_type == "feeding"
+        and "amount_ml" not in values
+        and values.get("kind") in {"bottle", None}
+        and "foods" not in values
+    ):
+        result.append({"field": "amount_ml", "kind": "number", "label": "How many ml? (optional)"})
+    if entry_type == "diaper" and "kind" not in values:
+        result.append(
+            {
+                "field": "kind",
+                "kind": "choice",
+                "label": "Wet, dirty or both? (optional)",
+                "options": ["wet", "dirty", "both"],
+            }
+        )
+    if entry_type == "medicine" and "name" not in values:
+        result.append({"field": "name", "kind": "text", "label": "Which one? (optional)"})
+    return result
+
+
+def type_options(matches: list[str], negated: bool) -> list[str]:
+    """Observation first when nothing was recognised or the text says it did not happen (C2, C7)."""
+    others = [name for name in ENTRY_TYPES if name != "observation"]
+    if negated:
+        return ["observation", *matches]
+    if matches:
+        return [*matches, "observation"]
+    return ["observation", *others]
+
+
+def question_for_types(options: list[str]) -> dict:
+    return {
+        "kind": "choose_type",
+        "prompt": "What should this be saved as?",
+        "options": options,
+    }
+
+
+def shown(token: str) -> str:
+    token = " ".join(token.split())
+    return f"“{token[:30]}”"
+
+
+def unit_check(leftover: str, values: dict) -> tuple[str | None, list[dict], str]:
+    """A temperature with no unit is confirmed as °C when plausible, otherwise asked (C8).
+
+    Returns (sentence for the question, followups, leftover with the number blanked).
+    """
+    match = UNITLESS_TEMPERATURE.search(fold(leftover))
+    if match is None:
+        return None, [], leftover
+    leftover = (
+        leftover[: match.start()] + " " * (match.end() - match.start()) + leftover[match.end() :]
+    )
+    raw = number(match["n"])
+    candidate = {"value": raw, "unit": "C"}
+    if not value_problem("temperature", candidate):
+        values.update(candidate)
+        return f"No unit given: {shown(match['n'])} is read as °C. Is that right?", [], leftover
+    return (
+        f"No unit given for {shown(match['n'])}. Enter the value and unit below.",
+        [
+            {"field": "value", "kind": "number", "label": "Temperature value"},
+            {
+                "field": "unit",
+                "kind": "choice",
+                "label": "Unit: C or F?",
+                "options": ["C", "F"],
+            },
+        ],
+        leftover,
+    )
+
+
+def unclear_parts(entry_type: str, leftover: str) -> tuple[list[str], list[str]]:
+    """Return (time words, numbers) that nothing understood or used (C1, C3).
+
+    Types whose text is kept whole (milestone, observation, appointment) never lose a number.
+    """
+    times = []
+    for match in TIME_HINT.finditer(fold(leftover)):
+        times.append(leftover[match.start() : match.end()])
+        leftover = (
+            leftover[: match.start()]
+            + " " * (match.end() - match.start())
+            + leftover[match.end() :]
+        )
+    if entry_type in {"milestone", "observation", "appointment"}:
+        return times, []
+    return times, LEFTOVER_NUMBER.findall(leftover)
+
+
+def ask_question(
+    question: dict | None,
+    occurrence: dict,
+    unclear_time: list[str],
+    unclear: list[str],
+    sentence: str | None,
+    keep_label: str | None = None,
+) -> dict | None:
+    """Fold every doubt about one fragment into a single inline question the parent can answer."""
+    if question is None and not (unclear_time or unclear or sentence):
+        return None
+    parts = []
+    if unclear_time or unclear:
+        words = [*unclear_time, *unclear][:4]
+        parts.append("Not understood: " + ", ".join(shown(t) for t in words) + ".")
+    if sentence:
+        parts.append(sentence)
+    if question is not None:
+        parts.append(question["prompt"])
+        options = question["options"]
+    elif unclear_time:
+        parts.append("When did this happen?")
+        options = [{"label": label, "occurrence": occ} for label, occ in NOW_OR_NO_TIME]
+    else:
+        if not sentence:
+            parts.append("Check it before saving.")
+        label = keep_label or ("Yes, keep it" if sentence else "Save as shown")
+        options = [{"label": label, "occurrence": occurrence}]
+    return {"kind": "choose_occurrence", "prompt": " ".join(parts)[:200], "options": options}
+
+
+def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
+    """Return proposals for ``text``. Every proposal has ``status`` clear or needs_decision."""
+    proposals = []
+    for index, fragment in enumerate(fragments(text), start=1):
+        folded = fold(fragment)
+        matches = classify(folded)
+        negated = (
+            NEGATION.search(folded) is not None
+            or NOT_DONE.search(folded) is not None
+            or (
+                GIVEN_BACK.search(folded) is not None
+                and bool({"medicine", "feeding"} & set(matches))
+            )
+        )
+        base = {
+            "ref": f"p{index}",
+            "source_text": fragment[:500],
+            "note": None,
+            "followups": [],
+            "when_question": None,
+        }
+        if negated or len(matches) != 1:
+            options = type_options(matches, negated)
+            # The time is read here too (D2): a clear time is carried to whatever type is chosen; a
+            # time that needs a question, or was not understood, is asked in its own question and
+            # the item is not ready until that is answered.
+            work = fragment if len(folded) == len(fragment) else folded
+            occurrence, when_q, blanked, unclear_time = read_when(work, now, zone, None)
+            hint_words, _ = unclear_parts("observation", blanked)
+            when_question = ask_question(when_q, occurrence, [*unclear_time, *hint_words], [], None)
+            if len(fragment) > 500:
+                options = [o for o in options if o != "observation"]
+            proposals.append(
+                {
+                    **base,
+                    "type": None,
+                    "occurrence": occurrence,
+                    "values": {},
+                    "status": "needs_decision",
+                    "question": question_for_types(options),
+                    "when_question": when_question,
+                }
+            )
+            continue
+        entry_type = matches[0]
+        work = fragment if len(folded) == len(fragment) else folded
+        occurrence, question, blanked, unclear_time = read_when(work, now, zone, entry_type)
+        used: dict = {}
+        values = values_for(entry_type, blanked, fold(blanked), used)
+        if value_problem(entry_type, values):
+            # A half-understood value is dropped rather than guessed; it is then shown as unused.
+            values = {k: v for k, v in values.items() if not value_problem(entry_type, {k: v})}
+            if value_problem(entry_type, values):
+                values = {}
+        leftover = blanked
+        for key, (start, end) in used.items():
+            if key in values:
+                leftover = leftover[:start] + " " * (end - start) + leftover[end:]
+        sentence, extra_followups = None, []
+        if entry_type == "temperature" and "value" not in values:
+            sentence, extra_followups, leftover = unit_check(leftover, values)
+        hint_words, numbers = unclear_parts(entry_type, leftover)
+        keep_label, length_followups = None, []
+        if entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
+            # The length was written but not read: ask for the length, never for the time.
+            length = [w for w in hint_words if DURATION_HINT.search(fold(w))]
+            words = [*length, *numbers][:4]
+            if words:
+                hint_words = [w for w in hint_words if w not in length]
+                numbers = []
+                shown_words = ", ".join(shown(w) for w in words)
+                length_sentence = f"Not understood: {shown_words}. Enter the sleep length after, or"
+                if sentence is None and not (unclear_time or hint_words):
+                    sentence = f"{length_sentence} save without it."
+                    keep_label = "Save without the length"
+                else:
+                    sentence = f"{length_sentence} leave it out."
+                    keep_label = None
+                length_followups = [
+                    {
+                        "field": "duration_min",
+                        "kind": "number",
+                        "label": "How long, in minutes? (optional)",
+                    }
+                ]
+        question = ask_question(
+            question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
+        )
+        proposals.append(
+            {
+                **base,
+                "type": entry_type,
+                "occurrence": occurrence,
+                "values": canonical_values(entry_type, values)
+                if not value_problem(entry_type, values)
+                else {},
+                "status": "needs_decision" if question else "clear",
+                "question": question,
+                "followups": [
+                    *followups_for(entry_type, values),
+                    *extra_followups,
+                    *length_followups,
+                ],
+            }
+        )
+    if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):
+        raise RuntimeError("care proposal produced an entry type outside ENTRY_TYPES")
+    return proposals

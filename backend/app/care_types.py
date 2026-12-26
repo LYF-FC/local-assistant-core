@@ -1,0 +1,437 @@
+"""Spec 121: pure rules for the parent-only childcare journal. No database, no clock, no network.
+
+Every value a parent confirms is validated here. Unknown fields, ``null``, blank text and half-given
+amount/unit pairs are refused; an omitted value stays unknown. The canonical form is deterministic so
+a retry can be told from a changed request: object keys sorted, UTF-8, compact separators, instants
+as UTC ``YYYY-MM-DDTHH:MM:SS.ffffffZ``, decimals as plain minimal strings, list order preserved, absent
+fields omitted (never ``null``). ``null`` appears only for the ``at``/``on`` of an occurrence.
+"""
+
+import hashlib
+import json
+import re
+import uuid
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
+
+LOCK_NAMESPACE = 1508311
+MERGE_WINDOW_MINUTES = 30
+SAME_PARENT_MEDICINE_WINDOW_HOURS = 4  # owner decision of 24 December 2026 (C9)
+FUTURE_TOLERANCE_MINUTES = 5
+EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)
+EARLIEST_DAY = EARLIEST.date()
+LATEST_DAY = LATEST.date()
+
+ENTRY_TYPES = (
+    "feeding",
+    "diaper",
+    "sleep",
+    "hygiene",
+    "medicine",
+    "observation",
+    "temperature",
+    "symptom",
+    "mood",
+    "growth",
+    "milestone",
+    "vaccine",
+    "appointment",
+)
+EntryType = Literal[
+    "feeding",
+    "diaper",
+    "sleep",
+    "hygiene",
+    "medicine",
+    "observation",
+    "temperature",
+    "symptom",
+    "mood",
+    "growth",
+    "milestone",
+    "vaccine",
+    "appointment",
+]
+
+
+def lock_key(journal_id: uuid.UUID) -> int:
+    """Second advisory-lock key: first four bytes of SHA-256 over the 16-byte UUID, signed big-endian.
+
+    A collision only serialises two unrelated journals; it never grants access.
+    """
+    return int.from_bytes(hashlib.sha256(journal_id.bytes).digest()[:4], "big", signed=True)
+
+
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+Medium = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
+Amount = Annotated[Decimal, Field(gt=0, lt=100000, max_digits=8, decimal_places=2)]
+
+
+class _Values(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def only_provided(cls, data):
+        if isinstance(data, dict) and any(v is None or isinstance(v, bool) for v in data.values()):
+            raise ValueError("Omit unknown values instead of sending null or booleans")
+        return data
+
+
+class Feeding(_Values):
+    kind: Literal["breast", "bottle", "solid", "other"] | None = None
+    amount_ml: Amount | None = None
+    duration_min: Minutes | None = None
+    foods: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+
+
+class Diaper(_Values):
+    kind: Literal["wet", "dirty", "both", "dry"] | None = None
+
+
+class Sleep(_Values):
+    phase: Literal["started", "ended", "slept"] | None = None
+    duration_min: Minutes | None = None
+
+
+class Hygiene(_Values):
+    kind: Literal["bath", "nails", "skin_care", "teeth", "hair", "other"] | None = None
+    product: Short | None = None
+
+
+class Medicine(_Values):
+    kind: Literal["vitamin", "medicine"] | None = None
+    name: Short | None = None
+    amount: Amount | None = None
+    unit: Literal["ml", "mg", "g", "drops", "tablets", "sachets"] | None = None
+
+    @model_validator(mode="after")
+    def pair(self):
+        if (self.amount is None) != (self.unit is None):
+            raise ValueError("An amount needs its unit and a unit needs its amount")
+        return self
+
+
+class Observation(_Values):
+    text: Long
+
+
+class Temperature(_Values):
+    value: Annotated[Decimal, Field(gt=0, lt=200, max_digits=5, decimal_places=1)] | None = None
+    unit: Literal["C", "F"] | None = None
+
+    @model_validator(mode="after")
+    def plausible(self):
+        if (self.value is None) != (self.unit is None):
+            raise ValueError("A temperature needs its unit and a unit needs its value")
+        if self.value is not None:
+            low, high = (
+                (Decimal(30), Decimal(45)) if self.unit == "C" else (Decimal(86), Decimal(113))
+            )
+            if not low <= self.value <= high:
+                raise ValueError("Temperature outside the plausible range for its unit")
+        return self
+
+
+class Symptom(_Values):
+    name: Short | None = None
+    details: Long | None = None
+
+
+class Mood(_Values):
+    mood: Literal["calm", "happy", "fussy", "crying", "tired", "other"] | None = None
+
+
+class Growth(_Values):
+    weight_g: Annotated[Decimal, Field(gt=0, lt=50000, max_digits=7, decimal_places=1)] | None = (
+        None
+    )
+    length_cm: Annotated[Decimal, Field(gt=0, lt=250, max_digits=5, decimal_places=1)] | None = None
+    head_cm: Annotated[Decimal, Field(gt=0, lt=100, max_digits=5, decimal_places=1)] | None = None
+
+
+class Milestone(_Values):
+    text: Long
+
+
+class Vaccine(_Values):
+    name: Short | None = None
+
+
+class Appointment(_Values):
+    title: Medium | None = None
+    details: Long | None = None
+
+
+VALUE_MODELS: dict[str, type[_Values]] = {
+    "feeding": Feeding,
+    "diaper": Diaper,
+    "sleep": Sleep,
+    "hygiene": Hygiene,
+    "medicine": Medicine,
+    "observation": Observation,
+    "temperature": Temperature,
+    "symptom": Symptom,
+    "mood": Mood,
+    "growth": Growth,
+    "milestone": Milestone,
+    "vaccine": Vaccine,
+    "appointment": Appointment,
+}
+if set(VALUE_MODELS) != set(ENTRY_TYPES):
+    raise RuntimeError("VALUE_MODELS must cover exactly ENTRY_TYPES")
+
+
+def canonical_decimal(value: Decimal) -> str:
+    return format(value.normalize(), "f")
+
+
+def canonical_instant(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def canonical_values(entry_type: str, raw: object) -> dict:
+    """Validate typed values and return their canonical, JSON-ready form (provided fields only)."""
+    if entry_type not in VALUE_MODELS or not isinstance(raw, dict):
+        raise ValueError("Invalid values")
+    model = VALUE_MODELS[entry_type].model_validate(raw)
+    result: dict = {}
+    for key, value in model.model_dump(exclude_unset=True).items():
+        result[key] = canonical_decimal(value) if isinstance(value, Decimal) else value
+    return result
+
+
+def value_problem(entry_type: str, raw: object) -> bool:
+    try:
+        canonical_values(entry_type, raw)
+    except (ValueError, ValidationError):
+        return True
+    return False
+
+
+def field_names(entry_type: str) -> frozenset[str]:
+    return frozenset(VALUE_MODELS[entry_type].model_fields)
+
+
+class OccurrenceInput(BaseModel):
+    """What a parent supplies. No ``at`` and exact precision means "when I save this"."""
+
+    model_config = ConfigDict(extra="forbid")
+    precision: Literal["exact", "date_only", "unknown"] = "exact"
+    at: AwareDatetime | None = None
+    on: date | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.precision == "exact" and self.on is not None:
+            raise ValueError("An exact occurrence has no date-only value")
+        if self.precision == "date_only" and (self.on is None or self.at is not None):
+            raise ValueError("A date-only occurrence needs exactly a date")
+        if self.precision == "unknown" and (self.at is not None or self.on is not None):
+            raise ValueError("An unknown occurrence carries no time")
+        if self.at is not None and (self.at < EARLIEST or self.at > LATEST):
+            raise ValueError("Occurrence is outside the supported range")
+        if self.on is not None and not EARLIEST_DAY <= self.on <= LATEST_DAY:
+            raise ValueError("Occurrence is outside the supported range")
+        return self
+
+    @property
+    def explicit(self) -> bool:
+        return not (self.precision == "exact" and self.at is None)
+
+    def canonical(self) -> dict:
+        return {
+            "precision": self.precision,
+            "at": canonical_instant(self.at) if self.at is not None else None,
+            "on": self.on.isoformat() if self.on is not None else None,
+        }
+
+
+class Resolved:
+    """An occurrence after the server filled in the entry time where the parent gave none."""
+
+    __slots__ = ("at", "on", "precision", "source")
+
+    def __init__(self, precision, at, on, source):
+        self.precision, self.at, self.on, self.source = precision, at, on, source
+
+    def as_view(self) -> dict:
+        return {
+            "precision": self.precision,
+            "at": self.at.astimezone(UTC).isoformat().replace("+00:00", "Z") if self.at else None,
+            "on": self.on.isoformat() if self.on else None,
+            "source": self.source,
+        }
+
+
+def resolve_occurrence(
+    value: OccurrenceInput, entered_at: datetime, *, correction=False
+) -> Resolved:
+    if value.precision == "exact" and value.at is None:
+        if correction:
+            raise ValueError("A corrected exact time must be given")
+        return Resolved("exact", entered_at, None, "entry_time")
+    return Resolved(
+        value.precision,
+        value.at.astimezone(UTC) if value.at else None,
+        value.on,
+        "correction" if correction else "explicit",
+    )
+
+
+def future_problem(entry_type: str, resolved: Resolved, now: datetime, today: date) -> bool:
+    """Only appointments may lie ahead. ``today`` is the date in the journal's timezone."""
+    if entry_type == "appointment":
+        return False
+    if resolved.on is not None:
+        return resolved.on > today
+    if resolved.at is None:
+        return False
+    return (resolved.at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
+
+
+SubmissionKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+FIELD_NAME = re.compile(r"^[a-z_]{1,24}$")
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["same", "different"]
+    candidate_id: uuid.UUID
+    candidate_revision: int = Field(strict=True, ge=1)
+    resolutions: dict[str, Literal["keep_existing", "use_incoming"]] = Field(
+        default_factory=dict, max_length=24
+    )
+
+    @model_validator(mode="after")
+    def resolutions_only_for_same(self):
+        if self.resolutions and self.decision != "same":
+            raise ValueError("Resolutions apply only to a same-event decision")
+        if any(not FIELD_NAME.fullmatch(key) for key in self.resolutions):
+            raise ValueError("Invalid resolution field")
+        return self
+
+    def canonical(self) -> dict:
+        return {
+            "decision": self.decision,
+            "candidate_id": str(self.candidate_id),
+            "candidate_revision": self.candidate_revision,
+            "resolutions": dict(sorted(self.resolutions.items())),
+        }
+
+
+class ConfirmItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ref: Annotated[str, StringConstraints(max_length=32)] | None = None
+    type: EntryType
+    occurrence: OccurrenceInput = Field(default_factory=OccurrenceInput)
+    values: dict = Field(default_factory=dict)
+    note: Long | None = None
+    duplicate_decision: Decision | None = None
+
+    @model_validator(mode="after")
+    def typed(self):
+        self.values = canonical_values(self.type, self.values)
+        return self
+
+    def canonical(self) -> dict:
+        item = {
+            "type": self.type,
+            "occurrence": self.occurrence.canonical(),
+            "values": self.values,
+        }
+        if self.note is not None:
+            item["note"] = self.note
+        if self.duplicate_decision is not None:
+            item["duplicate_decision"] = self.duplicate_decision.canonical()
+        return item
+
+
+class ConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    journal_id: uuid.UUID
+    submission_key: SubmissionKey
+    items: list[ConfirmItem] = Field(min_length=1, max_length=20)
+
+
+class DraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    journal_id: uuid.UUID
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    language: Literal["en", "fr", "es"]
+
+
+class JournalOnly(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    journal_id: uuid.UUID
+
+
+class TimelineRequest(JournalOnly):
+    day: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
+
+
+class CorrectRequest(JournalOnly):
+    """``clear_values`` and ``clear_note`` are the only way to remove something; omitted stays as is."""
+
+    expected_revision: int = Field(strict=True, ge=1)
+    occurrence: OccurrenceInput | None = None
+    values: dict | None = None
+    note: Long | None = None
+    clear_values: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    clear_note: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def something(self):
+        if (
+            self.occurrence is None
+            and not self.values
+            and self.note is None
+            and self.clear_values is None
+            and self.clear_note is None
+        ):
+            raise ValueError("Nothing to correct")
+        if self.clear_note is not None and self.note is not None:
+            raise ValueError("A note cannot be both set and cleared")
+        if self.clear_values is not None:
+            if len(set(self.clear_values)) != len(self.clear_values):
+                raise ValueError("A value is cleared once")
+            if set(self.clear_values) & set(self.values or {}):
+                raise ValueError("A value cannot be both set and cleared")
+        if (
+            self.occurrence is not None
+            and self.occurrence.precision == "exact"
+            and self.occurrence.at is None
+        ):
+            raise ValueError("A corrected exact time must be given")
+        return self
+
+
+class VoidRequest(JournalOnly):
+    expected_revision: int = Field(strict=True, ge=1)
+    reason: Medium
+
+
+def canonical_json(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
+
+def payload_digest(journal_id: uuid.UUID, items: list[dict]) -> str:
+    return hashlib.sha256(
+        canonical_json({"v": 1, "journal_id": str(journal_id), "items": items})
+    ).hexdigest()

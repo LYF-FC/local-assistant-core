@@ -200,6 +200,19 @@ PYLANES
   compose run --rm -T migrate python - seed < scripts/browser-fixtures.py
   compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
   BUTLER_APPROVALS_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh approvals.spec.ts
+  # Childcare journal (spec 121, migration 0057): its own fresh stack. The synthetic parents,
+  # the journal and its memberships are provisioned through the privileged migration container only; the
+  # runtime account must refuse the same provisioning. Afterwards the same container checks the committed
+  # result and that no journal content reached the audit trail.
+  compose down --volumes --remove-orphans
+  compose up -d --wait --wait-timeout 180
+  compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  if compose run --rm -T --no-deps api python - seed < scripts/care-browser-fixtures.py >/dev/null 2>&1; then
+    echo 'Runtime account unexpectedly accepted privileged care journal provisioning' >&2; exit 1
+  fi
+  compose run --rm -T migrate python - seed < scripts/care-browser-fixtures.py
+  BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-journal.spec.ts
+  compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
   # test stack rather than clearing counters, waiting or weakening authentication.

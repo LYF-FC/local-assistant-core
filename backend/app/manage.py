@@ -17,8 +17,10 @@ from app.db import SessionLocal
 from app.models import AuditEvent, AuthSession, Credential, Scope, User, UserScope
 from app.runtime_role import ROLE as RUNTIME_ROLE
 
-# Spec 118: the dedicated family installation may be given exactly these scopes by this command.
-FAMILY_SCOPES = frozenset({"household_shared", "technical_admin"})
+# Spec 118 (+ spec 121 C6 `parents_child`): the dedicated family installation may be given exactly these
+# scopes by this command. `parents_child` alone gives no journal access: a parent also needs an active
+# journal membership, which only `app.care_provisioning` creates.
+FAMILY_SCOPES = frozenset({"household_shared", "technical_admin", "parents_child"})
 
 
 def record(db: Session, event: str, user: User, before=None, after=None) -> None:
