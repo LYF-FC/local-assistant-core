@@ -155,7 +155,7 @@ say "destination marked; root id $ROOT_ID"
 pilot build > "$RUN/logs/build.log" 2>&1 || { tail -n 40 "$RUN/logs/build.log" >&2; die "build failed"; }
 pilot up -d --wait --wait-timeout 300 api web caddy pdf_worker > "$RUN/logs/up.log" 2>&1 || { tail -n 40 "$RUN/logs/up.log" >&2; die "stack did not become healthy"; }
 VERSION="$(pilot exec -T postgres psql -U butler -d "$DATABASE" -Atc 'SELECT version_num FROM alembic_version')"
-[ "$VERSION" = 0056_background_ocr_jobs ] || die "database is at migration '$VERSION', not 0056_background_ocr_jobs"
+[ "$VERSION" = 0057_care_journal ] || die "database is at migration '$VERSION', not 0057_care_journal"
 ROLE="$(pilot exec -T postgres psql -U butler -d "$DATABASE" -Atc "SELECT rolname || ':super=' || rolsuper::text || ':bypassrls=' || rolbypassrls::text FROM pg_roles WHERE rolname='butler_runtime'")"
 [ "$ROLE" = "butler_runtime:super=false:bypassrls=false" ] || die "runtime role is '$ROLE'"
 say "disposable database at migration $VERSION; runtime role $ROLE"
