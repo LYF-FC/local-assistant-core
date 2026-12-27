@@ -764,7 +764,7 @@ def test_the_runtime_role_cannot_confirm_a_pairing_and_confirmation_needs_its_ow
     refused(
         owner,
         "UPDATE oidc_enrollments SET state = 'cancelled', confirmed_at = now() WHERE id = :i",
-        "only a confirmed",
+        "Only a confirmed",
         i=pairing,
     )
     refused(
