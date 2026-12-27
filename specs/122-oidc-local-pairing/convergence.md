@@ -212,3 +212,25 @@ Items O4, O5 and O6 of the owner handoff of 24 December 2026.
 | PostgreSQL | none touched | not run |
 
 **Remains.** Hosted run for `calendars.spec.ts`. Cancelling instead of reading was not tested (question 26). Status records are updated in the A6 step.
+
+## Tenth slice: placed after 0057, two database gaps closed (task `t_b8094221`, from head `fdcfc58`, main `ba3f598`)
+
+Nothing here is an acceptance. The migration text, the trigger changes and the grants **await owner approval of the exact final head** (owner condition 2, relayed by the A1 handoff of 27 December 2026; I did not read the card). No PostgreSQL, Docker or browser was available.
+
+**Implemented.** Main `ba3f598` merged (merge commit has main as second parent; resolved with the reconciled tree). Nine head-pin conflicts resolved to the new head name. `r122_oidc_pairing` renamed `0058_oidc_pairing` on `0057_care_journal`; `0057` untouched. `test_care_journal_postgres.py` now expects the new head. Gap (a): the enrollment trigger refuses `confirmed` without `confirmed_at` and the same account's active link for the same pair. Gap (b): the session trigger refuses crossed accounts, a revoked link, a revoked or unknown session, takes share locks on the link and browser rows (function now `SECURITY DEFINER`), and labels are immutable. Details, residual runtime-role cancel/propose ability and the deadlock risk are in `spec.md` (tenth slice, questions 27-29).
+
+**Order of work (honest).** Code first, then `spec.md`, `plan.md` and `tasks.md`, then read against each other. The spec was not written before the code in this slice.
+
+**Tested**
+
+| Level | What | Result |
+|---|---|---|
+| In-process / offline SQL | `-k "oidc or calendar_schema or care_types"` incl. new `test_oidc_migration.py` assertions for both gaps | 233 passed |
+| `make check` | ruff and format passed; pytest: 51 failed, 4480 passed, 652 errors, 1521 deselected | all failures and errors are in `test_recovery_set_*`, `test_recovery_staging.py` and one `test_calendar_fetch.py` test, the same files and counts as earlier slices; I did not run the base commit, so "pre-existing" is an inference |
+| `make policy`, `make frontend` | repository policy and CI scope tests; frontend tests and build | finished without error output in the tail I read |
+| Disposable PostgreSQL | `test_oidc_postgres.py`: runtime role and owner cannot confirm without the matching active link, crossed-account and revoked-link/session labels refused, correct label accepted on the restricted role, labels immutable, two lock-wait race tests | **written, not run** (collected only); the trigger SQL has never executed, including `FOR SHARE` inside `SECURITY DEFINER` under the restricted role |
+| Browser phase | no browser test added or changed; nothing to switch on in `scripts/test-containers.sh` | not run |
+
+**Remains.** Run the PostgreSQL module on a disposable database (hosted CI runs all integration tests); owner approval of the exact head; open questions 1-29 in `spec.md`. Status records are updated in the A6 step.
+
+**Incident in this session.** Midway, something outside my session ran `git reset` in this worktree (dropping the merge state), reverted the contents of the migration file and added a line to `PROJECT_MASTER.md`. I re-applied my four migration edits, restored `PROJECT_MASTER.md` to main's version, and rebuilt the merge. Cause unknown.
