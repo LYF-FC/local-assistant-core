@@ -563,6 +563,16 @@ group(
                 "test_care_journal.py::test_a_voided_entry_leaves_timeline_latest_and_duplicate_checks_but_stays_in_history",
             ),
         ),
+        (
+            "POST",
+            "/export",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_export.py::test_export_refuses_everyone_who_is_not_an_active_parent_member",
+                "test_care_export.py::test_a_revoked_parent_is_refused_the_export_with_a_live_session",
+            ),
+        ),
     ],
 )
 group(
