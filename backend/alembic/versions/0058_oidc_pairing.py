@@ -1,12 +1,19 @@
-"""Spec 122 (provisional number): OIDC account links, pairing requests, approved browsers and transactions.
+"""Spec 122: OIDC account links, pairing requests, approved browsers and transactions.
 
-Revision ID: r122_oidc_pairing
-Revises: 0056_background_ocr_jobs
+Revision ID: 0058_oidc_pairing
+Revises: 0057_care_journal
 
-DRAFT, provisional label. Spec 121 already uses migration 0057: re-thread this revision against reconciled main
-when it is published. The tables, constraints, seals and the runtime-role grants in ``runtime_role.py`` are the
-author's proposal and await the owner's approval (spec.md, "Database change"). Do not apply to a non-disposable
-database before then.
+Placed after migration 0057 (Spec 121, merged). The owner approved the design and the grants with conditions on
+25 December 2026 (not a final approval); the exact text below, including the two closures described next, is
+reviewed with the final head. See spec.md, "Database change". Do not apply to a non-disposable database before
+the owner approves that exact head.
+
+Two integrity closures were added when the revision was placed after 0057. (a) An enrollment becomes
+``confirmed`` only with a confirmation time and the active link for the same account, issuer and subject, so the
+restricted runtime role, which can write ``state`` but cannot write ``confirmed_at`` or insert a link, can no longer
+confirm a pairing. (b) A session label is refused unless its link is not revoked, its browser is approved and
+unexpired, and the link, the browser and the session belong to one account and the session is not revoked; the
+check takes share locks so a concurrent revocation cannot leave a live session behind; a label can never be changed.
 
 Five tables: ``oidc_links`` (issuer and subject linked to one existing account, written only by the privileged
 connection), ``oidc_enrollments`` (single-use link requests), ``oidc_browsers`` (device cookie hashes, pending until
@@ -33,8 +40,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "r122_oidc_pairing"
-down_revision = "0056_background_ocr_jobs"
+revision = "0058_oidc_pairing"
+down_revision = "0057_care_journal"
 branch_labels = None
 depends_on = None
 
@@ -66,7 +73,7 @@ BEGIN
     RAISE EXCEPTION 'OIDC enrollments are sealed' USING ERRCODE = '23514';
   END IF;
   IF TG_OP = 'INSERT' THEN
-    IF NEW.state <> 'open' THEN
+    IF NEW.state <> 'open' OR NEW.confirmed_at IS NOT NULL THEN
       RAISE EXCEPTION 'An OIDC enrollment starts open' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
@@ -88,6 +95,19 @@ BEGIN
     OR NEW.pending_hint IS DISTINCT FROM OLD.pending_hint
     OR NEW.recorded_at IS DISTINCT FROM OLD.recorded_at) THEN
     RAISE EXCEPTION 'A recorded pairing is immutable' USING ERRCODE = '23514';
+  END IF;
+  -- Confirmation belongs to the local operator: it needs a confirmation time (a column the restricted runtime
+  -- role has no privilege to write) and the active link for exactly this account, issuer and subject, which
+  -- only the operator connection can insert. Either condition alone refuses the runtime role.
+  IF NEW.state = 'confirmed' THEN
+    IF NEW.confirmed_at IS NULL OR NOT EXISTS (
+         SELECT 1 FROM public.oidc_links l
+         WHERE l.user_id = NEW.user_id AND l.issuer = NEW.pending_issuer
+           AND l.subject = NEW.pending_subject AND l.revoked_at IS NULL) THEN
+      RAISE EXCEPTION 'An OIDC pairing is confirmed only together with its link' USING ERRCODE = '23514';
+    END IF;
+  ELSIF NEW.confirmed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Only a confirmed OIDC pairing has a confirmation time' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END; $$;
@@ -162,18 +182,50 @@ END; $$;
 CREATE TRIGGER butler_seal_oidc_transaction BEFORE UPDATE ON public.oidc_transactions
   FOR EACH ROW EXECUTE FUNCTION public.butler_seal_oidc_transaction();
 
+-- SECURITY DEFINER only so that the check can take a share lock on the link and browser rows, which the
+-- restricted runtime role has no privilege to lock. The lock makes a concurrent revocation (an update of
+-- that row) wait until this insert has committed, so the revoking transaction then sees and revokes the new
+-- session; and once a revocation has committed the re-check below no longer finds the row. The search path
+-- holds only pg_catalog and every name is schema-qualified.
 CREATE OR REPLACE FUNCTION public.butler_seal_oidc_session() RETURNS trigger
-LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+  browser_user uuid;
+  link_user uuid;
+  session_user_id uuid;
+  session_revoked timestamptz;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM public.oidc_browsers b
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.session_id <> OLD.session_id OR NEW.link_id <> OLD.link_id
+       OR NEW.browser_id <> OLD.browser_id OR NEW.created_at <> OLD.created_at THEN
+      RAISE EXCEPTION 'An OIDC session label is immutable' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT b.user_id INTO browser_user FROM public.oidc_browsers b
     WHERE b.id = NEW.browser_id AND b.state = 'approved'
-      AND b.last_signin_at + interval '180 days' > pg_catalog.now()) THEN
+      AND b.last_signin_at + interval '180 days' > pg_catalog.now()
+    FOR SHARE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'A session needs an approved browser that has not expired' USING ERRCODE = '23514';
+  END IF;
+  SELECT l.user_id INTO link_user FROM public.oidc_links l
+    WHERE l.id = NEW.link_id AND l.revoked_at IS NULL
+    FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'A session needs a link that has not been revoked' USING ERRCODE = '23514';
+  END IF;
+  SELECT s.user_id, s.revoked_at INTO session_user_id, session_revoked FROM public.auth_sessions s
+    WHERE s.id = NEW.session_id;
+  IF NOT FOUND OR browser_user IS DISTINCT FROM link_user OR session_user_id IS DISTINCT FROM link_user THEN
+    RAISE EXCEPTION 'A session, its link and its browser must belong to one account' USING ERRCODE = '23514';
+  END IF;
+  IF session_revoked IS NOT NULL THEN
+    RAISE EXCEPTION 'A revoked session cannot be labelled' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END; $$;
-CREATE TRIGGER butler_seal_oidc_session BEFORE INSERT ON public.oidc_sessions
+CREATE TRIGGER butler_seal_oidc_session BEFORE INSERT OR UPDATE ON public.oidc_sessions
   FOR EACH ROW EXECUTE FUNCTION public.butler_seal_oidc_session();
 """
 

@@ -144,6 +144,31 @@ PYPDFPARENT
   if ocr_compose run --rm -T --no-deps -e BUTLER_ENV=family_alpha ocr_worker python -m app.ocr_jobs --once >/dev/null 2>&1; then
     echo 'OCR candidate flag unexpectedly accepted in the family environment' >&2; exit 1
   fi
+  # Spec 124: the background reader is a separate confined process. While it is frozen, as during a long job, the
+  # reader that uploads wait for still answers; and the interactive reader refuses a background request outright.
+  OCR_READER_ID=$(ocr_compose ps -q pdf_ocr_worker)
+  [[ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$OCR_READER_ID")" == none ]]
+  [[ "$(ocr_compose exec -T pdf_ocr_worker id -u)" == 10001 ]]
+  ocr_compose pause pdf_ocr_worker
+  ocr_compose exec -T -e BUTLER_LANE_CASES="$(python3 -c 'import json,sys; print(next(c["original"] for c in json.load(open(sys.argv[1])) if c["name"] == "scan-1"))' "$BUTLER_CI_CA_DIR/ocr-cases.json")" api python - <<'PYLANES'
+import base64
+import os
+import time
+
+from app import pdf_ingestion
+
+original = base64.b64decode(os.environ["BUTLER_LANE_CASES"])
+started = time.monotonic()
+upload, _ = pdf_ingestion.extract(original)
+assert upload["status"] == "no_text", upload["status"]
+short, text = pdf_ingestion.extract(original, ocr=True)
+assert short["status"] == "ready" and text.strip(), short["status"]
+assert time.monotonic() - started < 20
+wrong, _ = pdf_ingestion.extract(original, background=True)
+assert wrong["status"] == "unavailable", wrong["status"]
+print("Uploads are read while the background reader is busy")
+PYLANES
+  ocr_compose unpause pdf_ocr_worker
   # A queued job is a database row: it survives a stopped worker and a restarted API, and completes afterwards.
   ocr_compose stop ocr_worker
   BUTLER_OCR_SUBMITTED=$(python3 scripts/ocr-candidate-evidence.py submit --origin "$BUTLER_E2E_ORIGIN" --cases "$BUTLER_CI_CA_DIR/ocr-cases.json" --case scan-12)
@@ -193,6 +218,19 @@ PYPDFPARENT
   compose run --rm -T migrate python - seed < scripts/browser-fixtures.py
   compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
   BUTLER_APPROVALS_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh approvals.spec.ts
+  # Childcare journal (spec 121, migration 0057): its own fresh stack. The synthetic parents,
+  # the journal and its memberships are provisioned through the privileged migration container only; the
+  # runtime account must refuse the same provisioning. Afterwards the same container checks the committed
+  # result and that no journal content reached the audit trail.
+  compose down --volumes --remove-orphans
+  compose up -d --wait --wait-timeout 180
+  compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  if compose run --rm -T --no-deps api python - seed < scripts/care-browser-fixtures.py >/dev/null 2>&1; then
+    echo 'Runtime account unexpectedly accepted privileged care journal provisioning' >&2; exit 1
+  fi
+  compose run --rm -T migrate python - seed < scripts/care-browser-fixtures.py
+  BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-journal.spec.ts
+  compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
   # test stack rather than clearing counters, waiting or weakening authentication.

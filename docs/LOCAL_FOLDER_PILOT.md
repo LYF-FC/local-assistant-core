@@ -248,9 +248,36 @@ compose run --rm migrate python -m app.manage --environment family_alpha --datab
 
 The command asks for the password twice without echo and needs an interactive terminal (no password argument). It refuses
 unless `--database` equals the configured database name, the connection reaches that database and its role owns
-`public.users`. It accepts only the scopes `household_shared` and `technical_admin` on `create-user` and `grant-scope`.
+`public.users`. It accepts only the scopes `household_shared`, `technical_admin` and `parents_child` on `create-user`
+and `grant-scope`.
 `set-password` (recovery; ends all of the user's sessions), `disable-user`, `enable-user`, `grant-scope` and `revoke-scope`
 work as in development and write the same `admin.*` audit events, now with environment `family_alpha`.
+
+#### Childcare journal operator command (spec 121)
+
+`parents_child` gives a parent no access by itself: the parent must also be an active member of a journal, and only the
+operator command can create journals and memberships (there is no web route for it). It has the same guards as
+`app.manage` and the same terminal and container rules; it asks for no password.
+
+```bash
+compose run --rm migrate python -m app.care_provisioning --environment family_alpha --database <dedicated database> \
+  create-journal --timezone Europe/Paris
+compose run --rm migrate python -m app.care_provisioning --environment family_alpha --database <dedicated database> \
+  add-member --journal-id <journal id printed above> --slug <parent account>
+compose run --rm migrate python -m app.care_provisioning --environment family_alpha --database <dedicated database> \
+  revoke-member --journal-id <journal id> --slug <parent account>
+compose run --rm migrate python -m app.care_provisioning --environment family_alpha --database <dedicated database> list
+```
+
+It refuses unless `--environment` equals the configured environment, `--database` equals the configured database, the
+connection reaches that database and its role owns `public.users` (the runtime role and any other login are refused,
+before anything is read or written). `add-member` needs an active account that holds `parents_child` and refuses a
+second membership, even after one ended; `revoke-member` ends the membership under the same per-journal lock a
+confirmation takes. `list` shows journals, timezones and members by account name, never entry content. Each change
+writes an `admin.care_*` audit event with ids only. Outside `family_alpha`, use `--environment development` or `test`
+and no `--database`. This procedure was only exercised on disposable databases; whether, when and by whom it is used on
+the family installation is the owner's decision (spec 121, Q6). The journal tables exist only after the owner approves
+migration `0057`.
 
 ## Guarantees and limits
 

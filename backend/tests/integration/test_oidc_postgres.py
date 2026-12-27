@@ -1,4 +1,4 @@
-"""Spec 122 (provisional number) on a disposable PostgreSQL: migration r122_oidc_pairing, seals, grants, races.
+"""Spec 122 (provisional number) on a disposable PostgreSQL: migration 0058_oidc_pairing, seals, grants, races.
 
 Not run in the A3 sessions that wrote it (no PostgreSQL or Docker there). Every test uses the fresh-database ``ws`` or
 ``fresh_database`` fixtures: links, enrolments and browsers can never be deleted (the seal triggers forbid it),
@@ -10,9 +10,11 @@ database is real, and every web step runs on the restricted ``butler_runtime`` r
 import json
 import os
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from conftest import SYNTHETIC_PASSWORD
@@ -42,8 +44,8 @@ from app.models import (
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "r122_oidc_pairing"
-PREVIOUS = "0056_background_ocr_jobs"
+HEAD = "0058_oidc_pairing"
+PREVIOUS = "0057_care_journal"
 SUBJECT_A = "synthetic-subject-parent-a"
 SUBJECT_B = "synthetic-subject-parent-b"
 TABLES = ("oidc_links", "oidc_enrollments", "oidc_browsers", "oidc_transactions", "oidc_sessions")
@@ -703,6 +705,273 @@ def test_the_database_itself_refuses_to_renew_or_use_an_expired_or_revoked_brows
     )
     runtime_refused(label, "approved browser", b=expired)
     assert scalar(engine, "SELECT state FROM oidc_browsers WHERE id = :i", i=expired) == "revoked"
+
+
+# --- closing the two integrity gaps (owner conditions of 25 December 2026) ---------------------------------------
+
+
+def test_the_runtime_role_cannot_confirm_a_pairing_and_confirmation_needs_its_own_link(
+    ws, parents, provider
+):
+    """Gap (a). Confirmation is the operator's act: a time, and an active link for exactly this pair."""
+    with make_client("SyntheticDesktop/1.0", "198.51.100.10") as client:
+        code, _ = owner_step(
+            ws,
+            lambda db, now: oidc_pairing.create_enrollment(
+                db, db.scalar(select(User).where(User.slug == "pg-parent-a")), now
+            ),
+        )
+        assert enroll(client, provider, code, SUBJECT_A, "pg-parent-a").status_code == 200
+    pairing = owner_step(ws, lambda db, now: oidc_pairing.pending_pairings(db)[-1][0].id)
+    a, b = slug_id(ws, "pg-parent-a"), slug_id(ws, "pg-parent-b")
+    runtime, owner = ws.db.runtime_engine, ws.db.owner_engine
+
+    def refused(engine, statement, pattern, **values):
+        with pytest.raises(DBAPIError, match=pattern), engine.begin() as connection:
+            connection.execute(text(statement), values)
+
+    def state():
+        return scalar(owner, "SELECT state FROM oidc_enrollments WHERE id = :i", i=pairing)
+
+    confirm = "UPDATE oidc_enrollments SET state = 'confirmed' WHERE id = :i"
+    with_time = (
+        "UPDATE oidc_enrollments SET state = 'confirmed', confirmed_at = now() WHERE id = :i"
+    )
+    # The restricted role: the state alone is refused by the trigger, the time by the missing column privilege.
+    refused(runtime, confirm, "only together with its link", i=pairing)
+    refused(runtime, with_time, "permission denied", i=pairing)
+    assert state() == "pending"
+    # Even the owner connection cannot confirm without a link, or with a time but no link.
+    refused(owner, confirm, "only together with its link", i=pairing)
+    refused(owner, with_time, "only together with its link", i=pairing)
+    # A link that is not this account's, this issuer's or this subject's, or that is revoked, is not enough.
+    issuer = scalar(owner, "SELECT pending_issuer FROM oidc_enrollments WHERE id = :i", i=pairing)
+    now = identity.now_utc()
+    with ws.db.owner.begin() as db:
+        db.add(
+            OidcLink(user_id=b, issuer=issuer, subject=SUBJECT_A, created_at=now)
+        )  # right pair, wrong account
+        db.add(
+            OidcLink(user_id=a, issuer=issuer, subject="another-subject", created_at=now)
+        )  # right account, wrong subject
+    refused(owner, with_time, "only together with its link", i=pairing)
+    with owner.begin() as connection:  # the wrong-account link is revoked: still nothing
+        connection.execute(
+            text("UPDATE oidc_links SET revoked_at = now() WHERE user_id = :b"), {"b": b}
+        )
+    refused(owner, with_time, "only together with its link", i=pairing)
+    # A confirmation time on a pairing that is not confirmed, and on a new enrolment, is refused.
+    refused(
+        owner,
+        "UPDATE oidc_enrollments SET state = 'cancelled', confirmed_at = now() WHERE id = :i",
+        "only a confirmed",
+        i=pairing,
+    )
+    refused(
+        owner,
+        "INSERT INTO oidc_enrollments (id, user_id, environment, code_hash, state, created_at, expires_at, confirmed_at) "
+        "VALUES (gen_random_uuid(), :a, 'test', repeat('7', 64), 'open', now(), now() + interval '1 hour', now())",
+        "starts open",
+        a=a,
+    )
+    assert state() == "pending"
+    # The operator's own path still works: the account's link for another subject is replaced, then confirmed.
+    owner_step(ws, lambda db, now: oidc_pairing.confirm_link(db, pairing, True, now))
+    assert (
+        scalar(
+            owner,
+            "SELECT count(*) FROM oidc_links WHERE user_id = :a AND subject = :s AND revoked_at IS NULL",
+            a=a,
+            s=SUBJECT_A,
+        )
+        == 1
+    )
+    assert state() == "confirmed"
+    # A confirmed pairing is final for everyone.
+    refused(
+        runtime,
+        "UPDATE oidc_enrollments SET state = 'cancelled' WHERE id = :i",
+        "transition refused",
+        i=pairing,
+    )
+    refused(
+        owner,
+        "UPDATE oidc_enrollments SET state = 'pending' WHERE id = :i",
+        "transition refused",
+        i=pairing,
+    )
+
+
+def plain_session(ws, slug, revoked=False):
+    """An ordinary session row of an existing account, made by the owner connection, with no label."""
+    identifier = uuid4()
+    with ws.db.owner_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, csrf_hash, created_at, last_seen_at, "
+                "expires_at, revoked_at) SELECT :i, u.id, :t, :c, now(), now(), now() + interval '8 hours', :r "
+                "FROM users u WHERE u.slug = :s"
+            ),
+            {
+                "i": identifier,
+                "t": uuid4().hex * 2,
+                "c": uuid4().hex * 2,
+                "r": identity.now_utc() if revoked else None,
+                "s": slug,
+            },
+        )
+    return identifier
+
+
+def live_ids(ws, slug):
+    owner = ws.db.owner_engine
+    link = scalar(
+        owner,
+        "SELECT l.id FROM oidc_links l JOIN users u ON u.id = l.user_id "
+        "WHERE u.slug = :s AND l.revoked_at IS NULL",
+        s=slug,
+    )
+    browser = scalar(
+        owner,
+        "SELECT b.id FROM oidc_browsers b JOIN users u ON u.id = b.user_id "
+        "WHERE u.slug = :s AND b.state = 'approved'",
+        s=slug,
+    )
+    return link, browser
+
+
+LABEL = (
+    "INSERT INTO oidc_sessions (session_id, link_id, browser_id, created_at) "
+    "VALUES (:s, :l, :b, now())"
+)
+
+
+def test_a_session_cannot_be_labelled_across_accounts_or_with_a_revoked_link_or_session(
+    ws, parents, provider
+):
+    """Gap (b), on the restricted role: ownership and revocation are held by the database, not only the code."""
+    with (
+        make_client("SyntheticDesktop/1.0", "198.51.100.10") as laptop,
+        make_client("SyntheticPhone/1.0", "198.51.100.20") as phone,
+    ):
+        link_parent(ws, laptop, provider, "pg-parent-a", SUBJECT_A, "Laptop A")
+        link_parent(ws, phone, provider, "pg-parent-b", SUBJECT_B, "Phone B")
+    link_a, browser_a = live_ids(ws, "pg-parent-a")
+    link_b, browser_b = live_ids(ws, "pg-parent-b")
+    mine, theirs = plain_session(ws, "pg-parent-a"), plain_session(ws, "pg-parent-b")
+    gone = plain_session(ws, "pg-parent-a", revoked=True)
+    runtime, owner = ws.db.runtime_engine, ws.db.owner_engine
+
+    def refused(statement, pattern, engine=runtime, **values):
+        with pytest.raises(DBAPIError, match=pattern), engine.begin() as connection:
+            connection.execute(text(statement), values)
+
+    one_account = "one account"
+    # The browser of one account with the link of another, and the session of a third party.
+    refused(LABEL, one_account, s=mine, l=link_b, b=browser_a)
+    refused(LABEL, one_account, s=mine, l=link_a, b=browser_b)
+    refused(LABEL, one_account, s=theirs, l=link_a, b=browser_a)
+    refused(LABEL, one_account, s=uuid4(), l=link_a, b=browser_a)  # no such session
+    refused(LABEL, "revoked session", s=gone, l=link_a, b=browser_a)
+    # The owner connection is bound by the same rule.
+    refused(LABEL, one_account, engine=owner, s=theirs, l=link_a, b=browser_a)
+    assert scalar(owner, "SELECT count(*) FROM oidc_sessions") == 0
+    # A correct label is accepted on the restricted role (the share locks need no privilege of its own) ...
+    with runtime.begin() as connection:
+        connection.execute(text(LABEL), {"s": mine, "l": link_a, "b": browser_a})
+    assert scalar(owner, "SELECT count(*) FROM oidc_sessions") == 1
+    # ... and a label is never changed afterwards, whoever asks.
+    refused(
+        "UPDATE oidc_sessions SET link_id = :l WHERE session_id = :s",
+        "immutable",
+        engine=owner,
+        s=mine,
+        l=link_b,
+    )
+    refused(
+        "UPDATE oidc_sessions SET browser_id = :b WHERE session_id = :s",
+        "immutable",
+        engine=owner,
+        s=mine,
+        b=browser_b,
+    )
+    refused(
+        "UPDATE oidc_sessions SET session_id = :t WHERE session_id = :s",
+        "immutable|foreign key",
+        engine=owner,
+        s=mine,
+        t=theirs,
+    )
+    refused(
+        "UPDATE oidc_sessions SET link_id = :l WHERE session_id = :s",
+        "permission denied",
+        s=mine,
+        l=link_a,
+    )
+    # Once the link is revoked no session can be labelled with it, even one that is otherwise correct.
+    again = plain_session(ws, "pg-parent-a")
+    with owner.begin() as connection:
+        connection.execute(
+            text("UPDATE oidc_links SET revoked_at = now() WHERE id = :l"), {"l": link_a}
+        )
+    refused(LABEL, "has not been revoked", s=again, l=link_a, b=browser_a)
+    refused(LABEL, "has not been revoked", engine=owner, s=again, l=link_a, b=browser_a)
+    assert scalar(owner, "SELECT count(*) FROM oidc_sessions") == 1
+
+
+def test_a_revocation_and_a_label_in_flight_cannot_leave_a_live_session(ws, parents, provider):
+    """Gap (b), the race: the label locks its link, so the revoker waits for it or the label is refused."""
+    with make_client("SyntheticDesktop/1.0", "198.51.100.10") as laptop:
+        link_parent(ws, laptop, provider, "pg-parent-a", SUBJECT_A, "Laptop A")
+    link_a, browser_a = live_ids(ws, "pg-parent-a")
+    runtime, owner = ws.db.runtime_engine, ws.db.owner_engine
+    # (1) The revocation is first and uncommitted: the label waits for it, then finds the link revoked.
+    first = plain_session(ws, "pg-parent-a")
+
+    def label(session):
+        with runtime.begin() as connection:
+            connection.execute(text(LABEL), {"s": session, "l": link_a, "b": browser_a})
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with owner.connect() as revoker:
+            transaction = revoker.begin()
+            revoker.execute(
+                text("UPDATE oidc_links SET revoked_at = now() WHERE id = :l"), {"l": link_a}
+            )
+            waiting = pool.submit(label, first)
+            time.sleep(1.5)
+            assert not waiting.done(), "the label did not wait for the revocation"
+            transaction.commit()
+        with pytest.raises(DBAPIError, match="has not been revoked"):
+            waiting.result(timeout=30)
+    assert scalar(owner, "SELECT count(*) FROM oidc_sessions") == 0
+    # (2) The label is first and uncommitted: the operator's revocation waits for it, then ends that session too.
+    with make_client("SyntheticPhone/1.0", "198.51.100.20") as phone:
+        link_parent(ws, phone, provider, "pg-parent-b", SUBJECT_B, "Phone B")
+    link_b, browser_b = live_ids(ws, "pg-parent-b")
+    second = plain_session(ws, "pg-parent-b")
+
+    def revoke():
+        return owner_step(
+            ws,
+            lambda db, now: oidc_pairing.revoke_link(
+                db, db.scalar(select(User).where(User.slug == "pg-parent-b")), now
+            ),
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with runtime.connect() as signer:
+            transaction = signer.begin()
+            signer.execute(text(LABEL), {"s": second, "l": link_b, "b": browser_b})
+            waiting = pool.submit(revoke)
+            time.sleep(1.5)
+            assert not waiting.done(), "the revocation did not wait for the label"
+            transaction.commit()
+        assert waiting.result(timeout=30) == 1
+    assert (
+        scalar(owner, "SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE id = :i", i=second)
+        is True
+    )
 
 
 # --- races -----------------------------------------------------------------------------------------------------

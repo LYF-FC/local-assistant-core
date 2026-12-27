@@ -106,3 +106,13 @@ Ticked after the work; plan and tasks were written after the code in this slice 
 - [x] T69 `getOidcStatus` reads the reply on every path.
 - [x] T70 Unit test in `oidc-api.test.ts` (body consumed on 404 and 500; fails on the old code by reading it, not run against the old code).
 - [ ] T71 Hosted browser run showing `calendars.spec.ts:68` passes: not possible here. Awaits hosted CI.
+
+## Placed after 0057, two database gaps closed (task `t_b8094221`)
+
+- [x] T72 Merge main `ba3f598`, resolve nine head-pin conflicts, rename the revision to `0058_oidc_pairing` on `0057_care_journal`, update pins and tests.
+- [x] T73 Gap (a) in the enrollment trigger.
+- [x] T74 Gap (b) in the session trigger (ownership, revoked link, revoked session, share locks, immutable labels).
+- [x] T75 Offline SQL assertions (`test_oidc_migration.py`), run.
+- [x] T76 Negative PostgreSQL tests and two lock-race tests written (`test_oidc_postgres.py`).
+- [ ] T77 Run T76 on a disposable PostgreSQL: not possible here (no PostgreSQL or Docker). Hosted CI runs the module; nothing is claimed until then.
+- [ ] T78 Owner approval of the exact final head (owner condition 2): not obtainable here.

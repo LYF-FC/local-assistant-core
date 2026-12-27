@@ -114,3 +114,15 @@ Decision: the test only reports differences and does not fail on them (the cause
 ## Sign-in status reply (task `t_c0daceb4`)
 
 39. `getOidcStatus`: read the reply text first, then check `ok`, then parse. 40. Unit test: the body of a 404 and a 500 reply is consumed (`bodyUsed`), result `null`. 41. Check and `convergence.md`.
+
+## Placed after 0057, two database gaps closed (task `t_b8094221`)
+
+Order of work (honest): the merge, rename and migration edits were made first; `spec.md` section "Tenth slice", this plan and the tasks were written after the code and then read against it and against the tests.
+
+42. Merge main `ba3f598`; resolve the nine head-pin conflicts to the new head name; rename `r122_oidc_pairing.py` to `0058_oidc_pairing.py`, `down_revision = "0057_care_journal"`; update every pin, the OIDC migration tests, and the care journal test that asserted its own revision is the head.
+43. Gap (a): extend the enrollment trigger (confirmed needs `confirmed_at` and the same account's active link for the same pair; `confirmed_at` only on a confirmed row and never at insert). No grant change; the role still cannot write `confirmed_at` or insert a link.
+44. Gap (b): rewrite `butler_seal_oidc_session` (browser approved and unexpired, link not revoked, one account across browser, link and session, session not revoked; share locks on the browser and link rows; labels immutable). `SECURITY DEFINER` with `search_path=pg_catalog` because the role cannot lock link rows.
+45. Offline SQL assertions in `test_oidc_migration.py`; negative PostgreSQL tests and two real-lock race tests in `test_oidc_postgres.py` (fresh-database `ws` fixture only).
+46. Check and `convergence.md`.
+
+Decisions: keep the checks in the database (the owner condition and the A1 recommendation), not only in the application, which already checks both; do not add a trigger that refuses a revocation while labelled sessions are live (the share lock covers the race; open question 28); do not narrow the role's `state` write (open question 27). Rejected: a table-level `UPDATE` revoke or a new column for the confirmation (schema change not needed); locking in the application (the role cannot lock link rows).

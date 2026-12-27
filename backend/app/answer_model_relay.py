@@ -18,6 +18,7 @@ from threading import BoundedSemaphore
 import httpx
 
 from app.local_answer_transport import (
+    MAX_LABEL,
     answer_option,
     answer_trial,
     chat_payload,
@@ -27,10 +28,11 @@ from app.local_answer_transport import (
 
 LISTEN = ("answer-model-relay", 11434)  # resolves to the internal network address only
 UPSTREAM = "http://host.docker.internal:11434"
-REQUEST_LIMIT = 32768  # the nested JSON of a 16,384 byte transport input can be larger than it
+REQUEST_LIMIT = 81920  # the nested JSON of a 32,768 byte transport input can be larger than it
 RESPONSE_LIMIT = 32768
 MANIFEST_LIMIT = 262144
-SOURCES_LIMIT = 8192  # the byte budget the API enforces on everything it offers the model
+# The API offers at most 16,384 bytes (metadata included); line numbers add to the text shown.
+SOURCES_LIMIT = 32768
 # The relay forwards for the one model family the owner pinned for answers, nothing else.
 MODEL = r"qwen4:[A-Za-z0-9_.-]{1,30}"
 LANGUAGES = frozenset({"en", "fr", "es"})
@@ -54,8 +56,10 @@ def permitted_chat(raw, model, trial=None):
     for item in sources:
         if (
             not isinstance(item, dict)
-            or set(item) != {"source", "start_line", "end_line", "text"}
+            or set(item) != {"source", "document", "start_line", "end_line", "text"}
             or not isinstance(item["text"], str)
+            or not isinstance(item["document"], str)
+            or len(item["document"]) > MAX_LABEL
             or any(type(item[key]) is not int for key in ("source", "start_line", "end_line"))
         ):
             raise ValueError("Unlisted content")
