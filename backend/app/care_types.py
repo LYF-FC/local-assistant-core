@@ -28,8 +28,12 @@ from pydantic import (
 
 LOCK_NAMESPACE = 1508311
 MERGE_WINDOW_MINUTES = 30
+SAME_PARENT_MEDICINE_WINDOW_HOURS = 4  # owner decision of 24 December 2026 (C9)
 FUTURE_TOLERANCE_MINUTES = 5
 EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)
+EARLIEST_DAY = EARLIEST.date()
+LATEST_DAY = LATEST.date()
 
 ENTRY_TYPES = (
     "feeding",
@@ -189,7 +193,8 @@ VALUE_MODELS: dict[str, type[_Values]] = {
     "vaccine": Vaccine,
     "appointment": Appointment,
 }
-assert set(VALUE_MODELS) == set(ENTRY_TYPES)
+if set(VALUE_MODELS) != set(ENTRY_TYPES):
+    raise RuntimeError("VALUE_MODELS must cover exactly ENTRY_TYPES")
 
 
 def canonical_decimal(value: Decimal) -> str:
@@ -239,8 +244,10 @@ class OccurrenceInput(BaseModel):
             raise ValueError("A date-only occurrence needs exactly a date")
         if self.precision == "unknown" and (self.at is not None or self.on is not None):
             raise ValueError("An unknown occurrence carries no time")
-        if self.at is not None and self.at.astimezone(UTC) < EARLIEST:
-            raise ValueError("Occurrence is implausibly old")
+        if self.at is not None and (self.at < EARLIEST or self.at > LATEST):
+            raise ValueError("Occurrence is outside the supported range")
+        if self.on is not None and not EARLIEST_DAY <= self.on <= LATEST_DAY:
+            raise ValueError("Occurrence is outside the supported range")
         return self
 
     @property
@@ -287,8 +294,13 @@ def resolve_occurrence(
     )
 
 
-def future_problem(entry_type: str, resolved: Resolved, now: datetime) -> bool:
-    if entry_type == "appointment" or resolved.at is None:
+def future_problem(entry_type: str, resolved: Resolved, now: datetime, today: date) -> bool:
+    """Only appointments may lie ahead. ``today`` is the date in the journal's timezone."""
+    if entry_type == "appointment":
+        return False
+    if resolved.on is not None:
+        return resolved.on > today
+    if resolved.at is None:
         return False
     return (resolved.at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
 
@@ -370,19 +382,36 @@ class JournalOnly(BaseModel):
 
 
 class TimelineRequest(JournalOnly):
-    day: date | None = None
+    day: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
 
 
 class CorrectRequest(JournalOnly):
+    """``clear_values`` and ``clear_note`` are the only way to remove something; omitted stays as is."""
+
     expected_revision: int = Field(strict=True, ge=1)
     occurrence: OccurrenceInput | None = None
     values: dict | None = None
     note: Long | None = None
+    clear_values: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    clear_note: Literal[True] | None = None
 
     @model_validator(mode="after")
     def something(self):
-        if self.occurrence is None and not self.values and self.note is None:
+        if (
+            self.occurrence is None
+            and not self.values
+            and self.note is None
+            and self.clear_values is None
+            and self.clear_note is None
+        ):
             raise ValueError("Nothing to correct")
+        if self.clear_note is not None and self.note is not None:
+            raise ValueError("A note cannot be both set and cleared")
+        if self.clear_values is not None:
+            if len(set(self.clear_values)) != len(self.clear_values):
+                raise ValueError("A value is cleared once")
+            if set(self.clear_values) & set(self.values or {}):
+                raise ValueError("A value cannot be both set and cleared")
         if (
             self.occurrence is not None
             and self.occurrence.precision == "exact"
@@ -390,6 +419,11 @@ class CorrectRequest(JournalOnly):
         ):
             raise ValueError("A corrected exact time must be given")
         return self
+
+
+class VoidRequest(JournalOnly):
+    expected_revision: int = Field(strict=True, ge=1)
+    reason: Medium
 
 
 MAX_BASE64 = 700_000  # base64 of the 512 KiB file cap (699,052 characters), with a little slack

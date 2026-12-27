@@ -74,12 +74,15 @@ test("two parents share one typed journal on one phone screen", async ({ page, b
   await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toHaveCount(1);
   await expect(reviewing(page)).toHaveCount(0);
 
-  // An explicitly backdated entry lands on its own day yet is still the latest activity.
+  // An explicitly backdated entry lands on its own day. The latest entry is what happened last, so the
+  // old sleep is listed as the last sleep, not as the latest entry.
   await review(page, "Slept 45 min yesterday at 21:00");
   await expect(reviewing(page)).toContainText("21:00");
   await save(page, "Save confirmed entries (1)");
   await expect(timeline(page).getByRole("button", { name: /Sleep/ })).toHaveCount(0);
+  await expect(latest(page).getByRole("heading", { name: "Last of each kind", exact: true })).toBeVisible();
   await expect(latest(page)).toContainText("Sleep");
+  await expect(latest(page).getByRole("list").first()).not.toContainText("Sleep");
   await timeline(page).getByRole("button", { name: "Previous day", exact: true }).click();
   await expect(timeline(page).getByRole("button", { name: /21:00 Sleep/ })).toBeVisible();
   await timeline(page).getByRole("button", { name: "Today", exact: true }).click();
@@ -141,6 +144,119 @@ test("two parents share one typed journal on one phone screen", async ({ page, b
   await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toHaveCount(3);
   await expect(timeline(page).getByRole("button", { name: /Feeding.*revision 3/ })).toBeVisible();
   expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage) }))).toEqual({ local: [], session: [] });
+});
+
+test("a mistaken medicine entry is corrected, voided on the phone screen and both parents see the void in its history", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  await review(page, "Gave paracetamol 5 ml");
+  await expect(reviewing(page)).toContainText("Medicine");
+  await save(page, "Save confirmed entries (1)");
+  const live = timeline(page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" });
+  await expect(live).toHaveCount(1);
+  await expect(latest(page)).toContainText("Medicine");
+
+  // A value that was missing is added, then another value is cleared explicitly; both stay in the history.
+  const selected = page.getByRole("article", { name: "Selected entry", exact: true });
+  await live.click();
+  await selected.getByLabel("name", { exact: true }).fill("synthetic-syrup");
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(journal(page).getByRole("status")).toContainText("Correction saved");
+  await expect(selected).toContainText("revision 2");
+  await expect(selected).toContainText("synthetic-syrup");
+  await selected.getByLabel("amount", { exact: true }).fill("");
+  await selected.getByLabel("unit", { exact: true }).selectOption("");
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(selected).toContainText("revision 3");
+  // The unit menu always lists "ml", so the cleared values are read from the fields, not from the text.
+  await expect(selected.getByLabel("amount", { exact: true })).toHaveValue("");
+  await expect(selected.getByLabel("unit", { exact: true })).toHaveValue("");
+  await expect(selected.getByLabel("name", { exact: true })).toHaveValue("synthetic-syrup");
+  expect(await fitsTheScreen(page)).toBe(true);
+  await page.screenshot({ path: "test-results/care-mobile-void-form.png" });
+
+  // The mistaken entry is voided with a reason. It leaves the timeline and the latest entry.
+  await selected.getByLabel("Reason for voiding", { exact: true }).fill("browser-care-void-marker");
+  const voided = page.waitForResponse(r => r.url().endsWith("/void") && r.request().method() === "POST");
+  await selected.getByRole("button", { name: "Void entry", exact: true }).click();
+  expect((await voided).status()).toBe(200);
+  await expect(journal(page).getByRole("status")).toContainText("Entry voided");
+  await expect(selected).toHaveCount(0);
+  await expect(live).toHaveCount(0);
+  await expect(latest(page)).not.toContainText("Medicine");
+  await expect(timeline(page).getByRole("heading", { name: "Voided entries", exact: true })).toBeVisible();
+
+  // The second parent sees it as voided, is not offered it as a duplicate, and reads the history.
+  const other = await secondParent(browser, page);
+  try {
+    await signIn(other.page, "browser-care-parent-b");
+    await openJournal(other.page);
+    await expect(timeline(other.page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" })).toHaveCount(0);
+    await expect(latest(other.page)).not.toContainText("Medicine");
+    await review(other.page, "Gave paracetamol 5 ml");
+    await expect(other.page.getByRole("group", { name: "Possible duplicate", exact: true })).toHaveCount(0);
+    await timeline(other.page).getByRole("button", { name: /Medicine.*Voided: browser-care-void-marker/ }).click();
+    const there = other.page.getByRole("article", { name: "Selected entry", exact: true });
+    await expect(there).toContainText("voided");
+    await expect(there.getByRole("button", { name: "Save correction", exact: true })).toHaveCount(0);
+    await there.getByRole("button", { name: "Entry history", exact: true }).click();
+    const history = other.page.getByRole("region", { name: "Entry history", exact: true });
+    await expect(history).toContainText("Revision 1");
+    await expect(history).toContainText("Revision 3");
+    await expect(history).toContainText("Revision 4 · void");
+    await expect(history).toContainText("Voided: browser-care-void-marker");
+    expect(await fitsTheScreen(other.page)).toBe(true);
+    await other.page.screenshot({ path: "test-results/care-mobile-void-history.png" });
+  } finally {
+    await other.context.close();
+  }
+});
+
+test("the day is set in review and corrected afterwards, and a repeated medicine asks the same parent", async ({ page }) => {
+  test.setTimeout(120000);
+  const csrf = await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  const journalId: string = JSON.parse((await api(page, csrf, "/journals", {})).text).journals[0].id;
+  // Far enough back that this is a past day in the journal's zone whatever the time of the run.
+  const past = new Date(Date.now() - 36 * 3600 * 1000).toISOString().slice(0, 10);
+  const earlier = new Date(Date.now() - 60 * 3600 * 1000).toISOString().slice(0, 10);
+
+  // Date and time are edited in the review step before saving.
+  await review(page, "Wet diaper");
+  const item = reviewing(page).getByRole("listitem").first();
+  await item.getByLabel("Date", { exact: true }).fill(past);
+  await item.getByLabel("Time", { exact: true }).fill("08:15");
+  await save(page, "Save confirmed entries (1)");
+  const thatDay = JSON.parse((await api(page, csrf, "/timeline", { journal_id: journalId, day: past })).text);
+  expect(thatDay.entries.filter((e: { type: string }) => e.type === "diaper")).toHaveLength(1);
+
+  // A wrong day is corrected on the entry itself; the time stays.
+  await review(page, "Bottle 77 ml");
+  await save(page, "Save confirmed entries (1)");
+  const bottle = timeline(page).getByRole("button", { name: /Feeding.*77 ml/ });
+  await expect(bottle).toHaveCount(1);
+  await bottle.click();
+  const selected = page.getByRole("article", { name: "Selected entry", exact: true });
+  await selected.getByLabel("Date", { exact: true }).fill(earlier);
+  await selected.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(journal(page).getByRole("status")).toContainText("Correction saved");
+  await expect(timeline(page).getByRole("button", { name: /Feeding.*77 ml/ })).toHaveCount(0);
+  const before = JSON.parse((await api(page, csrf, "/timeline", { journal_id: journalId, day: earlier })).text);
+  expect(before.entries.filter((e: { type: string }) => e.type === "feeding")).toHaveLength(1);
+
+  // The same parent is asked before a second medicine entry; it can still be saved as a separate dose.
+  await review(page, "Gave paracetamol 5 ml");
+  await save(page, "Save confirmed entries (1)");
+  await review(page, "Gave paracetamol 5 ml");
+  const repeated = page.getByRole("group", { name: "Possible duplicate", exact: true });
+  await expect(repeated).toContainText("You already saved Medicine");
+  await expect(repeated.getByRole("button", { name: "Same entry", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Save confirmed entries/ })).toBeDisabled();
+  await repeated.getByRole("button", { name: "Separate dose", exact: true }).click();
+  await save(page, "Save confirmed entries (1)");
+  await expect(timeline(page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" })).toHaveCount(2);
+  expect(await fitsTheScreen(page)).toBe(true);
 });
 
 test("household, administrator and non-member accounts cannot reach the journal", async ({ page, browser }) => {

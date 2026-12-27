@@ -370,6 +370,73 @@ def test_an_existing_typed_food_entry_is_a_candidate_and_is_never_overwritten_si
     assert preview(a, world, NOTE_V1).json()["counts"]["already_imported"] == 5
 
 
+def void_entry(actor, world, entry_id, reason="synthetic-void-reason"):
+    body = {"journal_id": world.ids["main"], "expected_revision": 1, "reason": reason}
+    return actor.post(f"/entries/{entry_id}/void", body)
+
+
+def test_a_voided_imported_entry_stays_imported_and_is_never_written_again(world):
+    a = world.actor("parent-a")
+    assert import_new(a, world, NOTE_V1).status_code == 201
+    meal = next(
+        e
+        for e in entries_on(a, world, "2026-03-14")
+        if e["values"].get("foods") == ["carrot", "chicken"]
+    )
+    assert void_entry(a, world, meal["id"]).status_code == 200
+    assert not [e for e in entries_on(a, world, "2026-03-14") if e["id"] == meal["id"]]
+    seen = preview(a, world, NOTE_V1)
+    assert seen.json()["counts"]["already_imported"] == 5 and seen.json()["counts"]["new"] == 0
+    again = do_import(a, world, NOTE_V1, [{"ref": i["ref"]} for i in seen.json()["items"]])
+    assert (again.status_code, again.json()["imported"], again.json()["already_imported"]) == (
+        200,
+        0,
+        5,
+    )
+    assert rows(world, CareEntry) == 5
+
+
+def test_a_voided_typed_entry_is_not_offered_as_a_duplicate_of_an_imported_line(world):
+    b, a = world.actor("parent-b"), world.actor("parent-a")
+    typed = confirm(
+        b,
+        world,
+        [
+            {
+                "type": "feeding",
+                "occurrence": {"precision": "exact", "at": "2026-03-14T11:10:00Z"},
+                "values": {"kind": "solid", "foods": ["pear"]},
+            }
+        ],
+    )
+    assert typed.status_code == 201
+    assert preview(a, world, NOTE_V1).json()["counts"]["possible_duplicate"] == 1
+    assert void_entry(b, world, typed.json()["entries"][0]["id"]).status_code == 200
+    counts = preview(a, world, NOTE_V1).json()["counts"]
+    assert (counts["possible_duplicate"], counts["new"]) == (0, 5)
+    assert import_new(a, world, NOTE_V1).status_code == 201
+
+
+def test_the_importing_parents_own_recent_medicine_is_a_candidate_by_name(world):
+    a = world.actor("parent-a")
+    typed = confirm(
+        a,
+        world,
+        [
+            {
+                "type": "medicine",
+                "occurrence": {"precision": "exact", "at": "2026-03-15T08:30:00Z"},
+                "values": {"kind": "medicine", "name": "Vitamin D", "amount": 2, "unit": "drops"},
+            }
+        ],
+    )
+    assert typed.status_code == 201
+    seen = preview(a, world, NOTE_V1).json()
+    duplicate = [i for i in seen["items"] if i["state"] == "possible_duplicate"]
+    assert [i["type"] for i in duplicate] == ["medicine"]
+    assert duplicate[0]["possible_duplicate"]["values"]["name"] == "Vitamin D"
+
+
 def test_historical_medicine_lines_become_history_and_create_no_reminder_or_task(world):
     a = world.actor("parent-a")
     before = (rows(world, TaskReminder), rows(world, Task))

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS,confirmEntries, confirmImport, importMessage, parseImportDone, parseImportPreview, previewImport, readNote, correctEntry, describeValues, draftEntries, entryHistory, listJournals, loadTimeline, localTime, occurrenceLabel, parseEntry, parseProposals, parseTimeline, shiftDay, submissionKey, zonedInstant } from "./care-api";
+import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, importMessage, listJournals, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -7,7 +7,7 @@ const P = "33333333-3333-4333-8333-333333333333";
 const NOW = "2026-12-22T15:00:00Z";
 const person = { id: P, display_name: "Synthetic parent" };
 const entry = { id: E, journal_id: J, type: "feeding", revision: 1, occurrence: { precision: "exact", at: NOW, on: null, source: "entry_time" }, values: { kind: "bottle", amount_ml: "120" }, note: null, entered_at: NOW, updated_at: NOW, actor: person, contributors: [person] };
-const timeline = { journal: { id: J, timezone: "Europe/Paris" }, day: "2026-12-22", today: "2026-12-22", now: NOW, entries: [entry], date_only: [], uncertain: [], latest: entry };
+const timeline = { journal: { id: J, timezone: "Europe/Paris" }, day: "2026-12-22", today: "2026-12-22", now: NOW, entries: [entry], date_only: [], uncertain: [], latest: entry, latest_by_type: { feeding: entry }, truncated: { entries: false, date_only: false, uncertain: false, voided: false } };
 const proposal = { ref: "p1", source_text: "milk", type: "feeding", occurrence: { precision: "exact" }, values: {}, note: null, status: "clear", question: null, followups: [{ field: "amount_ml", kind: "number", label: "How many ml? (optional)" }], possible_duplicate: null };
 const saved = { replayed: false, receipt: { submission_key: "abcdefgh", confirmed_at: NOW, entry_ids: [E] }, entries: [entry] };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -171,4 +171,64 @@ it("shows the plain too-large message for a 413 from the proxy, with or without 
   expect(importMessage(confirm413)).toContain("512 KB");
   expect(importMessage(new CareError(413, { detail: "Synthetic private upstream" }))).not.toContain("Synthetic");
   expect(importMessage(new CareError(500))).toBeNull();
+});
+it("turns an emptied field into an explicit clear, a filled missing field into a value, and leaves the rest", () => {
+  const before = { kind: "bottle", amount_ml: "120" };
+  expect(diffValues("feeding", before, { kind: "bottle", amount_ml: "", duration_min: "15" })).toEqual({ values: { duration_min: 15 }, clear: ["amount_ml"] });
+  expect(diffValues("feeding", before, { kind: "bottle", amount_ml: "120", duration_min: "" })).toEqual({ values: {}, clear: [] });
+  expect(diffValues("feeding", before, { kind: "", amount_ml: "120.5", duration_min: " " })).toEqual({ values: { amount_ml: 120.5 }, clear: ["kind"] });
+  // A required value is never cleared by an empty field.
+  expect(diffValues("observation", { text: "x" }, { text: "" })).toEqual({ values: {}, clear: [] });
+  expect(Object.keys(correctable)).toHaveLength(13);
+});
+it("voids with a reason, keeps a revision conflict as the current entry and other errors as errors", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply({ entry_id: E, voided: true, revision: 2 }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await voidEntry(J, E, 1, "typed by mistake", "c")).toEqual({ kind: "voided" });
+  expect(fetch.mock.calls[0][0]).toBe(`/api/v1/care/entries/${E}/void`);
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J, expected_revision: 1, reason: "typed by mistake" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "revision_conflict", current: { ...entry, revision: 2 } }, 409)));
+  expect(await voidEntry(J, E, 1, "r", "c")).toMatchObject({ kind: "conflict", current: { revision: 2 } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ code: "entry_voided" }, 409)));
+  await expect(voidEntry(J, E, 2, "r", "c")).rejects.toBeInstanceOf(CareError);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ voided: false }, 200)));
+  await expect(voidEntry(J, E, 1, "r", "c")).rejects.toBeInstanceOf(CareError);
+});
+it("reads voided entries on the timeline and the void in the history", async () => {
+  const gone = { ...entry, voided: true, void_reason: "typed by mistake", revision: 2 };
+  expect(parseTimeline({ ...timeline, entries: [], latest: null, voided: [gone] }, J).voided[0]).toMatchObject({ voided: true, void_reason: "typed by mistake" });
+  expect(parseTimeline(timeline, J).voided).toEqual([]);
+  expect(parseEntry(entry)).toMatchObject({ voided: false, void_reason: null });
+  expect(() => parseEntry({ ...gone, void_reason: "x".repeat(201) })).toThrow("Invalid journal");
+  const revision = { revision: 1, source: "typed_entry", actor: person, revised_at: NOW, occurrence: entry.occurrence, values: entry.values, note: null, voided: false, void_reason: null };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ entry_id: E, revisions: [revision, { ...revision, revision: 2, source: "typed_void", voided: true, void_reason: "typed by mistake" }] })));
+  expect(await entryHistory(J, E, "c")).toMatchObject([{ voided: false }, { voided: true, void_reason: "typed by mistake" }]);
+});
+
+it("reads the last event of each type and a truncation flag per list, and refuses a response without them", () => {
+  const read = parseTimeline({ ...timeline, latest_by_type: { feeding: entry }, truncated: { entries: true, date_only: false, uncertain: false, voided: false } }, J);
+  expect(Object.keys(read.latest_by_type)).toEqual(["feeding"]);
+  expect(read.truncated).toEqual({ entries: true, date_only: false, uncertain: false, voided: false });
+  const { truncated, ...without } = timeline;
+  expect(truncated.entries).toBe(false);
+  expect(() => parseTimeline(without, J)).toThrow("Invalid journal");
+  expect(() => parseTimeline({ ...timeline, truncated: { entries: "yes" } }, J)).toThrow("Invalid journal");
+  expect(() => parseTimeline({ ...timeline, latest_by_type: { nap: entry } }, J)).toThrow("Invalid journal");
+  expect(() => parseTimeline({ ...timeline, latest_by_type: { diaper: entry } }, J)).toThrow("Invalid journal");
+});
+it("shows an occurrence as a date and a time in the journal's zone", () => {
+  expect(occurrenceFields({ precision: "exact", at: "2026-12-21T23:30:00Z", on: null, source: "explicit" }, "Europe/Paris")).toEqual({ date: "2026-12-22", time: "00:30" });
+  expect(occurrenceFields({ precision: "date_only", at: null, on: "2026-12-20", source: "explicit" }, "UTC")).toEqual({ date: "2026-12-20", time: "" });
+  expect(occurrenceFields({ precision: "unknown", at: null, on: null, source: "explicit" }, "UTC")).toEqual({ date: "", time: "" });
+  expect(occurrenceFields({ precision: "exact" }, "UTC")).toEqual({ date: "", time: "" });
+});
+it("edits a day and a time: a time makes it exact, a day alone makes it date only, nothing means now or unknown", () => {
+  const today = "2026-12-22";
+  expect(editedOccurrence("exact", "2026-12-21", "21:00", "Europe/Paris", today)).toEqual({ precision: "exact", at: "2026-12-21T20:00:00.000Z" });
+  expect(editedOccurrence("exact", "", "09:15", "UTC", today)).toEqual({ precision: "exact", at: "2026-12-22T09:15:00.000Z" });
+  expect(editedOccurrence("exact", "2026-12-21", "", "UTC", today)).toEqual({ precision: "date_only", on: "2026-12-21" });
+  expect(editedOccurrence("date_only", "2026-12-20", "07:30", "UTC", today)).toEqual({ precision: "exact", at: "2026-12-20T07:30:00.000Z" });
+  expect(editedOccurrence("unknown", "2026-12-20", "", "UTC", today)).toEqual({ precision: "date_only", on: "2026-12-20" });
+  expect(editedOccurrence("unknown", "", "", "UTC", today)).toEqual({ precision: "unknown" });
+  expect(editedOccurrence("exact", "", "", "UTC", today)).toEqual({ precision: "exact" });
 });

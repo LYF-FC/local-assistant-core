@@ -556,6 +556,15 @@ group(
         ),
         (
             "POST",
+            "/entries/{entry_id}/void",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_journal.py::test_a_voided_entry_leaves_timeline_latest_and_duplicate_checks_but_stays_in_history",
+            ),
+        ),
+        (
+            "POST",
             "/import/preview",
             credited(
                 CARE_REASON,

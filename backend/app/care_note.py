@@ -232,9 +232,7 @@ def in_future(line: Line, day: date, zone: ZoneInfo, now: datetime) -> bool:
     kind = line.type or "observation"
     occurrence = t.OccurrenceInput.model_validate(occurrence_for(line, day, zone))
     resolved = t.resolve_occurrence(occurrence, now)
-    if occurrence.precision == "date_only":
-        return kind != "appointment" and day > now.astimezone(zone).date()
-    return t.future_problem(kind, resolved, now)
+    return t.future_problem(kind, resolved, now, now.astimezone(zone).date())
 
 
 def too_old(day: date) -> bool:

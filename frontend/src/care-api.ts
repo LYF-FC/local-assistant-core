@@ -7,14 +7,15 @@ export type Person = { id: string; display_name: string };
 export type Occurrence = { precision: "exact" | "date_only" | "unknown"; at: string | null; on: string | null; source: "entry_time" | "explicit" | "correction" };
 export type OccurrenceInput = { precision: "exact" | "date_only" | "unknown"; at?: string; on?: string };
 export type Values = Record<string, string | number | string[]>;
-export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[] };
+export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[]; voided: boolean; void_reason: string | null };
 export type Journal = { id: string; timezone: string };
-export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; latest: Entry | null };
+export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
+export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
-export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
+export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -22,7 +23,7 @@ export type ReviewItem = { index: number; ref: string | null; code: ReviewCode; 
 export type ReviewCode = "decision_required" | "stale_decision" | "conflicts_require_review";
 export type Saved = { kind: "saved"; replayed: boolean; entries: Entry[]; receipt: { submission_key: string; confirmed_at: string; entry_ids: string[] } };
 export type Review = { kind: "review"; code: ReviewCode; items: ReviewItem[] };
-export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; imported_paragraph: number | null };
+export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -56,8 +57,8 @@ function values(v: unknown): Values {
   return v as Values;
 }
 export function parseEntry(v: unknown): Entry {
-  if (!object(v) || !uuid(v.id) || !uuid(v.journal_id) || !entryTypes.includes(v.type as EntryType) || !Number.isSafeInteger(v.revision) || (v.revision as number) < 1 || !when(v.entered_at) || !when(v.updated_at) || !(v.note === null || text(v.note, 500)) || !Array.isArray(v.contributors) || v.contributors.length > 8) invalid();
-  return { id: v.id, journal_id: v.journal_id, type: v.type as EntryType, revision: v.revision as number, occurrence: occurrence(v.occurrence), values: values(v.values), note: v.note as string | null, entered_at: v.entered_at, updated_at: v.updated_at, actor: v.actor === null ? null : person(v.actor), contributors: v.contributors.map(person) };
+  if (!object(v) || !uuid(v.id) || !uuid(v.journal_id) || !entryTypes.includes(v.type as EntryType) || !Number.isSafeInteger(v.revision) || (v.revision as number) < 1 || !when(v.entered_at) || !when(v.updated_at) || !(v.note === null || text(v.note, 500)) || !Array.isArray(v.contributors) || v.contributors.length > 8 || !(v.void_reason === undefined || v.void_reason === null || text(v.void_reason, 200))) invalid();
+  return { id: v.id, journal_id: v.journal_id, type: v.type as EntryType, revision: v.revision as number, occurrence: occurrence(v.occurrence), values: values(v.values), note: v.note as string | null, entered_at: v.entered_at, updated_at: v.updated_at, actor: v.actor === null ? null : person(v.actor), contributors: v.contributors.map(person), voided: v.voided === true, void_reason: typeof v.void_reason === "string" ? v.void_reason : null };
 }
 function entries(v: unknown, journal: string): Entry[] {
   if (!Array.isArray(v) || v.length > 200) invalid();
@@ -69,7 +70,15 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
   if (!object(v) || !object(v.journal) || v.journal.id !== journal || !text(v.journal.timezone, 64) || !day(v.day) || !day(v.today) || !when(v.now)) invalid();
   const latest = v.latest === null ? null : parseEntry(v.latest);
   if (latest && latest.journal_id !== journal) invalid();
-  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), latest };
+  if (!object(v.latest_by_type) || !object(v.truncated) || !["entries", "date_only", "uncertain", "voided"].every(k => typeof (v.truncated as Record<string, unknown>)[k] === "boolean")) invalid();
+  const latestByType: Partial<Record<EntryType, Entry>> = {};
+  for (const [kind, raw] of Object.entries(v.latest_by_type)) {
+    const last = parseEntry(raw);
+    if (!entryTypes.includes(kind as EntryType) || last.type !== kind || last.journal_id !== journal) invalid();
+    latestByType[kind as EntryType] = last;
+  }
+  const cut = v.truncated as Truncated;
+  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
 }
 function occurrenceInput(v: unknown): OccurrenceInput {
   if (!object(v) || !["exact", "date_only", "unknown"].includes(v.precision as string) || !(v.at === undefined || when(v.at)) || !(v.on === undefined || day(v.on))) invalid();
@@ -87,6 +96,12 @@ function question(v: unknown): Question | null {
   }
   return invalid();
 }
+// The time question asked beside a type question (D2). It is always a choose_occurrence question or absent.
+function whenQuestion(v: unknown): Question | null {
+  if (v === undefined || v === null) return null;
+  const asked = question(v);
+  return asked !== null && asked.kind === "choose_occurrence" ? asked : invalid();
+}
 function followup(v: unknown): Followup {
   if (!object(v) || !/^[a-z_]{1,24}$/.test(String(v.field)) || !["number", "choice", "text"].includes(v.kind as string) || !text(v.label, 80) || !(v.options === undefined || (Array.isArray(v.options) && v.options.every(o => text(o, 32))))) invalid();
   return { field: v.field as string, kind: v.kind as Followup["kind"], label: v.label, ...(v.options ? { options: v.options as string[] } : {}) };
@@ -96,7 +111,7 @@ export function parseProposals(v: unknown, journal: string): Proposal[] {
   return v.proposals.map(p => {
     if (!object(p) || !/^p\d{1,2}$/.test(String(p.ref)) || !text(p.source_text, 500) || !(p.type === null || entryTypes.includes(p.type as EntryType)) || !["clear", "needs_decision"].includes(p.status as string) || !Array.isArray(p.followups) || p.followups.length > 4) invalid();
     const note = p.note === null ? null : invalid();
-    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
+    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
   });
 }
 const reviewCodes: ReviewCode[] = ["decision_required", "stale_decision", "conflicts_require_review"];
@@ -124,7 +139,7 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
     if (!object(r) || r.revision !== i + 1 || !text(r.source, 24) || !when(r.revised_at) || !(r.note === null || text(r.note, 500))) invalid();
     const proof = r.provenance === null || r.provenance === undefined ? null : r.provenance;
     if (proof !== null && (!object(proof) || proof.kind !== "note_import" || !(proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))) invalid();
-    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
+    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
   });
 }
 
@@ -156,9 +171,15 @@ export async function confirmEntries(journal: string, key: string, items: Confir
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, items.length);
   throw new CareError(status, json);
 }
-export async function correctEntry(journal: string, entry: string, body: { expected_revision: number; occurrence?: OccurrenceInput; values?: Values; note?: string }, csrf: string, signal?: AbortSignal): Promise<{ kind: "saved"; entry: Entry } | { kind: "conflict"; current: Entry }> {
+export async function correctEntry(journal: string, entry: string, body: { expected_revision: number; occurrence?: OccurrenceInput; values?: Values; note?: string; clear_values?: string[]; clear_note?: true }, csrf: string, signal?: AbortSignal): Promise<{ kind: "saved"; entry: Entry } | { kind: "conflict"; current: Entry }> {
   const { status, json } = await request(`/entries/${entry}/correct`, { journal_id: journal, ...body }, csrf, signal);
   if (status === 200) return { kind: "saved", entry: parseEntry(json) };
+  if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
+  throw new CareError(status, json);
+}
+export async function voidEntry(journal: string, entry: string, expectedRevision: number, reason: string, csrf: string, signal?: AbortSignal): Promise<{ kind: "voided" } | { kind: "conflict"; current: Entry }> {
+  const { status, json } = await request(`/entries/${entry}/void`, { journal_id: journal, expected_revision: expectedRevision, reason }, csrf, signal);
+  if (status === 200 && object(json) && json.voided === true) return { kind: "voided" };
   if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
   throw new CareError(status, json);
 }
@@ -166,6 +187,38 @@ export async function entryHistory(journal: string, entry: string, csrf: string,
   const { status, json } = await request(`/entries/${entry}/history`, { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseHistory(json, entry);
+}
+
+/** The scalar values a parent may set, change or clear on each type (lists such as foods are not edited here). */
+export type Field = { name: string; label: string; kind: "number" | "choice" | "text"; options?: string[]; required?: boolean };
+const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind: "choice", options });
+export const correctable: Record<EntryType, Field[]> = {
+  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }],
+  diaper: [kinds(["wet", "dirty", "both", "dry"])],
+  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
+  hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],
+  medicine: [kinds(["vitamin", "medicine"]), { name: "name", label: "name", kind: "text" }, { name: "amount", label: "amount", kind: "number" }, { name: "unit", label: "unit", kind: "choice", options: ["ml", "mg", "g", "drops", "tablets", "sachets"] }],
+  observation: [{ name: "text", label: "text", kind: "text", required: true }],
+  temperature: [{ name: "value", label: "value", kind: "number" }, { name: "unit", label: "unit", kind: "choice", options: ["C", "F"] }],
+  symptom: [{ name: "name", label: "name", kind: "text" }, { name: "details", label: "details", kind: "text" }],
+  mood: [{ name: "mood", label: "mood", kind: "choice", options: ["calm", "happy", "fussy", "crying", "tired", "other"] }],
+  growth: [{ name: "weight_g", label: "weight g", kind: "number" }, { name: "length_cm", label: "length cm", kind: "number" }, { name: "head_cm", label: "head cm", kind: "number" }],
+  milestone: [{ name: "text", label: "text", kind: "text", required: true }],
+  vaccine: [{ name: "name", label: "name", kind: "text" }],
+  appointment: [{ name: "title", label: "title", kind: "text" }, { name: "details", label: "details", kind: "text" }],
+};
+/** Turn the form's raw text per field into the correction request fields: what to set and what to clear. */
+export function diffValues(type: EntryType, before: Values, form: Record<string, string>): { values: Values; clear: string[] } {
+  const values: Values = {};
+  const clear: string[] = [];
+  for (const field of correctable[type]) {
+    const raw = (form[field.name] ?? "").trim();
+    const was = field.name in before ? String(before[field.name]) : "";
+    if (raw === was) continue;
+    if (!raw) { if (!field.required) clear.push(field.name); continue; }
+    values[field.name] = field.kind === "number" ? Number(raw) : raw;
+  }
+  return { values, clear };
 }
 
 const labels: Record<string, string> = { amount_ml: "ml", duration_min: "min", weight_g: "g", length_cm: "cm", head_cm: "cm head" };
@@ -189,6 +242,18 @@ export function zonedInstant(dayValue: string, hhmm: string, timezone: string): 
   const get = (type: string) => Number(parts.find(p => p.type === type)?.value);
   const shown = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
   return new Date(guess - (shown - guess)).toISOString();
+}
+/** The date and time boxes of an occurrence, in the journal's zone. "Now" and unknown show both empty. */
+export function occurrenceFields(o: Occurrence | OccurrenceInput, timezone: string): { date: string; time: string } {
+  if (o.precision === "date_only") return { date: o.on ?? "", time: "" };
+  if (o.precision === "exact" && o.at) return { date: new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(o.at)), time: localTime(o.at, timezone) };
+  return { date: "", time: "" };
+}
+/** What the date and time boxes mean: a time is exact (on today when no date is given), a date alone is date only, nothing is now (or unknown, if it was). */
+export function editedOccurrence(was: OccurrenceInput["precision"], date: string, time: string, timezone: string, today: string): OccurrenceInput {
+  if (time) return { precision: "exact", at: zonedInstant(date || today, time, timezone) };
+  if (date) return { precision: "date_only", on: date };
+  return was === "unknown" ? { precision: "unknown" } : { precision: "exact" };
 }
 export function shiftDay(dayValue: string, delta: number): string {
   const [y, m, d] = dayValue.split("-").map(Number);

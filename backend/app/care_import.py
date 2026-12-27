@@ -158,6 +158,7 @@ def preview(db, token, csrf, body: t.ImportPreviewRequest):
                     user.id,
                     line.type,
                     t.resolve_occurrence(occurrence, now),
+                    line.values,
                     any_actor=True,
                 )
                 duplicate = one_view(db, journal.id, found) if found else None
