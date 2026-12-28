@@ -213,7 +213,7 @@ test("a mistaken medicine entry is corrected, voided on the phone screen and bot
   }
 });
 
-test("the day is set in review and corrected afterwards, and a repeated medicine asks the same parent", async ({ page }) => {
+test("the day is set in review and corrected afterwards, and a repeated medicine asks both parents", async ({ page, browser }) => {
   test.setTimeout(120000);
   const csrf = await signIn(page, "browser-care-parent-a");
   await openJournal(page);
@@ -257,6 +257,24 @@ test("the day is set in review and corrected afterwards, and a repeated medicine
   await save(page, "Save confirmed entries (1)");
   await expect(timeline(page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" })).toHaveCount(2);
   expect(await fitsTheScreen(page)).toBe(true);
+
+  // The other parent is asked as well, under another name for the same medicine. Nothing is saved here.
+  const other = await secondParent(browser, page);
+  try {
+    await signIn(other.page, "browser-care-parent-b");
+    await openJournal(other.page);
+    await review(other.page, "Gave Doliprane 5 ml");
+    const ask = other.page.getByRole("group", { name: "Possible duplicate", exact: true });
+    await expect(ask).toContainText("already saved Medicine");
+    await expect(ask).toContainText("Is this the same dose, or a new one?");
+    await expect(ask.getByRole("button", { name: "Same dose", exact: true })).toBeVisible();
+    await expect(other.page.getByRole("button", { name: /^Save confirmed entries/ })).toBeDisabled();
+    await ask.getByRole("button", { name: "New dose", exact: true }).click();
+    await expect(other.page.getByRole("button", { name: "Save confirmed entries (1)", exact: true })).toBeEnabled();
+    expect(await fitsTheScreen(other.page)).toBe(true);
+  } finally {
+    await other.context.close();
+  }
 });
 
 test("a medicine is not saved without its name unless the parent says so, and an uncertain dose is not saved as given", async ({ page }) => {

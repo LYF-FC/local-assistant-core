@@ -1274,18 +1274,76 @@ def test_only_medicine_is_questioned_for_the_same_parent(world):
     assert confirm(a, world, [{"type": "mood", "values": {"mood": "calm"}}]).status_code == 201
 
 
-def test_the_other_parent_rule_stays_at_thirty_minutes_for_medicine(world):
+def test_the_other_parent_is_asked_about_the_same_medicine_within_four_hours(world):
+    """Spec 130, owner decision of 28 December 2026: both parents, four hours, a question and nothing else."""
     a, b = world.actor("parent-a"), world.actor("parent-b")
-    confirm(a, world, [named("synthetic-syrup")])
-    pass_time(world, 29, "parent-a", "parent-b")
-    asked = confirm(b, world, [named("synthetic-syrup")])  # the other parent's entry, 29 minutes
-    assert asked.status_code == 409 and asked.json()["code"] == "decision_required"
-    pass_time(world, 2, "parent-a", "parent-b")
-    assert confirm(b, world, [named("synthetic-syrup")]).status_code == 201  # 31 minutes: no ask
+    first = confirm(a, world, [named("Doliprane")]).json()["entries"][0]
     pass_time(world, 60, "parent-a", "parent-b")
-    # Parent b repeating their own entry from an hour ago is asked; another medicine is not.
-    assert confirm(b, world, [named("synthetic-syrup")]).status_code == 409
+    # Another medicine is not asked once the thirty minutes of the general rule are over.
     assert confirm(b, world, [named("synthetic-other")]).status_code == 201
+    pass_time(world, 179, "parent-a", "parent-b")  # 3 h 59 after the first dose
+    asked = confirm(b, world, [named("paracetamol")], key="synthetic-both")
+    assert asked.status_code == 409 and asked.json()["code"] == "decision_required"
+    (problem,) = asked.json()["items"]
+    assert problem["candidate"]["id"] == first["id"]
+    assert count(world, CareEntry) == 2  # nothing was saved or merged by asking
+    new = {**named("paracetamol"), "duplicate_decision": decision(first, "different")}
+    saved = confirm(b, world, [new], key="synthetic-both")
+    assert saved.status_code == 201 and saved.json()["entries"][0]["id"] != first["id"]
+    assert count(world, CareEntry) == 3
+
+
+def test_the_other_parent_can_say_it_is_the_same_dose(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    first = confirm(a, world, [named("Doliprane")]).json()["entries"][0]
+    pass_time(world, 90, "parent-a", "parent-b")
+    same = {**named("Doliprane"), "duplicate_decision": decision(first, "same")}
+    merged = confirm(b, world, [same])
+    assert merged.status_code == 201 and merged.json()["entries"][0]["id"] == first["id"]
+    assert count(world, CareEntry) == 1
+
+
+def test_after_four_hours_the_other_parent_is_not_asked(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    confirm(a, world, [named("Doliprane")])
+    pass_time(world, 241, "parent-a", "parent-b")
+    assert confirm(b, world, [named("Doliprane")]).status_code == 201
+
+
+@pytest.mark.parametrize(("first", "second"), [("Doliprane", None), (None, "Doliprane")])
+def test_a_missing_name_asks_the_other_parent_too(world, first, second):
+    confirm(world.actor("parent-a"), world, [named(first)])
+    pass_time(world, 120, "parent-a", "parent-b")
+    assert confirm(world.actor("parent-b"), world, [named(second)]).status_code == 409
+
+
+def test_a_dose_typed_in_late_is_compared_with_a_later_one_of_the_other_parent(world):
+    confirm(world.actor("parent-a"), world, [named("Doliprane")])  # 15:00Z
+    earlier = {**named("Doliprane"), "occurrence": at(3 * 60)}  # 12:00Z
+    assert confirm(world.actor("parent-b"), world, [earlier]).status_code == 409
+
+
+def test_within_thirty_minutes_the_other_parent_is_asked_about_any_medicine_as_before(world):
+    confirm(world.actor("parent-a"), world, [named("synthetic-syrup")])
+    pass_time(world, 29, "parent-a", "parent-b")
+    assert confirm(world.actor("parent-b"), world, [named("synthetic-other")]).status_code == 409
+
+
+def test_other_entry_types_keep_the_thirty_minutes(world):
+    first_feeding(world)
+    pass_time(world, 31, "parent-a", "parent-b")
+    assert confirm(world.actor("parent-b"), world, [bottle()]).status_code == 201
+
+
+def test_the_closest_dose_of_either_parent_is_the_one_asked_about(world):
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    confirm(a, world, [named("Doliprane")])
+    pass_time(world, 245, "parent-a", "parent-b")
+    near = confirm(b, world, [named("Doliprane")]).json()["entries"][0]
+    pass_time(world, 40, "parent-a", "parent-b")
+    asked = confirm(a, world, [named("Doliprane")])
+    assert asked.status_code == 409
+    assert asked.json()["items"][0]["candidate"]["id"] == near["id"]
 
 
 def test_a_voided_medicine_is_not_offered_to_the_same_parent(world):

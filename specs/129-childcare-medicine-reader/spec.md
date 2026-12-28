@@ -36,7 +36,7 @@ recording it is exact and a question would add nothing.
 - Some true entries now ask, for example "he had to take paracetamol". That is the intended side to err on.
 - Medicines outside the short list are asked by type, then by name.
 
-## Open for the owner
+## Decided by the owner
 
-The two parents are compared within 30 minutes only (spec 121, Q1). If one gives paracetamol at 14:00 and the other at 15:00,
-nothing is asked, while the same parent would be asked for 4 hours. Should both parents have the 4-hour question for medicines?
+The two parents were compared within 30 minutes only, and the same parent within 4 hours. On 28 December 2026 the owner decided
+on 4 hours for both. [Spec 130](../130-medicine-both-parents/spec.md) does that.

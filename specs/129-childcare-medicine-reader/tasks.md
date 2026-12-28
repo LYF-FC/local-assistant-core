@@ -7,4 +7,4 @@
 - [x] T5 Unit, journal, frontend and browser tests.
 - [x] T6 Register, master, note in spec 121.
 - [ ] T7 Independent review (A4).
-- [ ] T8 Owner: the question about both parents.
+- [x] T8 Owner: the question about both parents (answered; spec 130).

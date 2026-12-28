@@ -214,11 +214,11 @@ def repeat_medicine(existing: dict, incoming: dict) -> bool:
 def find_candidate(
     db, journal_id, user_id, entry_type: str, resolved: t.Resolved, values: dict | None = None
 ):
-    """Best likely duplicate to ask about (open question Q1, owner decision C9).
+    """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
     The other parent's entry of the same type within 30 minutes (exact) or on the same date
-    (date-only); and, for medicine only, the same parent's own earlier exact entry within 4 hours
-    when the medicine name matches or either name is missing. The closest in time comes first.
+    (date-only); and, for medicine only, either parent's exact entry within 4 hours when it is the
+    same medicine or a name is missing. The closest in time comes first. It is only ever a question.
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
     if resolved.precision == "exact" and resolved.at is not None:
@@ -233,17 +233,16 @@ def find_candidate(
             ).limit(50)
         ).all()
         if entry_type == "medicine":
-            own = timedelta(hours=t.SAME_PARENT_MEDICINE_WINDOW_HOURS)
-            mine = db.execute(
+            window = timedelta(hours=t.MEDICINE_WINDOW_HOURS)
+            given = db.execute(
                 base.where(
-                    CareEntry.actor_id == user_id,
                     exact,
-                    CareEntryRevision.occurred_at >= resolved.at - own,
-                    CareEntryRevision.occurred_at <= resolved.at + own,
-                ).limit(50)
+                    CareEntryRevision.occurred_at >= resolved.at - window,
+                    CareEntryRevision.occurred_at <= resolved.at + window,
+                )
             ).all()
             rows += [
-                r for r in mine if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
+                r for r in given if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
             ]
         if not rows:
             return None
