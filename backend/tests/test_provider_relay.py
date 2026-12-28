@@ -6,6 +6,8 @@ import pytest
 
 from app import provider_relay as relay
 
+pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])  # loopback servers of this file only
+
 GOOD = {
     "BUTLER_OIDC_ISSUER": "https://sso.example.test/webman/sso",
     "BUTLER_PROVIDER_HOST": "sso.example.test",
