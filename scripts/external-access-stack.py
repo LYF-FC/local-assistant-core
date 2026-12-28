@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -24,18 +25,17 @@ for name in ("compose", "external-access.override", "external-access-synthetic.o
     COMPOSE += ["-f", f"infra/core/{name}.yml"]
 
 
-def trusting(path):
-    context = ssl.create_default_context(cafile=path)
-    context.check_hostname = False  # the chain is still verified; the name is compared below
-    return context
-
-
-def send(port, host, authority, method, path, headers, body=None):
-    connection = http.client.HTTPSConnection("127.0.0.1", port, context=trusting(authority), timeout=30)
+def send(port, host, authority, method, path, headers, body=None, *, named=True):
+    """One verified HTTPS request. The household proxy names no host in TLS (``named=False``); a browser always does."""
+    name = host.split(":")[0]
+    context = ssl.create_default_context(cafile=authority)
+    context.check_hostname = named  # unnamed: the chain is still verified, and the name is compared below
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     try:
-        connection.connect()
+        plain = socket.create_connection(("127.0.0.1", port), 30)
+        connection.sock = context.wrap_socket(plain, server_hostname=name if named else None)
         names = [value for _, value in connection.sock.getpeercert()["subjectAltName"]]
-        assert host.split(":")[0] in names, names
+        assert name in names, names
         connection.request(method, path, body=body, headers={"Host": host, **headers})
         response = connection.getresponse()
         return response.status, response.headers, response.read().decode()
@@ -62,7 +62,7 @@ class Browser:
             body = urlencode(body or {}) if form else json.dumps(body or {})
         port = int(os.environ["BUTLER_HTTPS_PORT" if self.local else "BUTLER_LAN_PORT"])
         host = urlsplit(own).netloc
-        status, received, text = send(port, host, os.environ["BUTLER_CI_CA_FILE"], method, path, headers, body)
+        status, received, text = send(port, host, os.environ["BUTLER_CI_CA_FILE"], method, path, headers, body, named=self.local)
         for cookie in received.get_all("Set-Cookie") or []:
             key, _, value = cookie.split(";")[0].partition("=")
             self.jar.pop(key, None)
