@@ -66,3 +66,25 @@ def test_atomic_rate_budget_across_connections(auth_engine):
     assert sum(outcomes) == 5
     with auth_store.begin() as db:
         db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))
+
+
+def test_parallel_wrong_passwords_share_the_free_failures(auth_engine):
+    """Spec 126: a burst gets the four free failures and the fifth, then waits; it cannot read the counter early."""
+    store = sessionmaker(bind=auth_engine)
+    key = "synthetic-failures-" + uuid4().hex
+    now = identity.now_utc()
+
+    def guess(_):
+        with store.begin() as db:
+            return identity.reserve_failure(db, key, now)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            waits = list(pool.map(guess, range(16)))
+        assert sorted(waits) == [0] * 5 + [5] * 11
+        with store.begin() as db:
+            identity.forgive(db, key, all_failures=True)
+        assert guess(None) == 0
+    finally:
+        with store.begin() as db:
+            db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))

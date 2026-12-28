@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import identity
+from app import identity, oidc_pairing
 from app.config import settings
 from app.db import SessionLocal
 
@@ -54,6 +54,15 @@ def run(db: Session, request: Request, operation, unsafe=False) -> identity.Resu
         return identity.Result(503, {"detail": "Identity service unavailable"})
 
 
+def approved_browser(db: Session, request: Request) -> str | None:
+    if not settings.oidc_enabled:
+        return None
+    browser = oidc_pairing.browser_for_cookie(db, request.cookies.get(oidc_pairing.BROWSER_COOKIE))
+    return (
+        str(browser.id) if oidc_pairing.browser_is_approved(browser, identity.now_utc()) else None
+    )
+
+
 @router.post("/login")
 def login(body: LoginRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     outcome = run(
@@ -65,6 +74,7 @@ def login(body: LoginRequest, request: Request, db: Annotated[Session, Depends(g
             body.password.get_secret_value(),
             request.client.host if request.client else "unknown",
             request.cookies.get(identity.COOKIE),
+            approved_browser(db, request),
         ),
         unsafe=True,
     )
@@ -80,7 +90,7 @@ def login(body: LoginRequest, request: Request, db: Annotated[Session, Depends(g
             max_age=int(identity.SESSION_LIFETIME.total_seconds()),
         )
     if outcome.status == 429:
-        response.headers["Retry-After"] = str(int(identity.RATE_WINDOW.total_seconds()))
+        response.headers["Retry-After"] = str(outcome.retry_after or 1)
     return response
 
 

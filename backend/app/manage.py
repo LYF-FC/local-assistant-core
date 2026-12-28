@@ -6,15 +6,25 @@
 import argparse
 import re
 import sys
+from datetime import timedelta
 from getpass import getpass
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app import identity
 from app.config import settings
 from app.db import SessionLocal
-from app.models import AuditEvent, AuthSession, Credential, Scope, User, UserScope
+from app.models import (
+    AuditEvent,
+    AuthRateWindow,
+    AuthSession,
+    Credential,
+    OidcBrowser,
+    Scope,
+    User,
+    UserScope,
+)
 from app.runtime_role import ROLE as RUNTIME_ROLE
 
 # Spec 118 (+ spec 121 C6 `parents_child`): the dedicated family installation may be given exactly these
@@ -86,6 +96,18 @@ def replace_password(db: Session, user: User, password: str) -> None:
     credential.changed_at = identity.now_utc()
     revoke_sessions(db, user)
     record(db, "admin.password_changed", user)
+
+
+def unlock(db: Session, user: User) -> None:
+    """Forget the failed sign-ins of one account, and any counter nobody has touched for a day (spec 126)."""
+    keys = [identity.login_keys(user.slug, "", None)[1]]
+    for browser in db.scalars(select(OidcBrowser.id)):
+        keys.append(identity.login_keys(user.slug, "", str(browser))[1])
+    old = AuthRateWindow.window_started_at < identity.now_utc() - timedelta(days=1)
+    db.execute(
+        delete(AuthRateWindow).where(or_(AuthRateWindow.key.in_(map(identity.digest, keys)), old))
+    )
+    record(db, "admin.login_unlocked", user)
 
 
 def set_active(db: Session, user: User, active: bool) -> None:
@@ -162,6 +184,7 @@ def main() -> None:
             "enable-user",
             "grant-scope",
             "revoke-scope",
+            "unlock",
         ],
     )
     parser.add_argument("--slug", required=True)
@@ -199,6 +222,8 @@ def main() -> None:
                 raise ValueError("User not found")
             if args.action == "set-password":
                 replace_password(db, user, password)
+            elif args.action == "unlock":
+                unlock(db, user)
             elif args.action in {"enable-user", "disable-user"}:
                 set_active(db, user, args.action == "enable-user")
             else:
