@@ -77,6 +77,7 @@ HISTORY_GAPS = {
 OUTSIDE = {
     "/api/v1/installation/export": "a setup template, not a household record history",
     "/api/v1/finance/{identifier}/export": "the per-record form of the finance export above",
+    "/api/v1/care/export": "parent-only childcare journal download (spec 121), outside the spec 089 registry",
 }
 OUTSIDE_FAMILIES = {
     "answers": "computed answers; nothing is stored",
@@ -92,7 +93,7 @@ OUTSIDE_FAMILIES = {
     "system": "disabled; returns nothing",
     "filing": "open gap outside the spec 089 registry: stored filing executions have no export",
     "jobs": "open gap outside the spec 089 registry: stored synthetic jobs have no export",
-    "care": "open gap outside the spec 089 registry: the parent-only childcare journal has no export (spec 121 open question Q5)",
+    "care": "outside the spec 089 registry: the parent-only childcare journal has its own parent-only export, /api/v1/care/export (spec 121 S1); erase and retention stay open (Q5)",
     "needs": "open gap outside the spec 089 registry: stored candidate choices have no export",
     "policy": "open gap outside the spec 089 registry: stored connector permissions have no export",
 }

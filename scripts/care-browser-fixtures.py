@@ -66,9 +66,11 @@ with SessionLocal.begin() as db:
             f"{row.metadata_json} {row.before_json} {row.after_json}"
             for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("care.%")))
         )
-        for marker in ("browser-care-note-marker", "She looked at the snow", "browser-care-void-marker", "synthetic-syrup"):
+        for marker in ("browser-care-note-marker", "She looked at the snow", "browser-care-void-marker", "synthetic-syrup", "browser-care-draft-only-marker"):
             if marker in audit:
                 raise RuntimeError("Journal content reached the audit trail")
+        if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.journal_exported")):
+            raise RuntimeError("The journal export was not audited")
         if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.access_denied")):
             raise RuntimeError("Denied access was not audited")
         for slug in ("browser-care-household", "browser-care-admin", "browser-care-outsider"):
