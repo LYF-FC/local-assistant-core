@@ -167,9 +167,7 @@ def test_source_budget_cannot_be_bypassed_with_forwarded_headers(auth_client, au
     # Pre-fill the source budget with atomic database calls, avoiding expensive test hashing.
     with auth_store.begin() as db:
         for _ in range(identity.PLACE_FAILURES):
-            assert identity.attempt(
-                db, "source:testclient", identity.PLACE_FAILURES, identity.now_utc()
-            )
+            assert identity.reserve_place(db, "source:testclient", identity.now_utc()) == 0
     assert login(auth_client, headers={"X-Forwarded-For": "different-source"}).status_code == 429
 
 

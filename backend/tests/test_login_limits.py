@@ -108,13 +108,22 @@ def test_one_waiting_account_does_not_slow_another(auth_client, clock):
     assert login(auth_client, "bob").status_code == 200
 
 
-def test_the_address_limit_covers_all_accounts_together(auth_client, monkeypatch, clock):
+def test_the_address_limit_covers_all_accounts_and_counts_no_refusal(
+    auth_client, auth_store, monkeypatch, clock
+):
     monkeypatch.setattr(identity, "PLACE_FAILURES", 6)
     for number in range(6):
         assert login(auth_client, f"guess-{number}", "wrong").status_code == 401
-    refused = login(auth_client)
-    assert refused.status_code == 429 and refused.headers["retry-after"] == "900"
-    clock(901)
+        clock(10)
+    # The window opened with the first failure, 60 seconds ago, and the answer says what is left of it.
+    for passed, left in ((0, "840"), (100, "740"), (739, "1")):
+        clock(passed)
+        refused = login(auth_client)
+        assert refused.status_code == 429 and refused.headers["retry-after"] == left
+    # Neither counter moved: no password was looked at.
+    assert failures(auth_store, "source:testclient") == 6
+    assert failures(auth_store, "account:alice") is None
+    clock(1)
     assert login(auth_client).status_code == 200
 
 
