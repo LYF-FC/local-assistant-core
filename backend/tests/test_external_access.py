@@ -87,7 +87,11 @@ def test_the_password_still_works_on_the_home_computer(outside):
 
 
 def test_provider_sign_in_exists_outside_only(outside):
-    assert outside.get(STATUS).json() == {"enabled": True, "browser": "unknown", "password": False}
+    assert outside.get(STATUS).json() == {
+        "enabled": True,
+        "browser": "unknown",
+        "local_sign_in": False,
+    }
     home = client(LOCAL)
     assert home.get(STATUS).status_code == 403
     assert home.get("/api/v1/auth/oidc/login").status_code == 403

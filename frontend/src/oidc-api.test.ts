@@ -12,9 +12,9 @@ it("reads the browser state from the enabled feature without storing anything", 
 });
 
 it("says that an address takes no password only when the server says exactly that", async () => {
-  mock({ enabled: true, browser: "approved", password: false });
-  expect(await getOidcStatus()).toEqual({ browser: "approved", password: false });
-  mock({ enabled: true, browser: "approved", password: 0 });
+  mock({ enabled: true, browser: "approved", local_sign_in: false });
+  expect(await getOidcStatus()).toEqual({ browser: "approved", localSignIn: false });
+  mock({ enabled: true, browser: "approved", local_sign_in: 0 });
   expect(await getOidcStatus()).toEqual({ browser: "approved" });
 });
 

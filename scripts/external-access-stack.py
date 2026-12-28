@@ -113,7 +113,7 @@ def main():
     expect("the reverse proxy reaches the page", phone.call("GET", "/")[0], 200)
 
     status, _, text = phone.call("GET", OIDC + "status")
-    expect("the external page offers provider sign-in only", (status, json.loads(text)), (200, {"enabled": True, "browser": "unknown", "password": False}))
+    expect("the external page offers provider sign-in only", (status, json.loads(text)), (200, {"enabled": True, "browser": "unknown", "local_sign_in": False}))
     expect("the local page does not offer provider sign-in", mac.call("GET", OIDC + "status")[0], 403)
     login = {"slug": "oidc-parent-a", "password": PASSWORD}
     expect("a correct password is refused from outside", phone.call("POST", "/api/v1/auth/login", login)[0], 403)

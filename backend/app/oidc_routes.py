@@ -179,7 +179,7 @@ def status(request: Request, db: Annotated[Session, Depends(get_db)]):
         if browser and oidc_pairing.browser_status(browser, now) == "expired":
             state = "unknown"  # it must be approved again, so the page offers a new request
         body = {"enabled": True, "browser": state}
-        return JSONResponse({**body, "password": False} if is_external(request) else body)
+        return JSONResponse({**body, "local_sign_in": False} if is_external(request) else body)
     except Unavailable:
         return unavailable_page()
 

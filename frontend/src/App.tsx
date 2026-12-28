@@ -62,7 +62,7 @@ export default function App() {
         <p>Signed in as <strong>{session.user.display_name}</strong></p>
         <h3>Your current access</h3><ul>{session.user.scopes.map(scope => <li key={scope}>{scope}</li>)}</ul>
         <div className="auth-actions"><button disabled={busy} onClick={refresh}>Refresh session</button><button disabled={busy} onClick={logout}>Sign out</button></div>
-      </section> : oidc?.password === false ? <p>Sign in with your household account. A password works only on the home computer itself.</p> : <form className="auth-panel" onSubmit={login} aria-label="Sign in">
+      </section> : oidc?.localSignIn === false ? <p>Sign in with your household account. A password works only on the home computer itself.</p> : <form className="auth-panel" onSubmit={login} aria-label="Sign in">
         <p>Sign in with your locally provisioned account.</p>
         <label htmlFor="slug">Username</label><input id="slug" name="username" autoComplete="username" value={slug} maxLength={64} pattern={"[a-z0-9][a-z0-9_\\-]*"} onChange={event => setSlug(event.target.value)} required disabled={busy} />
         <label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" value={password} maxLength={1024} onChange={event => setPassword(event.target.value)} required disabled={busy} />
