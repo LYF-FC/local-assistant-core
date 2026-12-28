@@ -573,3 +573,9 @@ The owner also explicitly approved the provenance validator replacement in migra
 ## Spec 121 typed childcare journal candidate — 22 December 2026
 
 The owner approved synthetic engineering and validation of the typed journal with its dedicated schema and parent-only access rules. The isolated candidate uses migration `0057_care_journal` after `0056_background_ocr_jobs` and requires both the existing parent scope and active journal membership. Runtime grants are limited to the five journal tables, with membership read-only and revisions and receipts append-only. A scope revocation race remains open for review. Any extra privilege, family provisioning or deployment requires a separate decision.
+
+## Spec 121 migration 0057 approved for merge — 25 December 2026
+
+The owner approved migration `0057_care_journal` in their own words, "Yes, I approve migration 0057", for the head reviewed at `d729bb4`, for merging into main with PR #168. The migration text on main (`e5e3113`, after the merge) is identical to `d729bb4`: `git diff d729bb4 e5e3113` on `backend/alembic/versions/0057_care_journal.py` is empty. The approval therefore covers the merged text, which includes the journal grants described in [Spec 121](specs/121-childcare-journal-foundation/spec.md).
+
+Not covered: switching the journal on for the family, real family data, migration `r122` of PR #169, and any later change to migration 0057 or its grants, each of which needs its own decision. This entry does not apply the migration anywhere and accepts no gate. It supplements the entry of 22 December 2026 above, which is not rewritten.
