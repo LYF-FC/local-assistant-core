@@ -263,7 +263,7 @@ test("a medicine is not saved without its name unless the parent says so, and an
   await signIn(page, "browser-care-parent-a");
   await openJournal(page);
   // Nothing is saved in this test: every item is left out at the end.
-  await review(page, "Gave drops at 00:01");
+  await review(page, "Gave drops yesterday at 00:01");
   const item = reviewing(page).getByRole("listitem").first();
   const saveButton = journal(page).getByRole("button", { name: /^Save confirmed entries/ });
   const name = item.getByLabel("Which medicine was it?", { exact: true });
