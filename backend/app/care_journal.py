@@ -9,6 +9,7 @@ transaction advisory lock that operator revocation takes too, so a revocation co
 Nothing here stores capture text; audit metadata carries identifiers only, never values or notes.
 """
 
+import hashlib
 import hmac
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
@@ -916,3 +917,107 @@ def void(db, token, csrf, entry_id: uuid.UUID, body: t.VoidRequest):
     session.last_seen_at = now
     audit(db, user, "care.entry_voided", body.journal_id, entities=[entry_id], revision=number)
     return identity.Result(200, {"entry_id": str(entry_id), "voided": True, "revision": number})
+
+
+EXPORT_FORMAT = "butler-care-journal-export"
+EXPORT_VERSION = 1
+
+
+def export_bytes(document: dict) -> bytes:
+    """The one file: canonical JSON (sorted keys, no spaces) and a final newline, so equal data is equal bytes."""
+    return t.canonical_json(document) + b"\n"
+
+
+def export_journal(db, token, csrf, body: t.JournalOnly):
+    """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
+    its full revision history, and the confirmation receipts. Draft text is never stored, so it cannot be
+    in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
+    and the audit row is committed before the file is released. The file carries no export time."""
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    journal = load_journal(db, body.journal_id)
+    heads = list(
+        db.scalars(
+            select(CareEntry)
+            .where(CareEntry.journal_id == journal.id)
+            .order_by(CareEntry.confirmed_at, CareEntry.entry_id)
+        )
+    )
+    revisions: dict = {}
+    for rev in db.scalars(
+        select(CareEntryRevision)
+        .where(CareEntryRevision.journal_id == journal.id)
+        .order_by(CareEntryRevision.entry_id, CareEntryRevision.revision)
+    ):
+        revisions.setdefault(rev.entry_id, []).append(rev)
+    receipts = list(
+        db.scalars(
+            select(CareConfirmationReceipt)
+            .where(CareConfirmationReceipt.journal_id == journal.id)
+            .order_by(
+                CareConfirmationReceipt.confirmed_at,
+                CareConfirmationReceipt.parent_id,
+                CareConfirmationReceipt.submission_key,
+            )
+        )
+    )
+    people = names(
+        db,
+        {h.actor_id for h in heads}
+        | {r.actor_id for revs in revisions.values() for r in revs}
+        | {r.parent_id for r in receipts},
+    )
+    document = {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "journal": {"id": str(journal.id), "timezone": journal.timezone},
+        "entries": [
+            {
+                "id": str(head.entry_id),
+                "type": head.entry_type,
+                "entered_at": iso(head.confirmed_at),
+                "actor": people.get(head.actor_id),
+                "current_revision": head.current_revision,
+                "voided": any(r.source == VOID for r in revisions.get(head.entry_id, [])),
+                "revisions": [
+                    {
+                        "revision": r.revision,
+                        "source": r.source,
+                        "actor": people.get(r.actor_id),
+                        "revised_at": iso(r.revised_at),
+                        "occurrence": occurrence_view(r),
+                        "values": r.snapshot.get("values", {}),
+                        "note": r.snapshot.get("note"),
+                        "voided": r.source == VOID,
+                        "void_reason": r.snapshot.get("void_reason"),
+                    }
+                    for r in revisions.get(head.entry_id, [])
+                ],
+            }
+            for head in heads
+        ],
+        "receipts": [
+            {
+                "submission_key": r.submission_key,
+                "parent": people.get(r.parent_id),
+                "confirmed_at": iso(r.confirmed_at),
+                "entry_ids": list(r.entry_ids),
+            }
+            for r in receipts
+        ],
+    }
+    session.last_seen_at = identity.now_utc()
+    # Counts and a digest of the file, never entry ids, values or notes.
+    audit(
+        db,
+        user,
+        "care.journal_exported",
+        journal.id,
+        entry_count=len(heads),
+        revision_count=sum(len(v) for v in revisions.values()),
+        receipt_count=len(receipts),
+        export_sha256=hashlib.sha256(export_bytes(document)).hexdigest(),
+    )
+    return identity.Result(200, document)
