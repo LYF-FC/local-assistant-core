@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { AuthError, getHealth, resumeSession, signIn, signOut } from "./api";
+import OidcSignIn from "./OidcSignIn";
 import RecordsWorkspace from "./RecordsWorkspace";
+import { getOidcStatus } from "./oidc-api";
+import type { OidcStatus } from "./oidc-api";
 import type { Session } from "./api";
 import type { FormEvent } from "react";
 
@@ -13,6 +16,7 @@ export default function App() {
   const [slug, setSlug] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [oidc, setOidc] = useState<OidcStatus | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     getHealth(controller.signal).then(() => setStatus("Ready")).catch(() => {
@@ -23,6 +27,7 @@ export default function App() {
     }).catch(err => {
       if (!controller.signal.aborted && !(err instanceof AuthError && err.status === 401)) setError("Session unavailable. Try again.");
     }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
+    if (secure) getOidcStatus(controller.signal).then(value => { if (!controller.signal.aborted) setOidc(value); });
     return () => controller.abort();
   }, [secure]);
   async function login(event: FormEvent<HTMLFormElement>) {
@@ -63,6 +68,7 @@ export default function App() {
         <label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" value={password} maxLength={1024} onChange={event => setPassword(event.target.value)} required disabled={busy} />
         <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>}
+      {secure && !checking && !session && oidc && <OidcSignIn status={oidc} />}
       {error && <p role="alert" className="error">{error}</p>}
       <p>Use Tasks and agenda to organize manual tasks, or Memory to inspect and update explicit entries.</p>
       <p>Choose Document answers to ask about reviewed sources, or Documents to manage originals and review.</p>

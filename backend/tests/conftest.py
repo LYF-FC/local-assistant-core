@@ -193,6 +193,7 @@ def scenario(postgres_engine, runtime_engine):
 
 # Explicit root registration shares the restricted login fixture across PG modules.
 pytest_plugins = [
+    "oidc_fixtures",
     "work_storage_helpers",
     "work_credential_helpers",
     "work_review_helpers",

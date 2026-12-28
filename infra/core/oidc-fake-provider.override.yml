@@ -1,0 +1,69 @@
+# Spec 122 (provisional number): the disposable OIDC browser stack. Development and test only; synthetic only.
+# Combine with the base file:
+#   docker compose -f compose.yml -f oidc-fake-provider.override.yml
+# It switches the feature on in the API and adds `fake_idp`, a fake provider (scripts/oidc-fake-provider.py) behind
+# its own throwaway certificate authority. The provider is reachable by the API on the internal app network and by
+# the browser on a loopback port, under the same name (`idp.localhost`, which the browser resolves to loopback
+# itself), so the issuer string, the redirects and the certificate name are identical on both sides.
+# The authority certificate (public part only) travels through a shared volume to the API, which trusts exactly that
+# file for the provider back channel (BUTLER_OIDC_CA_FILE is refused outside development and test). The browser run
+# imports the same public certificate separately. Nothing here is used by a real deployment.
+services:
+  api:
+    environment:
+      BUTLER_OIDC_ENABLED: 'true'
+      BUTLER_OIDC_ISSUER: https://idp.localhost:19443
+      BUTLER_OIDC_CLIENT_ID: butler-synthetic-client
+      BUTLER_OIDC_CLIENT_SECRET: synthetic-oidc-client-secret-0123456789
+      BUTLER_OIDC_CA_FILE: /run/oidc-fake-provider/ca.crt
+    volumes:
+    - idp_pki:/run/oidc-fake-provider:ro
+    depends_on:
+      fake_idp:
+        condition: service_healthy
+  fake_idp:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    command:
+    - python
+    - /opt/oidc-fake-provider.py
+    environment:
+      FAKE_IDP_ISSUER: https://idp.localhost:19443
+      FAKE_IDP_PORT: '19443'
+      FAKE_IDP_CLIENT_ID: butler-synthetic-client
+      FAKE_IDP_CLIENT_SECRET: synthetic-oidc-client-secret-0123456789
+      FAKE_IDP_REDIRECT_URI: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}/api/v1/auth/oidc/callback
+      # An existing directory owned by the image user: a new named volume inherits its ownership.
+      FAKE_IDP_PKI_DIR: /var/lib/butler-synthetic-filing
+    volumes:
+    - ../../scripts/oidc-fake-provider.py:/opt/oidc-fake-provider.py:ro
+    - idp_pki:/var/lib/butler-synthetic-filing
+    ports:
+    - 127.0.0.1:19443:19443
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import os, sys; sys.exit(0 if os.path.exists('/var/lib/butler-synthetic-filing/ca.crt') else 1)
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    security_opt:
+    - no-new-privileges:true
+    read_only: true
+    cap_drop:
+    - ALL
+    tmpfs:
+    - /tmp
+    pids_limit: 128
+    mem_limit: 256m
+    restart: unless-stopped
+    networks:
+      app:
+        aliases:
+        - idp.localhost
+      ingress: null
+volumes:
+  idp_pki: null

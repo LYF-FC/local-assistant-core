@@ -27,7 +27,7 @@ from app.models import DocumentVersion, OcrJob
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0057_care_journal"  # the current migration head (Spec 121); Spec 120 is 0056
+HEAD = "0058_oidc_pairing"  # the migration head; the OCR change is 0056 and spec 122 sits on top
 PREVIOUS = "0055_filing_opaque_original"
 
 
