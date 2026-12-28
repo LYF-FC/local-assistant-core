@@ -8,18 +8,26 @@ export const OIDC_BROWSER_PATH = "/api/v1/auth/oidc/browser";
 export const OIDC_ENROLL_PATH = "/api/v1/auth/oidc/enroll";
 const states: readonly string[] = ["unknown", "pending", "approved", "revoked"];
 
-/** The feature answers 404 while it is off, and any failure also hides it: local sign-in is always available. */
-export async function getOidcStatus(signal?: AbortSignal): Promise<OidcStatus | null> {
+/** What the sign-in page may show. `known: false` means the server did not say, so nobody should type a password yet. */
+export type SignInOptions = { known: boolean; oidc: OidcStatus | null };
+
+/** 404 means the feature is off; 403 means this address offers no provider sign-in. Both leave the password form. */
+export async function getSignInOptions(signal?: AbortSignal): Promise<SignInOptions> {
   try {
     const response = await fetch("/api/v1/auth/oidc/status", { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
     // Read the body on every path, even a 404 with nothing to use: an unread reply keeps the request open in Chromium and
     // the page never becomes network-idle.
     const text = await response.text();
-    if (!response.ok) return null;
+    if (!response.ok) return { known: response.status === 404 || response.status === 403, oidc: null };
     const body: unknown = JSON.parse(text);
-    if (typeof body !== "object" || body === null) return null;
+    if (typeof body !== "object" || body === null) return { known: false, oidc: null };
     const value = body as Record<string, unknown>;
-    if (value.enabled !== true || typeof value.browser !== "string" || !states.includes(value.browser)) return null;
-    return { browser: value.browser as OidcBrowserState, ...(value.local_sign_in === false ? { localSignIn: false as const } : {}) };
-  } catch { return null; }
+    if (value.enabled !== true || typeof value.browser !== "string" || !states.includes(value.browser)) return { known: false, oidc: null };
+    return { known: true, oidc: { browser: value.browser as OidcBrowserState, ...(value.local_sign_in === false ? { localSignIn: false as const } : {}) } };
+  } catch { return { known: false, oidc: null }; }
+}
+
+/** The home computer itself always offers the password: it is the way back in when anything else fails (spec 127). */
+export function isHomeComputer(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }

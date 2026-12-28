@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import identity, oidc, oidc_pairing
-from app.auth_routes import get_db, is_external, request_guard
+from app.auth_routes import get_db, is_external, request_guard, visitor
 from app.config import settings
 from app.oidc_pairing import BROWSER_COOKIE, TRANSACTION_COOKIE
 
@@ -86,10 +86,6 @@ def transact(db: Session, operation: Callable[[], object]) -> object:
         raise Unavailable from None
 
 
-def source_of(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
-
-
 def limit_key(db: Session, request: Request) -> str:
     """An approved browser is counted on its own key; everyone else shares the key of their source address.
 
@@ -100,7 +96,7 @@ def limit_key(db: Session, request: Request) -> str:
     browser = oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
     if oidc_pairing.browser_is_approved(browser, identity.now_utc()):
         return f"browser:{browser.id}"
-    return source_of(request)
+    return visitor(request)
 
 
 def guarded(

@@ -129,3 +129,30 @@ def test_visitors_are_limited_separately_once_their_address_is_known(outside):
     codes = [outside.get(STATUS).status_code for _ in range(31)]
     assert codes[0] == 200 and codes[-1] == 429
     assert client(EXTERNAL, "203.0.113.11").get(STATUS).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "address", ["", "testclient", "999.1.1.1", ":::", "203.0.113.10, 10.0.0.1"]
+)
+def test_a_visitor_without_a_real_address_is_refused_outside_only(outside, address):
+    assert client(EXTERNAL, address).get(STATUS).status_code == 403
+    assert client(LOCAL, address).post("/api/v1/auth/login", json=LOGIN).status_code == 200
+
+
+def test_the_addresses_of_one_ipv6_visitor_share_a_counter(outside):
+    codes = [client(EXTERNAL, f"2001:db8:0:1::{n:x}").get(STATUS).status_code for n in range(1, 32)]
+    assert codes[0] == 200 and codes[-1] == 429
+    assert client(EXTERNAL, "2001:db8:0:2::1").get(STATUS).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("host", "group"),
+    [
+        ("203.0.113.10", "203.0.113.10"),
+        ("::ffff:203.0.113.10", "203.0.113.10"),
+        ("2001:DB8:0:1:aaaa::1", "2001:db8:0:1::/64"),
+        ("testclient", "testclient"),
+    ],
+)
+def test_what_one_visitor_is_counted_as(host, group):
+    assert identity.source_group(host) == group

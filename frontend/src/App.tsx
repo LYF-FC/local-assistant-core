@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { AuthError, getHealth, resumeSession, signIn, signOut } from "./api";
 import OidcSignIn from "./OidcSignIn";
 import RecordsWorkspace from "./RecordsWorkspace";
-import { getOidcStatus } from "./oidc-api";
-import type { OidcStatus } from "./oidc-api";
+import { getSignInOptions, isHomeComputer } from "./oidc-api";
+import type { SignInOptions } from "./oidc-api";
 import type { Session } from "./api";
 import type { FormEvent } from "react";
 
@@ -16,7 +16,10 @@ export default function App() {
   const [slug, setSlug] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [oidc, setOidc] = useState<OidcStatus | null>(null);
+  const [options, setOptions] = useState<SignInOptions | null>(null); // null: not answered yet
+  const [asked, setAsked] = useState(0);
+  const oidc = options?.oidc ?? null;
+  const home = isHomeComputer(window.location.hostname);
   useEffect(() => {
     const controller = new AbortController();
     getHealth(controller.signal).then(() => setStatus("Ready")).catch(() => {
@@ -27,9 +30,14 @@ export default function App() {
     }).catch(err => {
       if (!controller.signal.aborted && !(err instanceof AuthError && err.status === 401)) setError("Session unavailable. Try again.");
     }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
-    if (secure) getOidcStatus(controller.signal).then(value => { if (!controller.signal.aborted) setOidc(value); });
     return () => controller.abort();
   }, [secure]);
+  useEffect(() => {
+    if (!secure) return;
+    const controller = new AbortController();
+    getSignInOptions(controller.signal).then(value => { if (!controller.signal.aborted) setOptions(value); });
+    return () => controller.abort();
+  }, [secure, asked]);
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!secure || busy) return;
@@ -62,7 +70,7 @@ export default function App() {
         <p>Signed in as <strong>{session.user.display_name}</strong></p>
         <h3>Your current access</h3><ul>{session.user.scopes.map(scope => <li key={scope}>{scope}</li>)}</ul>
         <div className="auth-actions"><button disabled={busy} onClick={refresh}>Refresh session</button><button disabled={busy} onClick={logout}>Sign out</button></div>
-      </section> : oidc?.localSignIn === false ? <p>Sign in with your household account. A password works only on the home computer itself.</p> : <form className="auth-panel" onSubmit={login} aria-label="Sign in">
+      </section> : !home && !options ? <p>Checking how to sign in…</p> : !home && !options?.known ? <section aria-label="Sign-in options"><p>Butler could not check how to sign in from this address.</p><button onClick={() => { setOptions(null); setAsked(asked + 1); }}>Try again</button></section> : oidc?.localSignIn === false ? <p>Sign in with your household account. A password works only on the home computer itself.</p> : <form className="auth-panel" onSubmit={login} aria-label="Sign in">
         <p>Sign in with your locally provisioned account.</p>
         <label htmlFor="slug">Username</label><input id="slug" name="username" autoComplete="username" value={slug} maxLength={64} pattern={"[a-z0-9][a-z0-9_\\-]*"} onChange={event => setSlug(event.target.value)} required disabled={busy} />
         <label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" value={password} maxLength={1024} onChange={event => setPassword(event.target.value)} required disabled={busy} />

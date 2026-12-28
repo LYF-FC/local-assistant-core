@@ -16,10 +16,12 @@ another machine, so it can neither reach Butler nor be told apart from any other
   publish nothing.
 - R3. That port refuses, with 403 and before any application code, every request without the shared secret and a
   well-formed visitor address. Both are removed before the request goes further and appear in no log.
-- R4. The visitor address is trusted from that port only, and drives the limits of specs 122 and 126.
+- R4. The visitor address is trusted from that port only, must be one valid IP address, and drives the limits of specs 122
+  and 126. The addresses of one IPv6 /64 count as one visitor.
 - R5. The application accepts two exact origins. `Host` and `Origin` must name the same one.
 - R6. The external origin takes no password: refused before any password check, and the form is not shown. The local origin
-  offers no provider sign-in.
+  offers no provider sign-in. Until the server has said which applies, no password field is shown, except on the home
+  computer itself, where the password must stay available.
 - R7. The API reaches the sign-in service through a relay to one configured private address, and has no other outbound path.
   TLS runs from the API to the provider, with the certificate checked. The relay holds no secret and bounds connections,
   time and size.

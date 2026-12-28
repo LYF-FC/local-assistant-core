@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Iterator
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -45,11 +46,25 @@ def is_external(request: Request) -> bool:
     return bool(settings.external_origin) and origin_of(request) == settings.external_origin
 
 
+def visitor(request: Request) -> str:
+    return identity.source_group(request.client.host) if request.client else "unknown"
+
+
+def visitor_is_known(request: Request) -> bool:
+    try:
+        return ipaddress.ip_address(request.client.host if request.client else "") is not None
+    except ValueError:
+        return False
+
+
 def request_guard(db: Session, request: Request, unsafe: bool) -> identity.Result | None:
     if request.url.scheme != "https":
         return identity.denied(db, 400, "auth.tls_required")
     origin = origin_of(request)
     if origin is None:
+        return identity.denied(db, 403, "auth.host_denied")
+    if origin == settings.external_origin and not visitor_is_known(request):
+        # Spec 127: the reverse proxy must say who is calling, or the limits would count strangers as one.
         return identity.denied(db, 403, "auth.host_denied")
     if unsafe and request.headers.get("origin") != origin:
         return identity.denied(db, 403, "auth.origin_denied")
@@ -85,7 +100,7 @@ def login(body: LoginRequest, request: Request, db: Annotated[Session, Depends(g
             db,
             body.slug,
             body.password.get_secret_value(),
-            request.client.host if request.client else "unknown",
+            visitor(request),
             request.cookies.get(identity.COOKIE),
             approved_browser(db, request),
         )

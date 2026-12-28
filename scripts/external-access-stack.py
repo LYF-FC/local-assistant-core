@@ -106,7 +106,11 @@ def main():
         ("a wrong secret", {**good, "X-Butler-Proxy": "0" * 64}),
         ("the secret with one character missing", {**good, "X-Butler-Proxy": SECRET[:-1]}),
         ("no visitor address", {"X-Butler-Proxy": SECRET}),
-        ("an invalid visitor address", {**good, "X-Butler-Client": "203.0.113.10, 10.0.0.1"}),
+        ("a list of visitor addresses", {**good, "X-Butler-Client": "203.0.113.10, 10.0.0.1"}),
+        ("an impossible IPv4 address", {**good, "X-Butler-Client": "999.1.1.1"}),
+        ("a partial IPv4 address", {**good, "X-Butler-Client": "203.0.113"}),
+        ("bare punctuation", {**good, "X-Butler-Client": "..."}),
+        ("a host name", {**good, "X-Butler-Client": "localhost"}),
     ):
         for path in ("/", "/health", "/api/v1/health"):
             expect(f"{what} is refused on {path}", phone.call("GET", path, proxy=dict(headers))[0], 403)
@@ -115,6 +119,10 @@ def main():
     status, _, text = phone.call("GET", OIDC + "status")
     expect("the external page offers provider sign-in only", (status, json.loads(text)), (200, {"enabled": True, "browser": "unknown", "local_sign_in": False}))
     expect("the local page does not offer provider sign-in", mac.call("GET", OIDC + "status")[0], 403)
+    broken = {**good, "X-Butler-Client": ":::"}  # the shape of IPv6, but not an address: the application refuses it
+    expect("a malformed IPv6 address is refused", phone.call("GET", OIDC + "status", proxy=broken)[0], 403)
+    for address in ("2001:db8::7", "::ffff:203.0.113.9", "2001:db8:1:2:3:4:5:6"):
+        expect(f"the address form of {address} is accepted", Browser(address).call("GET", OIDC + "status")[0], 200)
     login = {"slug": "oidc-parent-a", "password": PASSWORD}
     expect("a correct password is refused from outside", phone.call("POST", "/api/v1/auth/login", login)[0], 403)
     expect("the same password works on the Mac", mac.call("POST", "/api/v1/auth/login", login)[0], 200)
