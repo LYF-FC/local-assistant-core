@@ -17,7 +17,7 @@ Several agents implement different features at the same time. The owner decides 
 3. **Own worktree.** One branch and one worktree per feature, named as in [the orchestration guide](docs/project-orchestration/README.md). Never edit another agent's branch or worktree. Give a local Compose stack its own project name and ports. Never use the family installation's folder, database, project name or ports.
 4. **Check locally, then push.** Run `make check`, `uv run --locked bandit -r app ../pdf-worker -q` from `backend/`, and the PostgreSQL and container tests your change touches, as far as your machine allows. Say what you could not run.
 5. **Draft PR.** Post its number, exact head, what ran, what did not, and what the reviewer should attack. A new push needs a new post.
-6. **Review.** The reviewing model comes from another model family than the author. Two sessions of the same model are not independent. Answer each finding with a fixing commit or with evidence.
+6. **Review.** ChatGPT's A4 reviews independently. The reviewing model comes from another model family than the author. Two sessions of the same model are not independent. Answer each finding with a fixing commit or with evidence.
 7. **Merging.** Never without the owner's explicit yes on that PR, given to you directly. All agents may post from the owner's account, so a comment alone is not that yes.
 8. **After another PR merges,** update your branch, regenerate the register fingerprint and derived views, and run the checks again.
 
