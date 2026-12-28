@@ -1237,6 +1237,16 @@ def test_after_four_hours_or_for_another_medicine_the_same_parent_is_not_asked(w
     assert confirm(a, world, [named("synthetic-syrup")]).status_code == 201
 
 
+def test_the_same_medicine_under_another_name_still_asks_the_same_parent(world):
+    """Spec 129: names are kept now, so a brand and its substance must still meet in the duplicate question."""
+    a = world.actor("parent-a")
+    confirm(a, world, [named("Doliprane")])
+    pass_time(world, 120, "parent-a")
+    asked = confirm(a, world, [named("paracétamol")])
+    assert asked.status_code == 409 and asked.json()["code"] == "decision_required"
+    assert confirm(a, world, [named("Nurofen")]).status_code == 201
+
+
 def test_the_window_is_measured_on_the_occurrence_so_a_backdated_repeat_asks(world):
     a = world.actor("parent-a")
     confirm(a, world, [named("synthetic-syrup")])  # 15:00Z

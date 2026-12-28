@@ -303,18 +303,18 @@ def test_c7_unmatched_text_offers_every_type_with_observation_first():
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "name"),
     [
-        "Doliprane 2,5 ml à 8h",
-        "Efferalgan 2,5 ml à 8h",
-        "Calpol 2.5 ml at 8:00",
-        "Nurofen 2,5 ml à 8h",
+        ("Doliprane 2,5 ml à 8h", "Doliprane"),
+        ("Efferalgan 2,5 ml à 8h", "Efferalgan"),
+        ("Calpol 2.5 ml at 8:00", "Calpol"),
+        ("Nurofen 2,5 ml à 8h", "Nurofen"),
     ],
 )
-def test_c7_common_brand_names_are_medicine(text):
+def test_c7_common_brand_names_are_medicine_and_the_name_is_kept(text, name):
     p = only(text)
     assert p["type"] == "medicine" and p["status"] == "clear"
-    assert p["values"] == {"kind": "medicine", "amount": "2.5", "unit": "ml"}
+    assert p["values"] == {"kind": "medicine", "name": name, "amount": "2.5", "unit": "ml"}
     assert p["occurrence"] == {"precision": "exact", "at": "2026-12-22T07:00:00Z"}
 
 

@@ -205,14 +205,9 @@ def snapshot_of(entry_type: str, values: dict, note) -> dict:
 # --- duplicates -------------------------------------------------------------------------------
 
 
-def medicine_name(values: dict) -> str | None:
-    name = values.get("name")
-    return name.strip().casefold() if isinstance(name, str) and name.strip() else None
-
-
 def repeat_medicine(existing: dict, incoming: dict) -> bool:
-    """Same name, or either name missing: the parent cannot be told apart from a double entry."""
-    before, now = medicine_name(existing), medicine_name(incoming)
+    """Same medicine under any known name, or a name missing: it cannot be told apart from a double entry."""
+    before, now = (t.medicine_identity(values.get("name")) for values in (existing, incoming))
     return before is None or now is None or before == now
 
 
