@@ -1,0 +1,63 @@
+# Spec 127, disposable test stack only: the fake provider of spec 122 placed where a real one would be, on the far side
+# of the relay. The API cannot reach it directly. Add after external-access.override.yml. Synthetic values only.
+services:
+  api:
+    environment:
+      BUTLER_OIDC_ENABLED: 'true'
+      BUTLER_OIDC_ISSUER: https://idp.localhost:19443
+      BUTLER_OIDC_CLIENT_ID: butler-synthetic-client
+      BUTLER_OIDC_CLIENT_SECRET: synthetic-oidc-client-secret-0123456789
+      BUTLER_OIDC_CA_FILE: /run/oidc-fake-provider/ca.crt
+    volumes:
+    - external_idp_pki:/run/oidc-fake-provider:ro
+    depends_on:
+      fake_idp:
+        condition: service_healthy
+  fake_idp:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    command:
+    - python
+    - /opt/oidc-fake-provider.py
+    environment:
+      FAKE_IDP_ISSUER: https://idp.localhost:19443
+      FAKE_IDP_PORT: '19443'
+      FAKE_IDP_CLIENT_ID: butler-synthetic-client
+      FAKE_IDP_CLIENT_SECRET: synthetic-oidc-client-secret-0123456789
+      FAKE_IDP_REDIRECT_URI: https://butler.example.test/api/v1/auth/oidc/callback
+      FAKE_IDP_PKI_DIR: /var/lib/butler-synthetic-filing
+    volumes:
+    - ../../scripts/oidc-fake-provider.py:/opt/oidc-fake-provider.py:ro
+    - external_idp_pki:/var/lib/butler-synthetic-filing
+    ports:
+    - 127.0.0.1:19443:19443
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import os, sys; sys.exit(0 if os.path.exists('/var/lib/butler-synthetic-filing/ca.crt') else 1)
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    security_opt:
+    - no-new-privileges:true
+    read_only: true
+    cap_drop:
+    - ALL
+    tmpfs:
+    - /tmp
+    pids_limit: 128
+    mem_limit: 256m
+    networks:
+      provider_host:
+        ipv4_address: 172.29.249.5
+volumes:
+  external_idp_pki: null
+networks:
+  provider_host:
+    ipam:
+      config:
+      - subnet: 172.29.249.0/28
+        ip_range: 172.29.249.8/29

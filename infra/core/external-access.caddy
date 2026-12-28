@@ -1,0 +1,17 @@
+# Spec 127: the external site. Mounted only by external-access.override.yml, imported at the end of the Caddyfile.
+# Every request must carry the secret and the visitor address that the household reverse proxy adds (it overwrites
+# whatever a visitor sent under those names). Anything else on the home network gets 403 here and reaches nothing.
+https://{$BUTLER_EXTERNAL_HOST}:9443 {
+    tls internal
+    vars butler_client {header.X-Butler-Client}
+    route {
+        @not_the_proxy not {
+            header X-Butler-Proxy {$BUTLER_PROXY_SECRET}
+            header_regexp X-Butler-Client ^[0-9A-Fa-f:.]+$
+        }
+        respond @not_the_proxy 403
+        request_header -X-Butler-Proxy
+        request_header -X-Butler-Client
+        import butler_routes
+    }
+}

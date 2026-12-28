@@ -1,7 +1,8 @@
 // Spec 122 (provisional number): what the sign-in screen needs to know about provider sign-in. The pages that do the
 // work are served by the API and reached by plain navigation, so the Strict session cookie travels with the click.
 export type OidcBrowserState = "unknown" | "pending" | "approved" | "revoked";
-export type OidcStatus = { browser: OidcBrowserState };
+// `password: false` means this address takes no password (spec 127), so the form is not shown.
+export type OidcStatus = { browser: OidcBrowserState; password?: false };
 export const OIDC_LOGIN_PATH = "/api/v1/auth/oidc/login";
 export const OIDC_BROWSER_PATH = "/api/v1/auth/oidc/browser";
 export const OIDC_ENROLL_PATH = "/api/v1/auth/oidc/enroll";
@@ -19,6 +20,6 @@ export async function getOidcStatus(signal?: AbortSignal): Promise<OidcStatus | 
     if (typeof body !== "object" || body === null) return null;
     const value = body as Record<string, unknown>;
     if (value.enabled !== true || typeof value.browser !== "string" || !states.includes(value.browser)) return null;
-    return { browser: value.browser as OidcBrowserState };
+    return { browser: value.browser as OidcBrowserState, ...(value.password === false ? { password: false as const } : {}) };
   } catch { return null; }
 }

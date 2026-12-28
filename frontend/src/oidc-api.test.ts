@@ -11,6 +11,13 @@ it("reads the browser state from the enabled feature without storing anything", 
   expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: "same-origin", cache: "no-store", redirect: "error" });
 });
 
+it("says that an address takes no password only when the server says exactly that", async () => {
+  mock({ enabled: true, browser: "approved", password: false });
+  expect(await getOidcStatus()).toEqual({ browser: "approved", password: false });
+  mock({ enabled: true, browser: "approved", password: 0 });
+  expect(await getOidcStatus()).toEqual({ browser: "approved" });
+});
+
 it("hides the feature while it is off, on any failure and on an unexpected answer", async () => {
   mock("", { status: 404 });
   expect(await getOidcStatus()).toBeNull();

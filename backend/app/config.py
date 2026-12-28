@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     postgres_port: int = 5432
     ollama_url: str = "http://host.docker.internal:11434"
     auth_origin: str = "https://localhost:8443"
+    # Spec 127: the one address used from outside the home. Blank keeps `auth_origin` as the only accepted origin.
+    # When set, this origin signs in with the provider only and `auth_origin` with the password only.
+    external_origin: str = ""
     speech_enabled: bool = False
     speech_model: str = "phonon:40m-multilingual"
     speech_voice: str = "default"
@@ -150,7 +153,26 @@ class Settings(BaseSettings):
 
     @property
     def oidc_redirect_uri(self) -> str:
-        return (self.oidc_redirect_origin or self.auth_origin) + "/api/v1/auth/oidc/callback"
+        origin = self.oidc_redirect_origin or self.external_origin or self.auth_origin
+        return origin + "/api/v1/auth/oidc/callback"
+
+    @model_validator(mode="after")
+    def external_access(self):
+        if not self.external_origin:
+            return self
+        parsed = urlsplit(self.external_origin)
+        if (
+            self.external_origin != self.external_origin.lower()
+            or parsed.port == 443  # browsers leave the default port out of Origin
+            or parsed.hostname == urlsplit(self.auth_origin).hostname
+            or "." not in parsed.hostname
+        ):
+            raise ValueError("The external origin must be the exact address a browser sends")
+        if not self.oidc_enabled:
+            raise ValueError("External access requires OIDC sign-in")
+        if self.oidc_redirect_origin not in {"", self.external_origin}:
+            raise ValueError("The OIDC redirect origin must be the external origin")
+        return self
 
     @model_validator(mode="after")
     def calendar_sync_configuration(self):
@@ -259,7 +281,7 @@ class Settings(BaseSettings):
         # The exact spec 082 relay address is accepted here and nowhere else.
         return value if value == INVOICE_RELAY_URL else local_runtime_address(value)
 
-    @field_validator("oidc_redirect_origin")
+    @field_validator("oidc_redirect_origin", "external_origin")
     @classmethod
     def valid_oidc_redirect_origin(cls, value: str) -> str:
         return value and cls.valid_auth_origin(value)
