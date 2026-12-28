@@ -14,6 +14,8 @@ DST folds choose the earlier real instant. Nonexistent local times are skipped, 
 
 Shared members read current routine/task content. Only the creator changes the routine or inspects history/occurrences/downloads; private content also requires current membership. Administration does not grant private access. Existing fixed household scopes remain unchanged; this does not implement INSTALL flexible identities.
 
+The family installation can run the routine service together with the reminder service: see [Family installation](TASK_REMINDERS.md#family-installation-spec-128).
+
 ## Generation and completion
 
 Saving authorizes local future creation, not starting the worker service. When due, the optional routine worker locks current owner/membership/routine, creates a task with its normal revision/history, records a unique routine/local-date receipt and advances the cursor in one audited transaction. The receipt links the task and original routine revision. Stable task/receipt identities and a unique local-date constraint prevent repeated/concurrent processes from creating the same effect in one database timeline, even after a schedule correction.
