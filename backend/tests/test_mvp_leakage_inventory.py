@@ -52,6 +52,12 @@ def test_authentication_routes_are_the_only_unclassified_prefix():
         "/api/v1/auth/me",
         "/api/v1/auth/scopes/{scope}",
         "/api/v1/auth/session",
+        # Spec 122 (provisional number): OIDC sign-in routes; authentication, not stored content.
+        "/api/v1/auth/oidc/browser",
+        "/api/v1/auth/oidc/callback",
+        "/api/v1/auth/oidc/enroll",
+        "/api/v1/auth/oidc/login",
+        "/api/v1/auth/oidc/status",
     }
     assert not auth & set(classified())
 

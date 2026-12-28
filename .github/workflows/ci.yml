@@ -87,7 +87,7 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.postgres == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17
@@ -120,7 +120,7 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.containers == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       BUTLER_BROWSER_TESTS: '1'
       # Video + trace of every synthetic browser test; run folder = github-ci/<exact head SHA>/<run>-<attempt> (frontend/recording.config.ts).

@@ -146,6 +146,15 @@ def login(db: Session, slug: str, password: str, source: str, old_token: str | N
     if _hasher.check_needs_rehash(hashed):
         credential.password_hash = password_hash(password)
         credential.changed_at = now
+    token, csrf, session = start_session(db, user, now, old_token)
+    audit(db, "auth.login", "success", user=user, entity=str(session.id))
+    return Result(200, {"user_id": str(user.id), "csrf_token": csrf}, token, csrf)
+
+
+def start_session(
+    db: Session, user: User, now: datetime, old_token: str | None
+) -> tuple[str, str, AuthSession]:
+    """The one place a session is created (password and OIDC sign-in); the old cookie's session is revoked."""
     if old_token and len(old_token) <= 128:
         db.execute(
             update(AuthSession)
@@ -163,8 +172,7 @@ def login(db: Session, slug: str, password: str, source: str, old_token: str | N
     )
     db.add(session)
     db.flush()
-    audit(db, "auth.login", "success", user=user, entity=str(session.id))
-    return Result(200, {"user_id": str(user.id), "csrf_token": csrf}, token, csrf)
+    return token, csrf, session
 
 
 def resolve(
