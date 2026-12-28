@@ -38,4 +38,4 @@ description: Implement or continue one Butler feature, from claim to reviewed dr
 
 ## After pushing
 
-Post the exact head and the evidence. Watch hosted CI until it ends, and fix what your change broke. Do not call a test passed unless you saw it pass on that exact commit.
+Post the exact head and the evidence. **Do not poll hosted CI.** Hand off with the exact head and the run, and continue when the CI completion event arrives. If no event arrives, use the hourly fallback check. Then fix what your change broke. Do not call a test passed unless you saw it pass on that exact commit.
