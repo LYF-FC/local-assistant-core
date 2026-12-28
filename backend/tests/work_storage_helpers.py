@@ -27,9 +27,37 @@ def connect(user=None, password=None):
     )
 
 
+# Tables the source-withdrawal operator command locks with LOCK TABLE ... IN EXCLUSIVE MODE NOWAIT.
+# Background autovacuum/analyze holds SHARE UPDATE EXCLUSIVE, which conflicts with that mode, so on a
+# disposable test database it can make the deliberate fail-fast refusal fire in an unrelated test.
+WITHDRAWAL_LOCKED_TABLES = (
+    "public.work_workspaces",
+    "public.work_access_grants",
+    "work.source_registry",
+    "work.drafts",
+    "work.draft_revisions",
+    "work.capture_intents",
+    "work.draft_reviews",
+    "public.work_confirmation_requests",
+)
+
+
+def quiet_background_maintenance(db):
+    """Disable autovacuum/autoanalyze for the locked tables; disposable test database only."""
+    assert settings.env == "test" and settings.postgres_db.startswith("butler_test")
+    for table in WITHDRAWAL_LOCKED_TABLES:
+        db.execute(
+            sql.SQL("ALTER TABLE {} SET (autovacuum_enabled = false)").format(
+                sql.SQL(".").join(sql.Identifier(part) for part in table.split("."))
+            )
+        )
+
+
 @pytest.fixture
 def storage_case(postgres_engine, runtime_engine):
     assert settings.env == "test" and settings.postgres_db.startswith("butler_test")
+    with connect() as db:
+        quiet_background_maintenance(db)
     maker = sessionmaker(bind=postgres_engine)
     cases = {}
     for letter in ("a", "b"):

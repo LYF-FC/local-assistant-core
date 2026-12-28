@@ -1,0 +1,918 @@
+"""Spec 121: the parent-only childcare journal service (typed capture, review, timeline).
+
+Access is two-part and checked on every request, and again inside a write transaction after the
+journal lock is held: the caller holds the ``parents_child`` scope **and** an active membership of the
+named journal. Household access and ``technical_admin`` give nothing. Call inside a transaction and
+commit before releasing a result. Confirmation and correction serialise per journal with a PostgreSQL
+transaction advisory lock that operator revocation takes too, so a revocation committed first wins.
+
+Nothing here stores capture text; audit metadata carries identifiers only, never values or notes.
+"""
+
+import hmac
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, or_, select, text
+
+from app import care_proposals, identity
+from app import care_types as t
+from app.models import (
+    AuthSession,
+    CareConfirmationReceipt,
+    CareEntry,
+    CareEntryRevision,
+    CareJournal,
+    CareJournalMember,
+    User,
+)
+
+SCOPE = "parents_child"
+LIST_LIMIT = 200
+VOID = "typed_void"
+
+
+def iso(value: datetime) -> str:
+    return identity.aware(value).astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def lock_journal(db, journal_id: uuid.UUID) -> None:
+    """Exclusive per-journal lock shared by runtime confirmation and operator membership writers."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(CAST(:ns AS integer), CAST(:key AS integer))"),
+            {"ns": t.LOCK_NAMESPACE, "key": t.lock_key(journal_id)},
+        )
+
+
+def member_allowed(db, user: User, journal_id: uuid.UUID) -> bool:
+    if SCOPE not in identity.memberships(db, user):
+        return False
+    row = db.get(CareJournalMember, (journal_id, user.id), populate_existing=True)
+    return row is not None and row.active
+
+
+def authority(db, token, csrf, journal_id: uuid.UUID | None, *, write: bool = False):
+    """Return ``(user, session)`` or an ``identity.Result`` refusal. Never reveals which check failed."""
+    if not token or not 40 <= len(token) <= 128:
+        return identity.denied(db, 401, "care.session_denied")
+    user_id = db.scalar(
+        select(AuthSession.user_id).where(AuthSession.token_hash == identity.digest(token))
+    )
+    if user_id is None:
+        return identity.denied(db, 401, "care.session_denied")
+    postgres = db.get_bind().dialect.name == "postgresql"
+    if postgres:
+        db.execute(text("SET LOCAL lock_timeout='2s'"))
+        db.execute(text("SET LOCAL statement_timeout='5s'"))
+        if db.scalar(text("SHOW transaction_isolation")) != "read committed":
+            return identity.Result(503, {"detail": "Journal unavailable"})
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    current = identity.resolve(db, token, refresh_session=True) if user and user.is_active else None
+    if current is None or current[0].id != user_id:
+        return identity.denied(db, 401, "care.session_denied")
+    session = current[1]
+    if (
+        not csrf
+        or len(csrf) > 128
+        or not hmac.compare_digest(session.csrf_hash, identity.digest(csrf))
+    ):
+        return identity.denied(db, 403, "care.csrf_denied", user=user)
+    if journal_id is not None:
+        if write:
+            # Refuse a stranger before queueing on the lock, then decide again once it is held.
+            if not member_allowed(db, user, journal_id):
+                return identity.denied(db, 403, "care.access_denied", user=user, scope=SCOPE)
+            lock_journal(db, journal_id)
+        if not member_allowed(db, user, journal_id):
+            return identity.denied(db, 403, "care.access_denied", user=user, scope=SCOPE)
+    return user, session
+
+
+def audit(db, user, event, journal_id, *, entities=None, **extra):
+    identity.audit(
+        db,
+        event,
+        "success",
+        user=user,
+        scope=SCOPE,
+        entity_type="care_journal",
+        entity=str(journal_id),
+        metadata={"entry_ids": [str(e) for e in entities or []], **extra},
+    )
+
+
+# --- views ------------------------------------------------------------------------------------
+
+
+def pairs(journal_id: uuid.UUID, *, voided: bool = False):
+    """Each entry with its current revision. A voided entry is left out unless ``voided`` is set."""
+    query = (
+        select(CareEntry, CareEntryRevision)
+        .join(
+            CareEntryRevision,
+            and_(
+                CareEntryRevision.journal_id == CareEntry.journal_id,
+                CareEntryRevision.entry_id == CareEntry.entry_id,
+                CareEntryRevision.revision == CareEntry.current_revision,
+            ),
+        )
+        .where(CareEntry.journal_id == journal_id)
+    )
+    return query if voided else query.where(CareEntryRevision.source != VOID)
+
+
+def occurrence_view(rev: CareEntryRevision) -> dict:
+    return {
+        "precision": rev.occurrence_precision,
+        "at": iso(rev.occurred_at) if rev.occurred_at else None,
+        "on": rev.occurred_on.isoformat() if rev.occurred_on else None,
+        "source": rev.occurrence_source,
+    }
+
+
+def names(db, ids) -> dict:
+    ids = set(ids)
+    if not ids:
+        return {}
+    return {
+        row.id: {"id": str(row.id), "display_name": row.display_name}
+        for row in db.execute(select(User.id, User.display_name).where(User.id.in_(ids)))
+    }
+
+
+def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
+    rows = list(rows)
+    if not rows:
+        return []
+    entry_ids = [head.entry_id for head, _ in rows]
+    authors: dict = {}
+    for entry_id, actor_id in db.execute(
+        select(CareEntryRevision.entry_id, CareEntryRevision.actor_id)
+        .where(
+            CareEntryRevision.journal_id == journal_id, CareEntryRevision.entry_id.in_(entry_ids)
+        )
+        .order_by(CareEntryRevision.revision)
+    ):
+        authors.setdefault(entry_id, [])
+        if actor_id not in authors[entry_id]:
+            authors[entry_id].append(actor_id)
+    people = names(db, {a for v in authors.values() for a in v} | {h.actor_id for h, _ in rows})
+    return [
+        {
+            "id": str(head.entry_id),
+            "journal_id": str(head.journal_id),
+            "type": head.entry_type,
+            "revision": rev.revision,
+            "occurrence": occurrence_view(rev),
+            "values": rev.snapshot.get("values", {}),
+            "note": rev.snapshot.get("note"),
+            "voided": rev.source == VOID,
+            "void_reason": rev.snapshot.get("void_reason"),
+            "entered_at": iso(head.confirmed_at),
+            "updated_at": iso(rev.revised_at),
+            "actor": people.get(head.actor_id),
+            "contributors": [people[a] for a in authors.get(head.entry_id, []) if a in people],
+        }
+        for head, rev in rows
+    ]
+
+
+def load_pair(db, journal_id, entry_id, *, voided: bool = False):
+    query = pairs(journal_id, voided=voided).where(CareEntry.entry_id == entry_id)
+    row = db.execute(query).first()
+    return None if row is None else (row[0], row[1])
+
+
+def one_view(db, journal_id, pair) -> dict:
+    return entry_views(db, journal_id, [pair])[0]
+
+
+def snapshot_of(entry_type: str, values: dict, note) -> dict:
+    snapshot = {"type": entry_type, "values": values}
+    if note is not None:
+        snapshot["note"] = note
+    return snapshot
+
+
+# --- duplicates -------------------------------------------------------------------------------
+
+
+def medicine_name(values: dict) -> str | None:
+    name = values.get("name")
+    return name.strip().casefold() if isinstance(name, str) and name.strip() else None
+
+
+def repeat_medicine(existing: dict, incoming: dict) -> bool:
+    """Same name, or either name missing: the parent cannot be told apart from a double entry."""
+    before, now = medicine_name(existing), medicine_name(incoming)
+    return before is None or now is None or before == now
+
+
+def find_candidate(
+    db, journal_id, user_id, entry_type: str, resolved: t.Resolved, values: dict | None = None
+):
+    """Best likely duplicate to ask about (open question Q1, owner decision C9).
+
+    The other parent's entry of the same type within 30 minutes (exact) or on the same date
+    (date-only); and, for medicine only, the same parent's own earlier exact entry within 4 hours
+    when the medicine name matches or either name is missing. The closest in time comes first.
+    """
+    base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
+    if resolved.precision == "exact" and resolved.at is not None:
+        window = timedelta(minutes=t.MERGE_WINDOW_MINUTES)
+        exact = CareEntryRevision.occurrence_precision == "exact"
+        rows = db.execute(
+            base.where(
+                CareEntry.actor_id != user_id,
+                exact,
+                CareEntryRevision.occurred_at >= resolved.at - window,
+                CareEntryRevision.occurred_at <= resolved.at + window,
+            ).limit(50)
+        ).all()
+        if entry_type == "medicine":
+            own = timedelta(hours=t.SAME_PARENT_MEDICINE_WINDOW_HOURS)
+            mine = db.execute(
+                base.where(
+                    CareEntry.actor_id == user_id,
+                    exact,
+                    CareEntryRevision.occurred_at >= resolved.at - own,
+                    CareEntryRevision.occurred_at <= resolved.at + own,
+                ).limit(50)
+            ).all()
+            rows += [
+                r for r in mine if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
+            ]
+        if not rows:
+            return None
+        rows.sort(
+            key=lambda r: (abs(identity.aware(r[1].occurred_at) - resolved.at), str(r[0].entry_id))
+        )
+    elif resolved.precision == "date_only":
+        rows = db.execute(
+            base.where(
+                CareEntry.actor_id != user_id,
+                CareEntryRevision.occurrence_precision == "date_only",
+                CareEntryRevision.occurred_on == resolved.on,
+            )
+            .order_by(CareEntry.entry_id)
+            .limit(1)
+        ).all()
+        if not rows:
+            return None
+    else:
+        return None
+    return rows[0][0], rows[0][1]
+
+
+def same_occurrence(rev: CareEntryRevision, resolved: t.Resolved) -> bool:
+    at = identity.aware(rev.occurred_at) if rev.occurred_at else None
+    return (rev.occurrence_precision, at, rev.occurred_on) == (
+        resolved.precision,
+        resolved.at,
+        resolved.on,
+    )
+
+
+def resolved_from(rev: CareEntryRevision) -> t.Resolved:
+    return t.Resolved(
+        rev.occurrence_precision,
+        identity.aware(rev.occurred_at) if rev.occurred_at else None,
+        rev.occurred_on,
+        rev.occurrence_source,
+    )
+
+
+def judge(item: t.ConfirmItem, resolved: t.Resolved, candidate):
+    """Return ``(problem, plan)`` for one item against its current candidate. Reads only."""
+    decision = item.duplicate_decision
+    if candidate is None:
+        if decision is not None:
+            return {"code": "stale_decision", "candidate": None}, None
+        return None, {"kind": "new"}
+    head, rev = candidate
+    if decision is None:
+        return {"code": "decision_required", "candidate": candidate}, None
+    if decision.candidate_id != head.entry_id or decision.candidate_revision != rev.revision:
+        return {"code": "stale_decision", "candidate": candidate}, None
+    if decision.decision == "different":
+        return None, {"kind": "new"}
+    existing = rev.snapshot.get("values", {})
+    conflicts = [
+        {"field": key, "existing": existing[key], "incoming": value}
+        for key, value in item.values.items()
+        if key in existing and existing[key] != value
+    ]
+    existing_note = rev.snapshot.get("note")
+    if item.note is not None and existing_note is not None and item.note != existing_note:
+        conflicts.append({"field": "note", "existing": existing_note, "incoming": item.note})
+    take_time = False
+    if item.occurrence.explicit and not same_occurrence(rev, resolved):
+        if rev.occurrence_source == "entry_time":
+            take_time = True  # an explicit time overrides a default entry time
+        else:
+            conflicts.append(
+                {
+                    "field": "occurrence",
+                    "existing": occurrence_view(rev),
+                    "incoming": resolved.as_view(),
+                }
+            )
+    open_conflicts = [c for c in conflicts if c["field"] not in decision.resolutions]
+    if open_conflicts:
+        return {
+            "code": "conflicts_require_review",
+            "candidate": candidate,
+            "conflicts": conflicts,
+        }, None
+    return None, {"kind": "merge", "candidate": candidate, "take_time": take_time}
+
+
+def merged_state(item: t.ConfirmItem, resolved: t.Resolved, plan: dict):
+    head, rev = plan["candidate"]
+    resolutions = item.duplicate_decision.resolutions
+    existing = rev.snapshot.get("values", {})
+    values = dict(existing)
+    for key, value in item.values.items():
+        if key not in existing or resolutions.get(key) == "use_incoming":
+            values[key] = value
+    existing_note = rev.snapshot.get("note")
+    note = existing_note
+    if item.note is not None and (
+        existing_note is None or resolutions.get("note") == "use_incoming"
+    ):
+        note = item.note
+    use_time = plan["take_time"] or resolutions.get("occurrence") == "use_incoming"
+    return t.canonical_values(head.entry_type, values), note, use_time
+
+
+# --- operations -------------------------------------------------------------------------------
+
+
+def day_bounds(day: date, zone: ZoneInfo):
+    start = datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone).astimezone(UTC)
+    return start, end
+
+
+def load_journal(db, journal_id) -> CareJournal:
+    return db.get(CareJournal, journal_id)
+
+
+def journals(db, token, csrf):
+    current = authority(db, token, csrf, None)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    if SCOPE not in identity.memberships(db, user):
+        return identity.denied(db, 403, "care.access_denied", user=user, scope=SCOPE)
+    rows = db.execute(
+        select(CareJournal)
+        .join(CareJournalMember, CareJournalMember.journal_id == CareJournal.id)
+        .where(CareJournalMember.user_id == user.id, CareJournalMember.active.is_(True))
+        .order_by(CareJournal.id)
+    ).scalars()
+    items = [{"id": str(j.id), "timezone": j.timezone} for j in rows]
+    if not items:
+        return identity.denied(db, 403, "care.access_denied", user=user, scope=SCOPE)
+    session.last_seen_at = identity.now_utc()
+    return identity.Result(200, {"journals": items})
+
+
+def rank_of(rev: CareEntryRevision, zone: ZoneInfo) -> datetime:
+    """When an entry happened, for ordering: its instant, or the start of its day if only the date is known."""
+    if rev.occurred_at is not None:
+        return identity.aware(rev.occurred_at)
+    return datetime.combine(rev.occurred_on, time.min, tzinfo=zone).astimezone(UTC)
+
+
+def last_happened(db, journal_id, zone: ZoneInfo, now: datetime) -> dict:
+    """Per type, the live entry that happened last (C10). Entries not yet happened (an appointment
+    ahead) and entries with an unknown time are not "last happened"."""
+    kinds = db.scalars(pairs(journal_id).with_only_columns(CareEntry.entry_type).distinct()).all()
+    today = now.astimezone(zone).date()
+    ahead = now + timedelta(minutes=t.FUTURE_TOLERANCE_MINUTES)
+    found = {}
+    for kind in sorted(kinds):
+        base = pairs(journal_id).where(CareEntry.entry_type == kind)
+        rows = db.execute(
+            base.where(
+                CareEntryRevision.occurrence_precision == "exact",
+                CareEntryRevision.occurred_at <= ahead,
+            )
+            .order_by(CareEntryRevision.occurred_at.desc(), CareEntry.entry_id.desc())
+            .limit(1)
+        ).all()
+        rows += db.execute(
+            base.where(
+                CareEntryRevision.occurrence_precision == "date_only",
+                CareEntryRevision.occurred_on <= today,
+            )
+            .order_by(CareEntryRevision.occurred_on.desc(), CareEntry.entry_id.desc())
+            .limit(1)
+        ).all()
+        if rows:
+            best = max(rows, key=lambda r: (rank_of(r[1], zone), str(r[0].entry_id)))
+            found[kind] = (best[0], best[1])
+    return found
+
+
+def cap(db, query):
+    """Rows of a list query, and whether it was cut at ``LIST_LIMIT`` (C11)."""
+    rows = db.execute(query.limit(LIST_LIMIT + 1)).all()
+    return rows[:LIST_LIMIT], len(rows) > LIST_LIMIT
+
+
+def timeline(db, token, csrf, body: t.TimelineRequest):
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    journal = load_journal(db, body.journal_id)
+    zone = ZoneInfo(journal.timezone)
+    now = identity.now_utc()
+    today = now.astimezone(zone).date()
+    day = body.day or today
+    start, end = day_bounds(day, zone)
+    base = pairs(journal.id)
+    exact, cut_exact = cap(
+        db,
+        base.where(
+            CareEntryRevision.occurrence_precision == "exact",
+            CareEntryRevision.occurred_at >= start,
+            CareEntryRevision.occurred_at < end,
+        ).order_by(CareEntryRevision.occurred_at, CareEntry.entry_id),
+    )
+    dated, cut_dated = cap(
+        db,
+        base.where(
+            CareEntryRevision.occurrence_precision == "date_only",
+            CareEntryRevision.occurred_on == day,
+        ).order_by(CareEntry.confirmed_at, CareEntry.entry_id),
+    )
+    unknown, cut_unknown = cap(
+        db,
+        base.where(
+            CareEntryRevision.occurrence_precision == "unknown",
+            CareEntry.confirmed_at >= start,
+            CareEntry.confirmed_at < end,
+        ).order_by(CareEntry.confirmed_at, CareEntry.entry_id),
+    )
+    last = last_happened(db, journal.id, zone, now)
+    newest = max(
+        last.values(), key=lambda p: (rank_of(p[1], zone), str(p[0].entry_id)), default=None
+    )
+    # Voided entries sit where they were recorded, apart from the live ones, so either parent can
+    # open their history.
+    gone, cut_gone = cap(
+        db,
+        pairs(journal.id, voided=True)
+        .where(
+            CareEntryRevision.source == VOID,
+            or_(
+                and_(
+                    CareEntryRevision.occurrence_precision == "exact",
+                    CareEntryRevision.occurred_at >= start,
+                    CareEntryRevision.occurred_at < end,
+                ),
+                and_(
+                    CareEntryRevision.occurrence_precision == "date_only",
+                    CareEntryRevision.occurred_on == day,
+                ),
+                and_(
+                    CareEntryRevision.occurrence_precision == "unknown",
+                    CareEntry.confirmed_at >= start,
+                    CareEntry.confirmed_at < end,
+                ),
+            ),
+        )
+        .order_by(CareEntryRevision.revised_at, CareEntry.entry_id),
+    )
+    session.last_seen_at = now
+    audit(db, user, "care.timeline_read", journal.id)
+    return identity.Result(
+        200,
+        {
+            "journal": {"id": str(journal.id), "timezone": journal.timezone},
+            "day": day.isoformat(),
+            "today": today.isoformat(),
+            "now": iso(now),
+            "entries": entry_views(db, journal.id, exact),
+            "date_only": entry_views(db, journal.id, dated),
+            "uncertain": entry_views(db, journal.id, unknown),
+            "voided": entry_views(db, journal.id, gone),
+            "latest": entry_views(db, journal.id, [newest])[0] if newest else None,
+            "latest_by_type": dict(
+                zip(last, entry_views(db, journal.id, last.values()), strict=True)
+            ),
+            "truncated": {
+                "entries": cut_exact,
+                "date_only": cut_dated,
+                "uncertain": cut_unknown,
+                "voided": cut_gone,
+            },
+        },
+    )
+
+
+def draft(db, token, csrf, body: t.DraftRequest):
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    journal = load_journal(db, body.journal_id)
+    now = identity.now_utc()
+    proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
+    for proposal in proposals:
+        proposal["possible_duplicate"] = None
+        if proposal["status"] != "clear":
+            continue
+        resolved = t.resolve_occurrence(
+            t.OccurrenceInput.model_validate(proposal["occurrence"]), now
+        )
+        found = find_candidate(
+            db, journal.id, user.id, proposal["type"], resolved, proposal["values"]
+        )
+        if found:
+            proposal["possible_duplicate"] = one_view(db, journal.id, found)
+    session.last_seen_at = now
+    audit(db, user, "care.draft_proposed", journal.id)
+    return identity.Result(200, {"journal_id": str(journal.id), "proposals": proposals})
+
+
+def problem_view(db, journal_id, index, item, problem) -> dict:
+    result = {"index": index, "ref": item.ref, "code": problem["code"], "candidate": None}
+    if problem.get("candidate"):
+        result["candidate"] = one_view(db, journal_id, problem["candidate"])
+    if "conflicts" in problem:
+        result["conflicts"] = problem["conflicts"]
+    return result
+
+
+def receipt_payload(db, receipt: CareConfirmationReceipt, *, replayed: bool) -> dict:
+    ids = [uuid.UUID(e) for e in receipt.entry_ids]
+    found = {
+        head.entry_id: (head, rev)
+        for head, rev in db.execute(
+            pairs(receipt.journal_id).where(CareEntry.entry_id.in_(ids))
+        ).all()
+    }
+    return {
+        "replayed": replayed,
+        "receipt": {
+            "submission_key": receipt.submission_key,
+            "confirmed_at": iso(receipt.confirmed_at),
+            "entry_ids": list(receipt.entry_ids),
+        },
+        "entries": entry_views(db, receipt.journal_id, [found[i] for i in ids if i in found]),
+    }
+
+
+def confirm(db, token, csrf, body: t.ConfirmRequest):
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    digest = t.payload_digest(body.journal_id, [item.canonical() for item in body.items])
+    receipt = db.get(
+        CareConfirmationReceipt,
+        (body.journal_id, user.id, body.submission_key),
+        populate_existing=True,
+    )
+    if receipt is not None:
+        if not hmac.compare_digest(receipt.payload_digest, digest):
+            return identity.Result(
+                409,
+                {
+                    "detail": "This submission key was already used for a different request",
+                    "code": "submission_key_payload_changed",
+                },
+            )
+        session.last_seen_at = now
+        audit(
+            db,
+            user,
+            "care.confirm_replayed",
+            body.journal_id,
+            entities=[uuid.UUID(e) for e in receipt.entry_ids],
+        )
+        return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+    today = now.astimezone(ZoneInfo(load_journal(db, body.journal_id).timezone)).date()
+    plans, problems, merging = [], [], set()
+    for index, item in enumerate(body.items):
+        resolved = t.resolve_occurrence(item.occurrence, now)
+        if t.future_problem(item.type, resolved, now, today):
+            return identity.Result(
+                422,
+                {
+                    "detail": "That time is in the future",
+                    "code": "occurrence_in_future",
+                    "index": index,
+                },
+            )
+        candidate = find_candidate(db, body.journal_id, user.id, item.type, resolved, item.values)
+        problem, plan = judge(item, resolved, candidate)
+        if problem:
+            problems.append(problem_view(db, body.journal_id, index, item, problem))
+            continue
+        if plan["kind"] == "merge":
+            target = plan["candidate"][0].entry_id
+            if target in merging:
+                return identity.Result(
+                    422,
+                    {
+                        "detail": "Two items cannot complete the same event",
+                        "code": "duplicate_target",
+                    },
+                )
+            merging.add(target)
+        plans.append((item, resolved, plan))
+    if problems:
+        shown = [
+            uuid.UUID(p["candidate"]["id"]) for p in problems if p.get("candidate") is not None
+        ]
+        session.last_seen_at = now
+        audit(
+            db,
+            user,
+            "care.confirm_review_read",
+            body.journal_id,
+            entities=shown,
+            codes=sorted({p["code"] for p in problems}),
+        )
+        return identity.Result(
+            409,
+            {
+                "detail": "Review needed before saving",
+                "code": problems[0]["code"],
+                "items": problems,
+            },
+        )
+    entry_ids, merged_ids = [], []
+    for item, resolved, plan in plans:
+        if plan["kind"] == "new":
+            entry_id = uuid.uuid4()
+            db.add(
+                CareEntry(
+                    journal_id=body.journal_id,
+                    entry_id=entry_id,
+                    entry_type=item.type,
+                    occurrence_precision=resolved.precision,
+                    occurred_at=resolved.at,
+                    occurred_on=resolved.on,
+                    actor_id=user.id,
+                    confirmed_at=now,
+                    current_revision=1,
+                )
+            )
+            db.flush()
+            db.add(
+                CareEntryRevision(
+                    journal_id=body.journal_id,
+                    entry_id=entry_id,
+                    revision=1,
+                    actor_id=user.id,
+                    revised_at=now,
+                    source="typed_entry",
+                    occurrence_precision=resolved.precision,
+                    occurred_at=resolved.at,
+                    occurred_on=resolved.on,
+                    occurrence_source=resolved.source,
+                    snapshot=snapshot_of(item.type, item.values, item.note),
+                )
+            )
+        else:
+            head, rev = plan["candidate"]
+            values, note, use_time = merged_state(item, resolved, plan)
+            kept = resolved if use_time else resolved_from(rev)
+            entry_id = head.entry_id
+            db.add(
+                CareEntryRevision(
+                    journal_id=body.journal_id,
+                    entry_id=entry_id,
+                    revision=rev.revision + 1,
+                    actor_id=user.id,
+                    revised_at=now,
+                    source="typed_merge",
+                    occurrence_precision=kept.precision,
+                    occurred_at=kept.at,
+                    occurred_on=kept.on,
+                    occurrence_source=kept.source,
+                    snapshot=snapshot_of(head.entry_type, values, note),
+                )
+            )
+            db.flush()
+            head.current_revision = rev.revision + 1
+            merged_ids.append(entry_id)
+        db.flush()
+        entry_ids.append(entry_id)
+    receipt = CareConfirmationReceipt(
+        journal_id=body.journal_id,
+        parent_id=user.id,
+        submission_key=body.submission_key,
+        payload_digest=digest,
+        entry_ids=[str(e) for e in entry_ids],
+        confirmed_at=now,
+    )
+    db.add(receipt)
+    db.flush()
+    session.last_seen_at = now
+    audit(
+        db,
+        user,
+        "care.entries_confirmed",
+        body.journal_id,
+        entities=entry_ids,
+        merged=len(merged_ids),
+    )
+    return identity.Result(201, receipt_payload(db, receipt, replayed=False))
+
+
+def read_entry(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    pair = load_pair(db, body.journal_id, entry_id)
+    if pair is None:
+        return identity.Result(404, {"detail": "Not found"})
+    session.last_seen_at = identity.now_utc()
+    audit(db, user, "care.entry_read", body.journal_id, entities=[entry_id])
+    return identity.Result(200, one_view(db, body.journal_id, pair))
+
+
+def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    if load_pair(db, body.journal_id, entry_id, voided=True) is None:
+        return identity.Result(404, {"detail": "Not found"})
+    revisions = list(
+        db.scalars(
+            select(CareEntryRevision)
+            .where(
+                CareEntryRevision.journal_id == body.journal_id,
+                CareEntryRevision.entry_id == entry_id,
+            )
+            .order_by(CareEntryRevision.revision)
+        )
+    )
+    people = names(db, {r.actor_id for r in revisions})
+    session.last_seen_at = identity.now_utc()
+    audit(db, user, "care.history_read", body.journal_id, entities=[entry_id])
+    return identity.Result(
+        200,
+        {
+            "entry_id": str(entry_id),
+            "revisions": [
+                {
+                    "revision": r.revision,
+                    "source": r.source,
+                    "actor": people.get(r.actor_id),
+                    "revised_at": iso(r.revised_at),
+                    "occurrence": occurrence_view(r),
+                    "values": r.snapshot.get("values", {}),
+                    "note": r.snapshot.get("note"),
+                    "voided": r.source == VOID,
+                    "void_reason": r.snapshot.get("void_reason"),
+                }
+                for r in revisions
+            ],
+        },
+    )
+
+
+def stale_or_voided(db, session, user, journal_id, entry_id, pair, expected_revision):
+    """Refuse a voided entry or an out-of-date revision; ``None`` means go ahead."""
+    rev = pair[1]
+    if rev.source == VOID:
+        return identity.Result(409, {"detail": "This entry was voided", "code": "entry_voided"})
+    if rev.revision != expected_revision:
+        session.last_seen_at = identity.now_utc()
+        audit(db, user, "care.revision_conflict_read", journal_id, entities=[entry_id])
+        return identity.Result(
+            409,
+            {
+                "detail": "This entry changed. Review the current version.",
+                "code": "revision_conflict",
+                "current": one_view(db, journal_id, pair),
+            },
+        )
+    return None
+
+
+def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    pair = load_pair(db, body.journal_id, entry_id, voided=True)
+    if pair is None:
+        return identity.Result(404, {"detail": "Not found"})
+    head, rev = pair
+    refused = stale_or_voided(
+        db, session, user, body.journal_id, entry_id, pair, body.expected_revision
+    )
+    if refused is not None:
+        return refused
+    now = identity.now_utc()
+    existing = rev.snapshot.get("values", {})
+    cleared = set(body.clear_values or ())
+    if not cleared <= t.field_names(head.entry_type):
+        return identity.Result(422, {"detail": "Invalid request"})
+    kept = {k: v for k, v in existing.items() if k not in cleared}
+    try:
+        values = t.canonical_values(head.entry_type, {**kept, **(body.values or {})})
+    except ValueError:
+        return identity.Result(422, {"detail": "Invalid request"})
+    note = None if body.clear_note else rev.snapshot.get("note")
+    if body.note is not None:
+        note = body.note
+    occurrence = resolved_from(rev)
+    if body.occurrence is not None:
+        occurrence = t.resolve_occurrence(body.occurrence, now, correction=True)
+        zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+        if t.future_problem(head.entry_type, occurrence, now, now.astimezone(zone).date()):
+            return identity.Result(
+                422, {"detail": "That time is in the future", "code": "occurrence_in_future"}
+            )
+    if values == existing and note == rev.snapshot.get("note") and same_occurrence(rev, occurrence):
+        return identity.Result(422, {"detail": "Nothing changed", "code": "no_change"})
+    number = rev.revision + 1
+    db.add(
+        CareEntryRevision(
+            journal_id=body.journal_id,
+            entry_id=entry_id,
+            revision=number,
+            actor_id=user.id,
+            revised_at=now,
+            source="typed_correction",
+            occurrence_precision=occurrence.precision,
+            occurred_at=occurrence.at,
+            occurred_on=occurrence.on,
+            occurrence_source=occurrence.source,
+            snapshot=snapshot_of(head.entry_type, values, note),
+        )
+    )
+    db.flush()
+    head.current_revision = number
+    db.flush()
+    session.last_seen_at = now
+    audit(db, user, "care.entry_corrected", body.journal_id, entities=[entry_id], revision=number)
+    return identity.Result(
+        200, one_view(db, body.journal_id, load_pair(db, body.journal_id, entry_id))
+    )
+
+
+def void(db, token, csrf, entry_id: uuid.UUID, body: t.VoidRequest):
+    """Withdraw an entry by appending a final revision. Nothing is deleted; history keeps it all."""
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    pair = load_pair(db, body.journal_id, entry_id, voided=True)
+    if pair is None:
+        return identity.Result(404, {"detail": "Not found"})
+    head, rev = pair
+    refused = stale_or_voided(
+        db, session, user, body.journal_id, entry_id, pair, body.expected_revision
+    )
+    if refused is not None:
+        return refused
+    now = identity.now_utc()
+    number = rev.revision + 1
+    # The void keeps what it withdrew (values and note) so the timeline of voided entries can say what
+    # they were; the earlier revisions are untouched.
+    snapshot = snapshot_of(
+        head.entry_type, rev.snapshot.get("values", {}), rev.snapshot.get("note")
+    )
+    snapshot.update(voided=True, void_reason=body.reason)
+    db.add(
+        CareEntryRevision(
+            journal_id=body.journal_id,
+            entry_id=entry_id,
+            revision=number,
+            actor_id=user.id,
+            revised_at=now,
+            source=VOID,
+            occurrence_precision=rev.occurrence_precision,
+            occurred_at=rev.occurred_at,
+            occurred_on=rev.occurred_on,
+            occurrence_source=rev.occurrence_source,
+            snapshot=snapshot,
+        )
+    )
+    db.flush()
+    head.current_revision = number
+    db.flush()
+    session.last_seen_at = now
+    audit(db, user, "care.entry_voided", body.journal_id, entities=[entry_id], revision=number)
+    return identity.Result(200, {"entry_id": str(entry_id), "voided": True, "revision": number})

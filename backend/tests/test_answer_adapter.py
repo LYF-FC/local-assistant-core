@@ -74,7 +74,9 @@ def test_local_transport_rejects_unsafe_or_incomplete_receipts(monkeypatch, faul
         assert "tools" not in payload and payload["options"]["num_predict"] == 256
         envelope = json.loads(payload["messages"][1]["content"])
         assert set(envelope) == {"question", "language", "sources"}
-        assert set(envelope["sources"][0]) == {"source", "start_line", "end_line", "text"}
+        shown = envelope["sources"][0]
+        assert set(shown) == {"source", "document", "start_line", "end_line", "text"}
+        assert shown["text"] == "2: TOTAL 123.45"
         content = (
             '{"status":"answer","status":"answer","passages":[]}'
             if fault == "duplicate"
@@ -157,7 +159,7 @@ def test_process_deadline_kills_transport_and_never_inherits_secrets(
         def communicate(self, input=None, timeout=None):
             if input is not None:
                 body = json.loads(input)
-                assert set(body["sources"][0]) == {"source", "start_line", "end_line", "text"}
+                assert body["sources"] == [{**SOURCE[0], "document": "Synthetic title"}]
                 assert answer_adapter.select_passages("Nested", "en", SOURCE)["invoked"] is False
                 if timeout_case:
                     raise answer_adapter.subprocess.TimeoutExpired("fixed transport", timeout)
@@ -176,7 +178,9 @@ def test_process_deadline_kills_transport_and_never_inherits_secrets(
 
     monkeypatch.setattr(answer_adapter.subprocess, "Popen", popen)
     result = answer_adapter.select_passages(
-        "TOTAL", "en", [{**SOURCE[0], "document": {"private": "not needed by model"}}]
+        "TOTAL",
+        "en",
+        [{**SOURCE[0], "document": {"title": "Synthetic title", "owner_id": "not for the model"}}],
     )
     assert len(calls) == 1 and child.killed is timeout
     assert result["invoked"] is dispatched

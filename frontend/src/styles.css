@@ -451,3 +451,14 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .home-dashboard li { margin-block: .5rem; }
 .home-dashboard label { display: block; margin-block: .5rem; }
 .home-dashboard input { max-width: 100%; box-sizing: border-box; }
+
+.care-panel { min-width: 0; overflow-wrap: anywhere; }
+.care-panel textarea, .care-panel input:not([type="radio"]), .care-panel select { max-width: 100%; box-sizing: border-box; font-size: 1rem; }
+.care-panel textarea { width: 100%; }
+.care-panel button { min-height: 2.75rem; margin: .25rem .25rem .25rem 0; }
+.care-panel label { display: block; margin-block: .5rem; }
+.care-panel li { margin-block: .5rem; }
+.care-capture-row { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.care-entry { display: block; width: 100%; text-align: left; }
+.care-days { display: flex; flex-wrap: wrap; gap: .25rem; }
+.care-left { opacity: .65; }

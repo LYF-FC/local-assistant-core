@@ -27,7 +27,7 @@ from app.models import DocumentVersion, OcrJob
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0056_background_ocr_jobs"
+HEAD = "0057_care_journal"  # the current migration head (Spec 121); Spec 120 is 0056
 PREVIOUS = "0055_filing_opaque_original"
 
 

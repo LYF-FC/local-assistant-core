@@ -17,22 +17,67 @@ def selecting(value):
     }
 
 
-def test_multi_passage_retrieval_spans_documents_and_quotes_stay_exact(auth_client):
+def test_short_documents_are_offered_whole_and_quotes_stay_exact(auth_client):
     h = signin(auth_client)
     texts = {}
-    for number in range(4):
+    for number in range(3):
         filler = "\n".join(f"filler {number} {line}" for line in range(6))
         text = f"Soldé café {number}\n{filler}\nCafé final {number}\nunrelated tail"
         texts[reviewed(auth_client, h, text)["id"]] = text
     value = ask(auth_client, h, question="¿Cuál es el café?", language="es").json()
-    assert value["status"] == "source_only" and len(value["sources"]) == 8
+    assert value["status"] == "source_only" and len(value["sources"]) == 3
     assert {item["document"]["id"] for item in value["sources"]} == set(texts)
-    assert [item["source"] for item in value["sources"]] == list(range(1, 9))
+    assert [item["source"] for item in value["sources"]] == [1, 2, 3]
     for item in value["sources"]:
-        lines = texts[item["document"]["id"]].split("\n")
-        assert item["text"] == "\n".join(lines[item["start_line"] - 1 : item["end_line"]])
-        assert item["end_line"] - item["start_line"] < 4
-    assert value["retrieval"] == {"candidates": 4, "capped": False}
+        assert item["text"] == texts[item["document"]["id"]] and item["start_line"] == 1
+    assert value["retrieval"] == {
+        "candidates": 3,
+        "capped": False,
+        "ambiguous": True,
+        "unmatched": [],
+    }
+
+
+def test_the_amount_far_from_the_supplier_name_is_offered_with_the_right_document_first(
+    auth_client,
+):
+    """The defect this spec repairs: the header of one bill was offered with another bill's total."""
+    h = signin(auth_client)
+    header = "\n".join(f"Rubrique {n}" for n in range(12))
+    right = f"EDF\nService clients\nFacture N 1023\n{header}\nTotal TTC 142,37 EUR"
+    edf = reviewed(auth_client, h, right, title="Facture EDF")
+    reviewed(auth_client, h, "Veolia\nFacture d'eau\nTotal TTC 61,00 EUR", title="Facture eau")
+    for question in (
+        "Quel est le montant total de la facture EDF ?",
+        "Combien je dois payer à EDF ?",
+    ):
+        value = ask(auth_client, h, question=question, language="fr").json()
+        first = value["sources"][0]
+        assert first["document"]["id"] == edf["id"] and "142,37" in first["text"], question
+
+
+def test_a_supplier_that_no_document_mentions_is_reported_and_not_audited(auth_client, auth_store):
+    from sqlalchemy import select
+
+    from app.models import AuditEvent
+
+    h = signin(auth_client)
+    reviewed(auth_client, h, "Veolia\nFacture d'eau\nTotal TTC 61,00 EUR")
+    value = ask(auth_client, h, question="Montant de la facture Engie ?", language="fr").json()
+    assert value["retrieval"]["unmatched"] == [4]  # the fifth word; the word itself is not repeated
+    assert "engie" not in str(value).lower()
+    with auth_store() as db:
+        for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("answers.%"))):
+            assert "engie" not in str(row.metadata_json).lower()
+
+
+def test_a_long_document_is_offered_around_its_best_places(auth_client):
+    h = signin(auth_client)
+    text = "\n".join(f"clause {n} sans rapport" for n in range(700)) + "\nPréavis de trois mois"
+    reviewed(auth_client, h, text, title="Bail")
+    value = ask(auth_client, h, question="Quel préavis pour le bail ?", language="fr").json()
+    assert any("Préavis de trois mois" in item["text"] for item in value["sources"])
+    assert all(item["end_line"] - item["start_line"] < 400 for item in value["sources"])
 
 
 def test_accent_folding_finds_unaccented_text_without_changing_the_quote(auth_client):
@@ -41,9 +86,10 @@ def test_accent_folding_finds_unaccented_text_without_changing_the_quote(auth_cl
     reviewed(auth_client, h, "Réunion du comité\nLe café est offert")
     value = ask(auth_client, h, question="Le café ?", language="fr").json()
     quotes = [item["text"] for item in value["sources"]]
-    assert len(quotes) == 2
-    assert quotes[0] == "Le café est offert"
-    assert quotes[1] == "Le cafe est offert"
+    assert quotes == [
+        "Réunion du comité\nLe café est offert",
+        "Reunion du comite\nLe cafe est offert",
+    ]
 
 
 def test_decoy_and_no_match_never_fabricate_sources(auth_client, monkeypatch):
@@ -66,7 +112,7 @@ def test_hard_byte_cap_holds_for_every_budget(auth_client):
             auth_client, h, "\n".join(f"total line {number} {n} " + "é" * 60 for n in range(8))
         )
     counts = []
-    for budget in (1024, 2048, 4096, 8192):
+    for budget in (1024, 2048, 4096, 8192, 16384):
         response = ask(auth_client, h, question="total line", max_bytes=budget)
         if response.status_code == 413:
             assert response.json()
@@ -85,7 +131,7 @@ def test_same_question_gives_the_same_sources(auth_client):
         [(s["document"]["id"], s["start_line"], s["end_line"]) for s in value["sources"]]
         for value in (ask(auth_client, h, question="total").json() for _ in range(3))
     ]
-    assert keys[0] == keys[1] == keys[2] and len(keys[0]) == 6
+    assert keys[0] == keys[1] == keys[2] and len(keys[0]) == 3
 
 
 def test_hostile_source_text_and_wide_selector_ranges_stay_inside_candidates(

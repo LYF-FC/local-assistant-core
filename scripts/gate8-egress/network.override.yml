@@ -1,0 +1,17 @@
+# Gate 8 case G8-A disposable harness: pins the Compose networks that compose.yml leaves to Docker's address pool.
+# Used LAST, after mvp01-isolated.override.yml (which pins `app`, the one trusted proxy address and its range).
+# Reserved block 172.29.250.0/26 (Compose networks) and 172.29.250.64/28 (the extra internal "external" network that
+# run.sh creates itself). run.sh refuses to start if any existing Docker network overlaps either (check_stack.py inventory).
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.250.16/28
+  data:
+    ipam:
+      config:
+        - subnet: 172.29.250.32/28
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.29.250.48/28

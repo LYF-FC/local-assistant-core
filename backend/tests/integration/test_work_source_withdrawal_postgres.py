@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg import sql
 from work_source_helpers import extra_notes, prepare, quarantine
-from work_storage_helpers import connect, insert
+from work_storage_helpers import WITHDRAWAL_LOCKED_TABLES, connect, insert
 
 from app import work_capture, work_drafts, work_lifecycle, work_read
 from app import work_source_withdrawal as withdrawal
@@ -353,6 +353,25 @@ def test_registry_and_writer_contention_refuse(case):
         )
         with pytest.raises(psycopg.errors.LockNotAvailable):
             run(case)
+
+
+def test_background_maintenance_lock_refuses_and_fixture_disables_autovacuum(case):
+    # A SHARE UPDATE EXCLUSIVE holder (what autovacuum takes) must still make the command refuse
+    # at once: the product NOWAIT behaviour is deliberate and unchanged.
+    quarantine(case)
+    with connect() as blocker:
+        blocker.execute("LOCK TABLE work.draft_revisions IN SHARE UPDATE EXCLUSIVE MODE")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            run(case)
+    with connect() as db:
+        disabled = {
+            f"{schema}.{name}"
+            for schema, name in db.execute(
+                "SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE c.reloptions @> ARRAY['autovacuum_enabled=false']"
+            )
+        }
+    assert set(WITHDRAWAL_LOCKED_TABLES) <= disabled
 
 
 def test_restricted_connection_has_no_cleanup_or_source_mutation(case):
