@@ -247,3 +247,7 @@ Tested at which level:
 - Not run: browser and PostgreSQL tests (A1Claude runs the browser tests). `scripts/test-containers.sh` already runs `care-journal.spec.ts`; no browser test was added.
 
 Open: a parent who moves the time back beside the other entry is asked by the server at save, not before. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.
+
+## Correction of 28 December 2026: migration 0057 approval
+
+The statements above that migration 0057 and its grants "still await owner approval" were true when written and are left as they are. They are superseded: the owner approved migration `0057_care_journal` on 25 December 2026 ("Yes, I approve migration 0057") for the head reviewed at `d729bb4`, for merging into main with PR #168. The text on main (`e5e3113`) is identical to `d729bb4`. The approval does not cover switching the journal on for the family, real family data, migration `r122` of PR #169 or any later change to 0057. See [DECISIONS.md](../../DECISIONS.md#spec-121-migration-0057-approved-for-merge--25-december-2026).
