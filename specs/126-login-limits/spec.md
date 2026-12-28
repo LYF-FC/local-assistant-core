@@ -17,7 +17,8 @@ address, so one stranger, or a parent signing in on several devices, could lock 
 - R3. An attempt made during a wait is refused before any password is checked, is not counted and does not prolong the wait.
   `Retry-After` gives the seconds that remain, and the sign-in page shows them.
 - R4. Known, unknown and disabled accounts behave alike.
-- R5. One address has 100 failures per 15 minutes across all accounts.
+- R5. One address has 100 failures per 15 minutes across all accounts. The window opens with the first failure. An attempt
+  refused by this limit is not counted either, and `Retry-After` gives what is left of the window.
 - R6. An approved, unexpired browser (spec 122) has its own two counters, only while OIDC sign-in is on. Its cookie grants
   nothing. A pending, revoked, expired or invented cookie uses the shared counters.
 - R7. Counting is atomic: parallel guesses cannot share a free attempt.

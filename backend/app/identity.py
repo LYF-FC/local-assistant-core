@@ -119,32 +119,60 @@ def failure_wait(failures: int) -> timedelta:
     return WAITS[min(failures - FREE_FAILURES, len(WAITS)) - 1]
 
 
-def reserve_failure(db: Session, key: str, now: datetime) -> int:
-    """Count a password attempt as failed before checking it; `forgive` undoes that on success. Returns 0, or the
-    seconds still to wait (then nothing was counted, so knocking during a wait never prolongs it).
+def _reserve(db: Session, key: str, now: datetime, ready, start) -> tuple[datetime, int] | None:
+    """Add one failure to a counter when `ready` holds; otherwise change nothing and return its time and count.
 
-    One conditional upsert, so parallel guesses queue on the row and cannot share a free attempt. In these rows
-    `window_started_at` is the time of the last failure.
+    One conditional upsert, so parallel guesses queue on the row and cannot share a free attempt. `forgive` undoes it.
     """
     table = AuthRateWindow.__table__
     factory = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
     last, count = table.c.window_started_at, table.c.attempts
     stale = last <= now - RATE_WINDOW
-    ready = [stale, count <= FREE_FAILURES]
-    for step, wait in enumerate(WAITS, start=FREE_FAILURES + 1):
-        reached = count >= step if step == FREE_FAILURES + len(WAITS) else count == step
-        ready.append(and_(reached, last <= now - wait))
     stmt = factory(table).values(key=digest(key), window_started_at=now, attempts=1)
     stmt = stmt.on_conflict_do_update(
         index_elements=[table.c.key],
-        set_={"window_started_at": now, "attempts": case((stale, 1), else_=count + 1)},
-        where=or_(*ready),
+        set_={
+            "window_started_at": start(last, stale),
+            "attempts": case((stale, 1), else_=count + 1),
+        },
+        where=or_(stale, *ready(last, count)),
     ).returning(count)
     if db.execute(stmt).scalar_one_or_none() is not None:
-        return 0
+        return None
     row = db.execute(select(last, count).where(table.c.key == digest(key))).one()
-    left = aware(row[0]) + failure_wait(row[1]) - now
-    return max(1, ceil(left.total_seconds()))
+    return aware(row[0]), row[1]
+
+
+def _seconds_until(moment: datetime, now: datetime) -> int:
+    return max(1, ceil((moment - now).total_seconds()))
+
+
+def reserve_failure(db: Session, key: str, now: datetime) -> int:
+    """Count an account's password attempt as failed before checking it. Returns 0, or the seconds still to wait; then
+    nothing was counted, so knocking during a wait never prolongs it. Here `window_started_at` is the last failure."""
+
+    def ready(last, count):
+        conditions = [count <= FREE_FAILURES]
+        for step, wait in enumerate(WAITS, start=FREE_FAILURES + 1):
+            reached = count >= step if step == FREE_FAILURES + len(WAITS) else count == step
+            conditions.append(and_(reached, last <= now - wait))
+        return conditions
+
+    refused = _reserve(db, key, now, ready, lambda last, stale: now)
+    return _seconds_until(refused[0] + failure_wait(refused[1]), now) if refused else 0
+
+
+def reserve_place(db: Session, key: str, now: datetime) -> int:
+    """The same for one address or approved browser, across all accounts: a fixed window that its first failure opens.
+    Returns 0, or the seconds left in the window; a refused attempt is not counted."""
+    refused = _reserve(
+        db,
+        key,
+        now,
+        lambda last, count: [count < PLACE_FAILURES],
+        lambda last, stale: case((stale, now), else_=last),
+    )
+    return _seconds_until(refused[0] + RATE_WINDOW, now) if refused else 0
 
 
 def forgive(db: Session, key: str, *, all_failures: bool) -> None:
@@ -192,12 +220,10 @@ def login(
     """`browser` is the id of an approved, unexpired browser, or nothing. It selects counters and grants nothing."""
     now = now_utc()
     place, account = login_keys(slug, source, browser)
-    if not attempt(db, place, PLACE_FAILURES, now):
-        outcome = denied(db, 429, "auth.rate_limited")
-        outcome.retry_after = int(RATE_WINDOW.total_seconds())
-        return outcome
-    if wait := reserve_failure(db, account, now):
+    wait = reserve_place(db, place, now)
+    if not wait and (wait := reserve_failure(db, account, now)):
         forgive(db, place, all_failures=False)  # no password was looked at
+    if wait:
         outcome = denied(db, 429, "auth.rate_limited")
         outcome.retry_after = wait
         return outcome

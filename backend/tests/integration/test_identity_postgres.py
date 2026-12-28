@@ -88,3 +88,25 @@ def test_parallel_wrong_passwords_share_the_free_failures(auth_engine):
     finally:
         with store.begin() as db:
             db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))
+
+
+def test_parallel_failures_stop_exactly_at_the_address_limit(auth_engine, monkeypatch):
+    """Spec 126: sixteen at once against a limit of six gives six counted, ten refused and a count of six."""
+    monkeypatch.setattr(identity, "PLACE_FAILURES", 6)
+    store = sessionmaker(bind=auth_engine)
+    key = "synthetic-place-" + uuid4().hex
+    now = identity.now_utc()
+
+    def fail(_):
+        with store.begin() as db:
+            return identity.reserve_place(db, key, now)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            waits = list(pool.map(fail, range(16)))
+        assert sorted(waits) == [0] * 6 + [900] * 10
+        with store() as db:
+            assert db.get(AuthRateWindow, identity.digest(key)).attempts == 6
+    finally:
+        with store.begin() as db:
+            db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))

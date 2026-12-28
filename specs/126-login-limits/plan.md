@@ -1,6 +1,6 @@
 # Plan: spec 126
 
-1. `identity.py`: `reserve_failure` counts an attempt as failed in one conditional upsert before the password is checked;
+1. `identity.py`: `reserve_failure` (account) and `reserve_place` (address) share one upsert. It counts an attempt as failed in one conditional upsert before the password is checked;
    `forgive` undoes it on success. The row lock lasts until commit, which orders parallel attempts (R1, R2, R3, R7).
    For these rows the existing column `window_started_at` holds the time of the last failure; no schema change.
 2. `auth_routes.py`: pass the approved browser's id and return the remaining wait (R3, R6).
