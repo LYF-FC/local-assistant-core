@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app import care_journal as care
@@ -87,3 +87,27 @@ def void(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: care.void(db, token, csrf, entry_id, body))
+
+
+@router.post("/export")
+def export_journal(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    """One deterministic JSON download of the whole journal, for a current parent member only."""
+    outcome = run(
+        db,
+        request,
+        lambda: care.export_journal(
+            db, request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token"), body
+        ),
+        unsafe=True,
+    )
+    if outcome.status != 200:
+        return JSONResponse(outcome.payload, status_code=outcome.status)
+    return Response(
+        care.export_bytes(outcome.payload),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="butler-care-journal-{body.journal_id}.json"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

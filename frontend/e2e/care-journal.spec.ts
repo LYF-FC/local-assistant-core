@@ -292,3 +292,42 @@ test("household, administrator and non-member accounts cannot reach the journal"
     }
   }
 });
+
+test("a parent downloads one deterministic export that holds no unsaved text, and strangers are refused", async ({ page, browser }) => {
+  test.setTimeout(120000);
+  const csrf = await signIn(page, "browser-care-parent-b");
+  await openJournal(page);
+  // Text that is reviewed but never saved must not reach the file.
+  await review(page, "Bottle 60 ml browser-care-draft-only-marker");
+  const downloading = page.waitForEvent("download");
+  await journal(page).getByRole("button", { name: "Export journal", exact: true }).click();
+  const download = await downloading;
+  const journalId: string = JSON.parse((await api(page, csrf, "/journals", {})).text).journals[0].id;
+  expect(download.suggestedFilename()).toBe(`butler-care-journal-${journalId}.json`);
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  const file = Buffer.concat(chunks).toString("utf8");
+  await expect(journal(page).getByRole("status")).toContainText("Journal file downloaded");
+  const document = JSON.parse(file);
+  expect(document.format).toBe("butler-care-journal-export");
+  expect(document.journal.id).toBe(journalId);
+  expect(document.entries.length).toBeGreaterThan(0);
+  expect(document.entries.every((e: { revisions: unknown[] }) => e.revisions.length > 0)).toBe(true);
+  expect(file).not.toContain("browser-care-draft-only-marker");
+  // The same data gives the same bytes.
+  expect((await api(page, csrf, "/export", { journal_id: journalId })).text).toBe(file);
+  expect(await fitsTheScreen(page)).toBe(true);
+
+  for (const slug of ["browser-care-household", "browser-care-admin", "browser-care-outsider"]) {
+    const stranger = await secondParent(browser, page);
+    try {
+      const token = await signIn(stranger.page, slug);
+      const denied = await api(stranger.page, token, "/export", { journal_id: journalId });
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(denied.text)).toEqual({ detail: "Access denied" });
+    } finally {
+      await stranger.context.close();
+    }
+  }
+});
