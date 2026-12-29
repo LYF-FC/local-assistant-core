@@ -816,7 +816,7 @@ def nights(db, token, csrf, body: t.JournalOnly):
             "asleep_since": iso(onset.at) if onset else None,
             "nights": shown,
             "to_check": [{"reason": p.reason, "entry_ids": list(p.entry_ids)} for p in problems],
-            "trends": care_nights.trends(found, today, zone),
+            "trends": care_nights.trends(care_nights.typed_nights(entries, now), today, zone),
             "entries": entry_views(db, body.journal_id, [known[i] for i in sorted(mentioned)]),
         },
     )

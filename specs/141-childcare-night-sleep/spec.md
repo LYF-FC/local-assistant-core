@@ -35,7 +35,7 @@ A parent tells Butler about the night in a sentence, typed or dictated, as for m
 
 - **R11** The last 7 days need 4 complete nights, the last 28 days need 8, and the usual time of falling asleep needs 14. These are display thresholds, not clinical ones.
 - **R12** Typical means the middle value and the middle half. The usual time of falling asleep is worded as what was observed, not as a recommended bedtime.
-- **R13** Only entries told to Butler with an exact time count. Imported history and date-only entries never count. An entry is imported when its first revision carries an import's provenance, even if a parent corrected it later.
+- **R13** Only entries told to Butler with an exact time count. Imported history and date-only entries never count. An entry is imported when its first revision carries an import's provenance, even if a parent corrected it later. Typical values are worked out from the typed entries alone, so an imported entry that conflicts with a typed night is shown and changes no typical value.
 - **R14** No score, target, alert, comparison with other children, or advice. A best-bedtime suggestion is out of scope: it needs lights-out times and outcomes that are not recorded.
 
 ## Access and data

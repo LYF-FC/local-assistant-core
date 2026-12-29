@@ -162,6 +162,28 @@ def test_a_typed_entry_speaks_for_an_imported_one_that_says_the_same():
     assert alone.imported is True
 
 
+@pytest.mark.parametrize(
+    "old",
+    [
+        [whole("2026-12-21T22:00", 600, "old", imported=True)],
+        [start("2026-12-21T20:00", "old", imported=True)],
+        [wake("2026-12-22T08:00", "old", imported=True)],
+    ],
+)
+def test_an_imported_conflict_is_shown_but_does_not_spoil_a_typed_night(old):
+    entries = [*LAST, *old]
+    nights, problems, _ = built(*entries)
+    assert nights == [] and "old" in {i for _, ids in problems for i in ids}
+    typed = n.typed_nights(entries, NOW)
+    assert [t.minutes for t in typed] == [630]
+    assert n.trends(typed, TODAY, PARIS)["periods"][0]["nights"] == 1
+
+
+def test_an_imported_end_never_completes_a_typed_start():
+    entries = [start("2026-12-21T20:30"), wake("2026-12-22T07:00", imported=True)]
+    assert len(built(*entries)[0]) == 1 and n.typed_nights(entries, NOW) == []
+
+
 # --- wakings ----------------------------------------------------------------------------------
 
 

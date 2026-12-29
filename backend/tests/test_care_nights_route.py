@@ -1,6 +1,7 @@
 """Spec 141: the night route on SQLite through the real app and real login (synthetic values)."""
 
 import json
+import uuid
 
 from sqlalchemy import select
 from test_care_journal import PEOPLE, clock, confirm, count, void_body, world  # noqa: F401
@@ -105,6 +106,24 @@ def test_an_imported_night_is_never_typical_even_after_a_correction(world):  # n
     }
     assert a.post(f"/entries/{wake['id']}/correct", fix).status_code == 200
     assert nights(a, world)["trends"]["periods"][0]["nights"] == 0
+
+
+def test_an_imported_night_that_overlaps_is_shown_and_the_typed_one_still_counts(world):  # noqa: F811
+    a = world.actor("parent-a")
+    ends = [sleep(ONSET, phase="started", part="night"), sleep(WAKE, phase="ended", part="night")]
+    assert confirm(a, world, ends).status_code == 201
+    old = sleep("2026-12-21T21:30:00Z", phase="slept", part="night", duration_min=600)
+    saved = confirm(a, world, [old]).json()["entries"][0]
+    with world.store.begin() as db:
+        rev = db.scalars(
+            select(CareEntryRevision).where(CareEntryRevision.entry_id == uuid.UUID(saved["id"]))
+        ).one()
+        rev.snapshot = {**rev.snapshot, "provenance": {"kind": "note_import"}}
+    fix = {"journal_id": world.ids["main"], "expected_revision": 1, "values": {"duration_min": 590}}
+    assert a.post(f"/entries/{saved['id']}/correct", fix).status_code == 200
+    body = nights(a, world)
+    assert body["nights"] == [] and "overlap" in {p["reason"] for p in body["to_check"]}
+    assert body["trends"]["periods"][0]["nights"] == 1
 
 
 def test_sleep_nobody_marked_makes_no_night(world):  # noqa: F811

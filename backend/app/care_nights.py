@@ -196,6 +196,11 @@ def build(entries: Iterable[Sleep], now: datetime):
     return nights, sorted(problems, key=lambda p: (p.at, p.entry_ids)), onset
 
 
+def typed_nights(entries: Iterable[Sleep], now: datetime) -> list[Night]:
+    """The nights the typed entries make by themselves. An imported one can neither add a night nor spoil one."""
+    return build([e for e in entries if not e.imported], now)[0]
+
+
 def add_wakings(nights: list[Night], entries: Iterable[Sleep], zone: ZoneInfo) -> None:
     """Add the time awake to each night. A waking without a length, outside the night, or over another one makes it
     unclear, and so does a "woke up" or "fell asleep" inside the night that nobody named."""
@@ -249,7 +254,7 @@ def spread(values: list[int]) -> tuple[float, float, float]:
 
 def trends(nights: Iterable[Night], today: date, zone: ZoneInfo) -> dict:
     """Typical values over the last 7 and 28 days, from complete nights a parent logged. Imported ones never count."""
-    logged = [n for n in nights if not n.imported]
+    logged = [n for n in nights if not n.imported]  # see ``typed_nights``
     result: dict = {"periods": [], "usual_onset": None}
     for days, enough in ENOUGH.items():
         first = today - timedelta(days=days - 1)
