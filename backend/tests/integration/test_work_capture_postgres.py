@@ -181,7 +181,8 @@ def test_fresh_execution_denies_stale_intent_and_redacts_payload(capture_case, f
         )
     value["draft"]["owner_id"] = str(owner.id)
     if fault == "expired":
-        value["draft"]["retain_until"] = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+        # Long enough for a slow runner to accept the request first; one second was not.
+        value["draft"]["retain_until"] = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
     command = send(case, value).json()["capture_preparation_id"]
     if fault == "source":
         with connect() as db:
@@ -203,7 +204,7 @@ def test_fresh_execution_denies_stale_intent_and_redacts_payload(capture_case, f
             )
     else:
         with connect() as db:
-            db.execute("SELECT pg_sleep(1.1)")
+            db.execute("SELECT pg_sleep(5.1)")
     assert execute(command)["state"] == "denied"
     assert stored(case)[0][1:4] == ("denied", None, None) and notes(case) == []
 
