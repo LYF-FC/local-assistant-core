@@ -1,8 +1,8 @@
-"""The one closed family-installation profile for real folder filing (spec 117).
+"""The one closed family-installation profile: real folder filing (spec 117) and the two local workers (spec 128).
 
-``family_alpha`` is not a general production mode: it opens only the Spec 114 family-alpha folder filing,
-and only when the mode, the marked root's identity and an empty hash list are all configured explicitly.
-Every other development/test-only feature keeps its own guard and stays closed there. Reads configuration
+``family_alpha`` is not a general production mode. It opens the Spec 114 family-alpha folder filing, only when the
+mode, the marked root's identity and an empty hash list are all configured explicitly, and it lets the reminder and
+routine workers run, which write to Butler's own database and send nothing. Every other development/test-only feature keeps its own guard and stays closed there. Reads configuration
 only; nothing a request, a role or a file can carry changes it.
 """
 
@@ -19,6 +19,22 @@ FAMILY_MODE = (
 
 def is_family():
     return settings.env == FAMILY_ENV
+
+
+def require_local_worker(label):
+    """Start-up check shared by the reminder and routine workers (spec 128), or a RuntimeError.
+
+    Development, a disposable test database or the family installation, always on the restricted database account.
+    A worker that contacts anything outside Butler must not use this check.
+    """
+    if (
+        settings.env not in PILOT_ENVIRONMENTS | {FAMILY_ENV}
+        or settings.postgres_user != "butler_runtime"
+        or (settings.env == "test" and not settings.postgres_db.startswith("butler_test"))
+    ):
+        raise RuntimeError(
+            f"{label} requires restricted development, disposable-test or family credentials"
+        )
 
 
 def _root_id_configured():

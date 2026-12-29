@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
+import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadFoods, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseFoods, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -255,4 +255,20 @@ it("edits a day and a time: a time makes it exact, a day alone makes it date onl
   expect(editedOccurrence("unknown", "2026-12-20", "", "UTC", today)).toEqual({ precision: "date_only", on: "2026-12-20" });
   expect(editedOccurrence("unknown", "", "", "UTC", today)).toEqual({ precision: "unknown" });
   expect(editedOccurrence("exact", "", "", "UTC", today)).toEqual({ precision: "exact" });
+});
+
+it("sets, keeps and clears a list typed with commas, and never drops one it did not touch (spec 134)", () => {
+  const before = { kind: "solid", foods: ["pear", "oats"] };
+  expect(diffValues("feeding", before, { kind: "solid", foods: "pear, oats" })).toEqual({ values: {}, clear: [] });
+  expect(diffValues("feeding", before, { kind: "solid", foods: " pear ,, rice," })).toEqual({ values: { foods: ["pear", "rice"] }, clear: [] });
+  expect(diffValues("feeding", before, { kind: "solid", foods: " , " })).toEqual({ values: {}, clear: ["foods"] });
+  expect(diffValues("feeding", { kind: "solid" }, { kind: "solid", foods: "" })).toEqual({ values: {}, clear: [] });
+});
+it("reads the food history and refuses another journal, impossible dates and unbounded lists", async () => {
+  const food = { name: "pear", first_on: "2026-12-01", last_on: "2026-12-20", times: 3 };
+  const good = { journal_id: J, today: "2026-12-22", total: 1, longest_ago: [food], offered_once: [], symptom_noted: [], undated: [], truncated: false };
+  expect(parseFoods(good, J)).toEqual({ today: "2026-12-22", total: 1, longest_ago: [food], offered_once: [], symptom_noted: [], undated: [], truncated: false });
+  for (const bad of [{ ...good, journal_id: E }, { ...good, longest_ago: Array(6).fill(food) }, { ...good, longest_ago: [{ ...food, first_on: "2026-12-21" }] }, { ...good, longest_ago: [{ ...food, times: 0 }] }, { ...good, undated: [1] }, { ...good, truncated: undefined }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Access denied" }, 403)));
+  await expect(loadFoods(J, "c")).rejects.toBeInstanceOf(CareError);
 });

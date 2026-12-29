@@ -10,6 +10,7 @@ fields omitted (never ``null``). ``null`` appears only for the ``at``/``on`` of 
 import hashlib
 import json
 import re
+import unicodedata
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -28,7 +29,9 @@ from pydantic import (
 
 LOCK_NAMESPACE = 1508311
 MERGE_WINDOW_MINUTES = 30
-SAME_PARENT_MEDICINE_WINDOW_HOURS = 4  # owner decision of 24 December 2026 (C9)
+MEDICINE_WINDOW_HOURS = (
+    4  # owner decisions: same parent (C9, 24 December 2026), both parents (28 December 2026)
+)
 FUTURE_TOLERANCE_MINUTES = 5
 EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)
@@ -73,6 +76,53 @@ def lock_key(journal_id: uuid.UUID) -> int:
     A collision only serialises two unrelated journals; it never grants access.
     """
     return int.from_bytes(hashlib.sha256(journal_id.bytes).digest()[:4], "big", signed=True)
+
+
+# Spec 129: names that mean the same medicine, so that a second entry under another name still asks "same entry or
+# separate dose?". It decides only whether to ask; it never says anything about amounts or intervals.
+SAME_MEDICINE = {
+    **dict.fromkeys(
+        (
+            "paracetamol",
+            "acetaminophen",
+            "doliprane",
+            "efferalgan",
+            "dafalgan",
+            "calpol",
+            "tylenol",
+            "panadol",
+            "apiretal",
+        ),
+        "paracetamol",
+    ),
+    **dict.fromkeys(
+        (
+            "ibuprofen",
+            "ibuprofene",
+            "ibuprofeno",
+            "nurofen",
+            "advil",
+            "motrin",
+            "dalsy",
+            "junifen",
+        ),
+        "ibuprofen",
+    ),
+}
+VITAMIN_NAME = re.compile(r"vitamin[ea]?\s*([a-e]\d?)")
+
+
+def medicine_identity(name: object) -> str | None:
+    """A comparable form of a medicine name, or None when it is missing or names two medicines."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    folded = " ".join("".join(c for c in folded if not unicodedata.combining(c)).split())
+    known = {SAME_MEDICINE[word] for word in re.findall(r"[a-z]+", folded) if word in SAME_MEDICINE}
+    if known:
+        return known.pop() if len(known) == 1 else None
+    vitamin = VITAMIN_NAME.fullmatch(folded)
+    return f"vitamin {vitamin[1]}" if vitamin else folded
 
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]

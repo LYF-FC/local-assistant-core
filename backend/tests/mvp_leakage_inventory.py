@@ -591,6 +591,15 @@ group(
                 "test_care_export.py::test_a_revoked_parent_is_refused_the_export_with_a_live_session",
             ),
         ),
+        (
+            "POST",
+            "/foods",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_food_history.py::test_everyone_else_is_refused_alike",
+            ),
+        ),
     ],
 )
 group(

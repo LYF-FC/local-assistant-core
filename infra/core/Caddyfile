@@ -2,12 +2,14 @@
     admin off
     auto_https disable_redirects
     skip_install_trust
+    # Spec 127: the household reverse proxy connects without naming a host. Unset, this stays the local site.
+    default_sni {$BUTLER_EXTERNAL_HOST:localhost}
 }
 
 (butler_api_proxy) {
     reverse_proxy api:8000 {
         header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-For {vars.butler_client}
         header_up -Forwarded
     }
 }
@@ -67,10 +69,15 @@
 }
 
 :8080 {
+    vars butler_client {remote_host}
     import butler_routes
 }
 
 https://localhost:8443 {
     tls internal
+    vars butler_client {remote_host}
     import butler_routes
 }
+
+# Empty unless external-access.override.yml mounts its site file here.
+import /etc/caddy/external/*.caddy

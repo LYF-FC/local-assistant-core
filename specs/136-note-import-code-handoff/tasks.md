@@ -6,4 +6,5 @@
 - [x] T4 Check the merged files for meaning clashes; confirm no migration, grant or dependency was added (R3).
 - [~] T5 Run `make check`: partly done (full backend run stopped at about 57%; targeted care tests, ruff, frontend and policy ran). See convergence.md.
 - [x] T6 Write spec.md, plan.md, tasks.md, convergence.md.
+- [x] T8 Correction (t_dd652d94): merge `8f0cc43` into `3828fd8`, resolve four conflicts, update this folder. Validation in convergence.md.
 - [ ] T7 Not done here, by the brief: JSON adapter (R5), push, hosted CI, PostgreSQL and browser runs, import.

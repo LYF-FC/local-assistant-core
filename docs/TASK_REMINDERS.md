@@ -16,7 +16,29 @@ Task title/detail/due corrections preserve the reminder time. Reminder screens r
 
 ## Service update and explicit activation
 
-This is development/test functionality. Follow the existing [HTTPS update procedure](WORK_ACCESS_FOUNDATION.md), keep the same project/configuration/users/volumes/trust, stop any existing reminder service, retain a verified backup, apply migration **0021_task_reminders**, run the matching restricted-role setup and rebuild API/web together. A web-only update is insufficient. Migration downgrade to 0020 **drops all reminder records, history and preferences**; use it only on disposable data or under deliberate verified recovery with a matching application rollback.
+### Family installation (spec 128)
+
+The reminder and routine services also run with `BUTLER_ENV=family_alpha`. They write only to Butler's own database and join only the private data network. Reminders appear inside Butler: **nothing is sent to a phone, by email or to a calendar.**
+
+1. Take a backup, then update the installation to the reviewed commit as usual.
+2. Add one line to the installation's private `.env`, so every later `up` keeps both services on the same version:
+
+   ```sh
+   COMPOSE_PROFILES=reminders,routines
+   ```
+
+3. Start with the installation's usual command and the same `-f` files, adding `--build`.
+4. Read one pass of each: `docker compose … logs --tail 5 reminder_worker routine_worker`. A healthy pass shows counts and `failed=0`. An account with technical administration also sees both under the operations overview.
+
+To switch them off, stop both services, then remove the line. Requests and routines are kept, and catch up later under the same limits.
+
+What to expect: a new preference starts with quiet hours from 22:00 to 08:00 (Europe/Paris) and at most five reminders a day, so a reminder set for 07:00 appears at 08:00. Each person can change this. Family accounts normally hold the shared task area only, so the task itself is visible to the household; its reminder is visible to its creator only. The childcare journal has no reminders.
+
+**Before restoring a backup, stop both services.** An older database can hold reminders and routines that were since cancelled or completed. After the restore, review them in Butler before starting the services again.
+
+### Development and test
+
+Follow the existing [HTTPS update procedure](WORK_ACCESS_FOUNDATION.md), keep the same project/configuration/users/volumes/trust, stop any existing reminder service, retain a verified backup, apply migration **0021_task_reminders**, run the matching restricted-role setup and rebuild API/web together. A web-only update is insufficient. Migration downgrade to 0020 **drops all reminder records, history and preferences**; use it only on disposable data or under deliberate verified recovery with a matching application rollback.
 
 The normal Compose stack does not start the reminder service. After reviewing the checked commit and updating the stack, the existing `butler-poc` development project can explicitly validate one pass and then elect to start the loop:
 

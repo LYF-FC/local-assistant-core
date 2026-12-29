@@ -10,13 +10,16 @@ options. Keyword coverage for English, French and Spanish is deliberately small 
 import re
 import unicodedata
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from app.care_types import (
     ENTRY_TYPES,
     FUTURE_TOLERANCE_MINUTES,
+    SAME_MEDICINE,
     OccurrenceInput,
     canonical_values,
+    medicine_identity,
     value_problem,
 )
 
@@ -32,6 +35,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
         "medicine",
         "medication",
         "paracetamol",
+        "acetaminophen",
         "ibuprofen",
         "ibuprofene",
         "ibuprofeno",
@@ -217,6 +221,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+DIAPER_DRY = ("dry", "seche", "sec", "seca", "seco")
 DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mojado", "orina")
 DIAPER_DIRTY = (
     "poop",
@@ -386,6 +391,32 @@ NEGATION = re.compile(
     r"\b(?:no|non|not|never|none|nothing|without|nunca|nada|ningun[oa]?|ni|sin|sans|jamais"
     r"|aucun[e]?|ne)\b|\bn['’]|\b\w+n['’]t\b|(?<!premier )(?<!premiers )(?<!premiere )\bpas\b"
 )
+# A planned, due or intended event has not happened (spec 129): it is never recorded as done. A line that starts with an
+# instruction ("give ...", "donner ...") is one too.
+PLANNED = re.compile(
+    r"\b(?:should|ought|must|supposed to|meant to|needs? (?:to|an?|his|her|some|more)|needed to"
+    r"|ha(?:s|ve|d) to|will|(?:going|gonna)(?! to (?:sleep|bed)\b)|about to|remember to|to give"
+    r"|(?:could|can|may) (?:have|take|get)|planned|scheduled|due|next (?:dose|bottle|feed|meal)"
+    r"|(?:if|as|when) needed|if necessary"
+    r"|doi(?:s|t|vent)|dev(?:ons|ez|ait|aient|ra|rai|rait|rais|rions|raient)|(?:aurait|aurais) du"
+    r"|il (?:faut|faudra|faudrait|fallait)|(?:penser?|pensez|pense) a|prevu(?:e|s|es)?|prevoir"
+    r"|a (?:donner|prendre|refaire|changer)|(?:va|vais|allons|vont) (?:prendre|donner|manger|boire|avoir)"
+    r"|(?:prendra|donnera|prendrai|donnerai)|prochaine? (?:dose|prise|repas|biberon)"
+    r"|(?:au|si) besoin|(?:peut|pourra|pourrait) (?:prendre|avoir)"
+    r"|deb(?:e|o|en|emos|ia|iamos|eria|eriamos)|hay que|hab(?:ia|ra|ria) que"
+    r"|t(?:iene|engo|enemos|enia) que|(?:voy|va|vamos|van|iba|ibamos) a \w+(?:r|rle|rlo|rla)"
+    r"|recordar|recuerda|acordarse|(?:le )?toca(?:ba)?|proxim[ao] (?:dosis|toma|biberon)"
+    r"|previst[oa]|pendiente|si (?:hace falta|es necesario))\b"
+    r"|\b\w+['’]ll\b"
+    r"|^\s*(?:please\s+)?(?:give|donner|donnez|dar|darle|dale|prendre|tomar|administer|administrer)\b"
+)
+# A dose or feed the parent is not sure of (spec 129). "Almost" is read for a medicine only: "slept almost an hour" and
+# "almost finished the bottle" did happen.
+UNSURE = re.compile(
+    r"\b(?:maybe|perhaps|possibly|probably|i think|not sure|unsure|peut[- ]etre|probablement|je crois"
+    r"|je pense|quizas?|tal vez|a lo mejor|puede que|creo que|probablemente)\b"
+)
+ALMOST = re.compile(r"\b(?:almost|nearly|presque|faillit?|failli|casi)\b")
 # A refused, missed or forgotten dose or feed did not happen as written: it is never "given".
 NOT_DONE = re.compile(
     r"\b(?:refus\w*|declin\w*|reject\w*|rejet\w*|forg[eo]t\w*|miss(?:ed|es|ing)?|skip\w*|omit\w*"
@@ -468,6 +499,17 @@ TEMPERATURE = re.compile(
 )
 WEIGHT_KG = re.compile(r"(?<![\w.])(?P<n>\d{1,2}(?:[.,]\d{1,3})?)\s*kg\b", re.IGNORECASE)
 LENGTH_CM = re.compile(r"(?<![\w.])(?P<n>\d{2,3}(?:[.,]\d)?)\s*cm\b", re.IGNORECASE)
+# Medicine names that are kept, folded spelling to the spelling saved. The general words ("syrup", "drops") name nothing.
+MEDICINE_NAMES = {
+    **dict.fromkeys(("ibuprofen", "ibuprofene", "ibuprofeno"), "Ibuprofen"),
+    **{word: word.capitalize() for word in SAME_MEDICINE if not word.startswith("ibuprofen")},
+}
+MEDICINE_WORD = re.compile(rf"(?<![a-z])(?:{'|'.join(MEDICINE_NAMES)})(?![a-z])")
+# Above these an amount is shown again and confirmed, because a slipped decimal point or a missing one looks just like
+# this. They catch typing mistakes only. They are not dose limits: an amount below them is not said to be right.
+CHECK_ABOVE = {"ml": 20, "mg": 1000, "g": 1, "drops": 40}
+CHECK_BOTTLE_ABOVE_ML = 350
+CHECK_TEMPERATURE_OUTSIDE = {"C": (34, 42), "F": (93, 108)}
 VITAMIN = re.compile(r"\b(?:vitamin|vitamine|vitamina)\s+(?P<l>[a-eA-E]\d?)\b", re.IGNORECASE)
 
 
@@ -488,19 +530,43 @@ def number(raw: str) -> str:
     return raw.replace(",", ".")
 
 
+def only_details(piece: str) -> bool:
+    """True for a piece that holds nothing but amounts and times: it belongs to what was said before it."""
+    if classify(fold(piece)):
+        return False
+    for pattern in (CLOCK, MEDICINE_AMOUNT, ML, MINUTES, TEMPERATURE):
+        piece = pattern.sub(" ", piece)
+    return re.search(r"[^\W\d_]", DAY_WORDS.sub(" ", fold(piece))) is None
+
+
 def fragments(text: str) -> list[str]:
-    result: list[str] = []
-    for part in SPLITTERS.split(text):
+    return [piece for piece, _ in grouped(text)]
+
+
+def questioned(text: str) -> set[int]:
+    """The sentences that end in a question mark: "did she get her paracetamol?" records nothing."""
+    ends = enumerate(SPLITTERS.finditer(text))
+    return {sentence for sentence, end in ends if "?" in end.group()}
+
+
+def grouped(text: str) -> list[tuple[str, int]]:
+    """The pieces of the text, each with the number of the sentence it came from (see `questioned`)."""
+    result: list[tuple[str, int]] = []
+    for sentence, part in enumerate(SPLITTERS.split(text)):
         for piece in re.split(r",\s*(?=\D)", part or ""):
             piece = piece.strip(" ,")
             if not piece:
                 continue
+            # "Doliprane, 2,5 ml, à 8h" is one event (spec 129).
+            if result and result[-1][1] == sentence and only_details(piece):
+                result[-1] = (f"{result[-1][0]}, {piece}", sentence)
+                continue
             halves = AND_SPLIT.split(piece)
             # Split on a conjunction only when each side is itself a recognised event.
             if len(halves) > 1 and all(len(classify(fold(h))) == 1 for h in halves):
-                result.extend(h.strip() for h in halves)
+                result.extend((h.strip(), sentence) for h in halves)
             else:
-                result.append(piece)
+                result.append((piece, sentence))
     return result[:20]
 
 
@@ -564,6 +630,7 @@ def hour_for_part(hour: int, part: str, explicit_ampm: bool) -> int | None:
     return hour + 12 if 6 <= hour <= 11 else None
 
 
+NO_WRITTEN_TIME = {"precision": "exact"}
 NOW_OR_NO_TIME = [("Now (entry time)", {"precision": "exact"}), ("Time unknown", NO_TIME)]
 
 
@@ -792,7 +859,12 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
                 values["foods"] = foods[:12]
     elif entry_type == "diaper":
         wet, dirty = has(folded, DIAPER_WET), has(folded, DIAPER_DIRTY)
-        if wet and dirty:
+        dry = has(folded, DIAPER_DRY)
+        if dry and (wet or dirty):
+            pass  # "was wet, now dry": the parent says which one is meant
+        elif dry:
+            values["kind"] = "dry"
+        elif wet and dirty:
             values["kind"] = "both"
         elif wet:
             values["kind"] = "wet"
@@ -828,6 +900,10 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
         if (m := VITAMIN.search(fragment)) is not None:
             values["name"] = f"vitamin {m['l'].upper()}"
             used["name"] = m.span()
+        else:
+            words = MEDICINE_WORD.findall(folded)
+            if len({medicine_identity(word) for word in words}) == 1:
+                values["name"] = MEDICINE_NAMES[words[0]]
         if (m := MEDICINE_AMOUNT.search(fragment)) is not None:
             unit = m["u"].lower()
             unit = "drops" if unit.startswith(("drop", "goutte", "gota")) else unit
@@ -883,8 +959,45 @@ def followups_for(entry_type: str, values: dict) -> list[dict]:
             }
         )
     if entry_type == "medicine" and "name" not in values:
-        result.append({"field": "name", "kind": "text", "label": "Which one? (optional)"})
+        result.append({"field": "name", "kind": "text", "label": "Which medicine was it?"})
     return result
+
+
+def amount_check(entry_type: str, values: dict) -> str | None:
+    """Ask again for a value that is far outside the usual, because it is most often a typing mistake (spec 129)."""
+    if entry_type == "medicine" and "amount" in values:
+        limit = CHECK_ABOVE.get(values["unit"])
+        if limit is not None and Decimal(values["amount"]) > limit:
+            return (
+                f"Check the amount: {shown(values['amount'] + ' ' + values['unit'])}. Is it right?"
+            )
+    if entry_type == "feeding" and Decimal(values.get("amount_ml", 0)) > CHECK_BOTTLE_ABOVE_ML:
+        return f"Check the amount: {shown(values['amount_ml'] + ' ml')}. Is it right?"
+    if entry_type == "temperature" and "value" in values:
+        low, high = CHECK_TEMPERATURE_OUTSIDE[values["unit"]]
+        if not low <= Decimal(values["value"]) <= high:
+            shown_value = shown(f"{values['value']} °{values['unit']}")
+            return f"Check the temperature: {shown_value}. Is it right?"
+    return None
+
+
+def share_times(proposals: list[dict], sentences: list[int]) -> None:
+    """ "Doliprane and vitamin D at 8:00" writes the time once. For a medicine the other time is asked, not set to now."""
+    for index, item in enumerate(proposals):
+        if item["type"] != "medicine" or item["question"] or item["occurrence"] != NO_WRITTEN_TIME:
+            continue
+        for later in range(index + 1, len(proposals)):
+            other = proposals[later]
+            if sentences[later] != sentences[index]:
+                break
+            if other["type"] == "medicine" and other["occurrence"] != NO_WRITTEN_TIME:
+                options = [] if other["question"] else [("The same time", other["occurrence"])]
+                prompt = (
+                    "The time is written once, after the other medicine. When was this one given?"
+                )
+                item["question"] = choose_when(prompt, [*options, *NOW_OR_NO_TIME])
+                item["status"] = "needs_decision"
+                break
 
 
 def type_options(matches: list[str], negated: bool) -> list[str]:
@@ -993,12 +1106,17 @@ def ask_question(
 def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
     """Return proposals for ``text``. Every proposal has ``status`` clear or needs_decision."""
     proposals = []
-    for index, fragment in enumerate(fragments(text), start=1):
+    pieces, asked = grouped(text), questioned(text)
+    for index, (fragment, sentence_number) in enumerate(pieces, start=1):
         folded = fold(fragment)
         matches = classify(folded)
         negated = (
             NEGATION.search(folded) is not None
             or NOT_DONE.search(folded) is not None
+            or sentence_number in asked
+            or ("medicine" in matches and ALMOST.search(folded) is not None)
+            or (bool({"medicine", "feeding"} & set(matches)) and UNSURE.search(folded) is not None)
+            or (matches != ["appointment"] and PLANNED.search(folded) is not None)
             or (
                 GIVEN_BACK.search(folded) is not None
                 and bool({"medicine", "feeding"} & set(matches))
@@ -1051,6 +1169,8 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
         sentence, extra_followups = None, []
         if entry_type == "temperature" and "value" not in values:
             sentence, extra_followups, leftover = unit_check(leftover, values)
+        if (check := amount_check(entry_type, values)) is not None:
+            sentence = f"{sentence} {check}" if sentence else check
         hint_words, numbers = unclear_parts(entry_type, leftover)
         keep_label, length_followups = None, []
         if entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
@@ -1086,7 +1206,10 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 "values": canonical_values(entry_type, values)
                 if not value_problem(entry_type, values)
                 else {},
-                "status": "needs_decision" if question else "clear",
+                # A medicine without a name has no question of its own: the card asks for the name (spec 129).
+                "status": "needs_decision"
+                if question or (entry_type == "medicine" and "name" not in values)
+                else "clear",
                 "question": question,
                 "followups": [
                     *followups_for(entry_type, values),
@@ -1095,6 +1218,7 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 ],
             }
         )
+    share_times(proposals, [sentence for _, sentence in pieces])
     if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):
         raise RuntimeError("care proposal produced an entry type outside ENTRY_TYPES")
     return proposals

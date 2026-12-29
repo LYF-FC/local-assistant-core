@@ -17,7 +17,7 @@ PINNED = {"app": "172.29.249.0/28", "edge": "172.29.249.16/28", "data": "172.29.
 BIND_TARGET = "/var/lib/butler-filing-folder"
 FAMILY_SERVICES = ("api", "migrate", "role_setup", "filing_folder_init", "filing_folder_authority", "filing_folder_worker")
 # Only the services of the override files this harness leaves out. The profile-gated workers of compose.yml (calendar,
-# reminder, routine) appear in a `--profile '*'` rendering but are never started and stay closed on family_alpha anyway.
+# reminder, routine) appear in a `--profile '*'` rendering but this harness never starts them.
 FORBIDDEN_SERVICES = {"filing_worker", "synthetic_ledger_init", "synthetic_answer_model"}
 
 

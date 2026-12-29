@@ -27,3 +27,29 @@ Written after spec.md, plan.md and tasks.md, then checked against the code.
 ## What remains
 
 A1: the audited synthetic base, the review of the merge and of the export line, and the owner decisions in spec.md (storage proposal now needing a revision after `0058`, Q5 erase, Q9 to Q20). Claude chat: the JSON adapter. PostgreSQL and browser runs. The status records are updated in the A6 step.
+
+## Correction pass (t_dd652d94): pinned base `8f0cc43` merged
+
+Written after the spec, plan and tasks were amended, then checked against the code.
+
+### Implemented
+
+- `8f0cc43eab2e371ae98a5d9de4efccc623eaece9` (PR #192) merged `--no-ff` into `3828fd8` in the same worktree. The first pass had merged `ffed623`, which is an ancestor of the pinned base but not the base. Parents of the new merge commit: `3828fd8` and `8f0cc43`.
+- Four textual conflicts resolved: `care_journal.py` (main's medicine window kept; the importer's `any_actor` kept for the first window; the importer's `mine` list and `seen` set removed because main's rule replaces them), `CarePanel.tsx`, `care-api.test.ts`, `styles.css` (both sides' lines kept).
+- `.docx` flow files not edited. No migration, grant, table, dependency, JSON adapter or private data.
+
+### Tested, at which level
+
+- `make check` as a whole did not finish: the background run was stopped by the time limit with no output. Its parts were run separately instead.
+- `ruff check` and `ruff format --check` (backend, pdf-worker): passed.
+- Backend SQLite unit and route level, 12 files (`test_care_import`, `_import_limits`, `_note`, `_docx`, `_journal`, `_export`, `test_binary_upload`, `test_mvp_leakage`, `test_care_foods`, `_food_history`, `_medicine_reader`, `_proposals`): 512 passed.
+- Frontend: `npm test` 1550 passed (59 files); `npm run build` passed.
+- `scripts/check_repository.py`: passed.
+
+### Not run
+
+- The rest of the non-integration backend suite (files outside the 12 above). All PostgreSQL tests. All browser tests (`care-import.spec.ts`, `care-journal.spec.ts` stay switched on in `scripts/test-containers.sh`; not run here). Hosted CI. No test imports a note and then reads it back through main's new medicine rule or exports it.
+
+### What remains
+
+A1: review of the merge, in particular the medicine window (no importer test for a repeated medicine across both parents was added). The owner decisions in spec.md are unchanged. The status records are updated in the A6 step.

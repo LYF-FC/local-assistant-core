@@ -37,6 +37,11 @@ def timeline(body: t.TimelineRequest, request: Request, db: Annotated[Session, D
     return execute(db, request, lambda token, csrf: care.timeline(db, token, csrf, body))
 
 
+@router.post("/foods")
+def foods(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.foods(db, token, csrf, body))
+
+
 @router.post("/draft")
 def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))

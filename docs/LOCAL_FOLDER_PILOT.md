@@ -230,7 +230,7 @@ folder is closed (not advertised, no request taken, no claim or publication, the
   and epoch. A restored or older database is not activated and never revives older requests.
 
 Staging and production stay refused: the API will not start under them. All other development/test-only features
-(calendar, reminders, notifications, routines, the generic worker, work adapters, the archive, restore commands) stay
+(calendar, notifications, the generic worker, work adapters, the archive, restore commands) stay
 closed on `family_alpha`. The databases of this environment have no `butler_test` name rule: use a dedicated database.
 
 #### Local accounts on the family installation (spec 118)

@@ -213,7 +213,7 @@ test("a mistaken medicine entry is corrected, voided on the phone screen and bot
   }
 });
 
-test("the day is set in review and corrected afterwards, and a repeated medicine asks the same parent", async ({ page }) => {
+test("the day is set in review and corrected afterwards, and a repeated medicine asks both parents", async ({ page, browser }) => {
   test.setTimeout(120000);
   const csrf = await signIn(page, "browser-care-parent-a");
   await openJournal(page);
@@ -257,6 +257,59 @@ test("the day is set in review and corrected afterwards, and a repeated medicine
   await save(page, "Save confirmed entries (1)");
   await expect(timeline(page).getByRole("button", { name: /Medicine/ }).filter({ hasNotText: "Voided" })).toHaveCount(2);
   expect(await fitsTheScreen(page)).toBe(true);
+
+  // The other parent is asked as well, under another name for the same medicine. Nothing is saved here.
+  const other = await secondParent(browser, page);
+  try {
+    await signIn(other.page, "browser-care-parent-b");
+    await openJournal(other.page);
+    await review(other.page, "Gave Doliprane 5 ml");
+    const ask = other.page.getByRole("group", { name: "Possible duplicate", exact: true });
+    await expect(ask).toContainText("already saved Medicine");
+    await expect(ask).toContainText("Is this the same dose, or a new one?");
+    await expect(ask.getByRole("button", { name: "Same dose", exact: true })).toBeVisible();
+    await expect(other.page.getByRole("button", { name: /^Save confirmed entries/ })).toBeDisabled();
+    await ask.getByRole("button", { name: "New dose", exact: true }).click();
+    await expect(other.page.getByRole("button", { name: "Save confirmed entries (1)", exact: true })).toBeEnabled();
+    expect(await fitsTheScreen(other.page)).toBe(true);
+  } finally {
+    await other.context.close();
+  }
+});
+
+test("a medicine is not saved without its name unless the parent says so, and an uncertain dose is not saved as given", async ({ page }) => {
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  // Nothing is saved in this test: every item is left out at the end.
+  await review(page, "Gave drops yesterday at 00:01");
+  const item = reviewing(page).getByRole("listitem").first();
+  const saveButton = journal(page).getByRole("button", { name: /^Save confirmed entries/ });
+  const name = item.getByLabel("Which medicine was it?", { exact: true });
+  await expect(name).toBeVisible();
+  await expect(saveButton).toBeDisabled();
+  await name.pressSequentially("vitamin D");
+  await expect(name).toHaveValue("vitamin D");
+  await expect(saveButton).toBeEnabled();
+  await name.fill("");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Save without the name", exact: true }).click();
+  await expect(item).toContainText("This entry will not say which medicine was given.");
+  await expect(saveButton).toBeEnabled();
+  expect(await fitsTheScreen(page)).toBe(true);
+
+  await review(page, "Il doit prendre du Doliprane 5 ml");
+  await expect(item).toContainText("Needs your choice");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Medicine", exact: true }).click();
+  await expect(name).toBeVisible();
+  await expect(saveButton).toBeDisabled();
+
+  await review(page, "Gave paracetamol 250 ml");
+  await expect(item).toContainText("Check the amount: “250 ml”. Is it right?");
+  await expect(item).toContainText("Paracetamol");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Leave out", exact: true }).click();
+  await expect(saveButton).toBeDisabled();
 });
 
 test("household, administrator and non-member accounts cannot reach the journal", async ({ page, browser }) => {
@@ -330,4 +383,31 @@ test("a parent downloads one deterministic export that holds no unsaved text, an
       await stranger.context.close();
     }
   }
+});
+
+test("the food history follows what was saved and corrected, on a phone screen (spec 134)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  await review(page, "ate mashed pear and rolled oats");
+  // The other parent may have saved a feeding minutes ago in an earlier test; this one is another meal.
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.count()) await different.click();
+  await save(page, "Save confirmed entries (1)");
+  const foods = journal(page).getByRole("region", { name: "Foods", exact: true });
+  await foods.getByRole("button", { name: "Show foods", exact: true }).click();
+  await expect(foods).toContainText("mashed pear");
+  await expect(foods).toContainText("eaten once");
+  // A wrong name is corrected on the entry, and the open history follows.
+  await timeline(page).getByRole("button", { name: /mashed pear/ }).click();
+  const entry = page.getByRole("article", { name: "Selected entry", exact: true });
+  await entry.getByLabel("foods, separated by commas", { exact: true }).fill("baked apple, rolled oats");
+  await entry.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(foods).toContainText("baked apple");
+  await expect(foods).not.toContainText("mashed pear");
+  // Spec 135: the day summary counts this meal and fits the phone.
+  const summary = page.getByRole("region", { name: "Day summary", exact: true });
+  await expect(summary).toContainText("Feeding");
+  await expect(summary.getByRole("img", { name: /^feeding at \d\d:\d\d/ })).toBeVisible();
+  expect(await fitsTheScreen(page)).toBe(true);
 });

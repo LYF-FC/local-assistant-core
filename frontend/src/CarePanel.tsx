@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadFoods, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import CareImport from "./CareImport";
-import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
-import { answerWhen, chooseType as typeChoice, editWhen, ready, toItem } from "./care-review";
+import type { ConfirmItem, Decision, Entry, EntryType, Food, Foods, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
+import CareDaySummary from "./CareDaySummary";
+import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
@@ -19,14 +20,17 @@ function payload(items: Item[]): ConfirmItem[] {
 }
 
 /** The question about a likely duplicate. Another parent's entry asks "same event?"; the same parent's own medicine asks
- * whether it is the same entry or a separate dose. Neither says anything about how much or how often to give. */
+ * whether it is the same entry or a separate dose; the other parent's medicine asks whether it is the same dose or a new
+ * one (spec 130). None says anything about how much or how often to give. */
 function duplicateQuestion(item: Item, me: string, timezone: string) {
   const found = item.candidate as Entry;
   const detail = describeValues(found.values);
   const what = `${title(found.type)}${detail && ` · ${detail}`} at ${occurrenceLabel(found.occurrence, timezone)}`;
   if (found.type === "medicine" && found.actor?.id === me) return { text: `You already saved ${what}. Is this the same entry, entered twice, or a separate dose?`, same: "Same entry", different: "Separate dose" };
+  if (found.type === "medicine") return { text: `${item.notice ? `${item.notice} ` : ""}${person(found)} already saved ${what}. Is this the same dose, or a new one?`, same: "Same dose", different: "New dose" };
   return { text: `${item.notice || "A similar entry was already saved."} ${person(found)} saved ${what}. Is this the same event?`, same: "Same event", different: "Different event" };
 }
+const listText = (value: Values[string] | undefined) => value === undefined ? "" : Array.isArray(value) ? value.join(", ") : String(value);
 const lists = { entries: "the timeline", date_only: "the date-only list", uncertain: "the time-unknown list", voided: "the voided list" } as const;
 
 function WhenFields({ occurrence, timezone, today, onChange }: { occurrence: OccurrenceInput; timezone: string; today: string; onChange: (next: OccurrenceInput) => void }) {
@@ -39,6 +43,28 @@ function WhenFields({ occurrence, timezone, today, onChange }: { occurrence: Occ
 function EntryLine({ entry, timezone, onOpen }: { entry: Entry; timezone: string; onOpen: (entry: Entry) => void }) {
   const detail = describeValues(entry.values);
   return <li className={entry.voided ? "care-left" : undefined}><button type="button" className="care-entry" onClick={() => onOpen(entry)}><strong>{occurrenceLabel(entry.occurrence, timezone)}</strong> {title(entry.type)}{detail && ` · ${detail}`}{entry.note && ` · ${entry.note}`}{entry.voided && ` · Voided: ${entry.void_reason ?? "no reason given"}`}<span className="hint"> · {entry.contributors.length > 1 ? entry.contributors.map(c => c.display_name).join(" + ") : person(entry)}{entry.revision > 1 ? ` · revision ${entry.revision}` : ""}</span></button></li>;
+}
+
+/** Foods already eaten (spec 134). Opened on demand, and read again whenever the timeline is. It states dates; it recommends nothing. */
+function FoodHistory({ journalId, readAt, csrf, onError }: { journalId: string; readAt: string; csrf: string; onError: (err: unknown) => void }) {
+  const [foods, setFoods] = useState<Foods | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    loadFoods(journalId, csrf, controller.signal).then(next => { if (!controller.signal.aborted) setFoods(next); }).catch(err => { if (!controller.signal.aborted) { setOpen(false); onError(err); } });
+    return () => controller.abort();
+  }, [open, journalId, readAt, csrf, onError]);
+  const line = (f: Food) => <li key={f.name}><strong>{f.name}</strong> · last on {f.last_on} · {f.times === 1 ? "eaten once" : `${f.times} times since ${f.first_on}`}</li>;
+  return <section aria-label="Foods" className="care-foods"><button type="button" aria-expanded={open} onClick={() => { setFoods(null); setOpen(!open); }}>{open ? "Hide foods" : "Show foods"}</button>
+    {open && !foods && <p>Loading…</p>}
+    {open && foods && <><h3>Foods</h3>{foods.total === 0 ? <p>No food recorded yet.</p> : <>
+      {foods.truncated && <p role="note" className="error">Only the most recent entries were read, so first dates and counts can be wrong.</p>}
+      {foods.longest_ago.length > 0 && <><h4>Not eaten for the longest time</h4><ul>{foods.longest_ago.map(line)}</ul></>}
+      {foods.offered_once.length > 0 && <><h4>Eaten once so far</h4><ul>{foods.offered_once.map(line)}</ul></>}
+      {foods.symptom_noted.length > 0 && <><h4>A symptom was noted the same day or the next day</h4><ul>{foods.symptom_noted.map(line)}</ul><p className="hint">The dates match, nothing more. Butler does not know whether the food had anything to do with it.</p></>}
+      {foods.undated.length > 0 && <><h4>Eaten, date unknown</h4><p>{foods.undated.join(", ")}</p></>}</>}</>}
+  </section>;
 }
 
 export default function CarePanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
@@ -101,8 +127,8 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
   function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
     const values = { ...item.values };
-    if (!raw.trim()) delete values[field]; else values[field] = kind === "number" ? Number(raw) : raw.trim();
-    update(item.proposal.ref, { values });
+    if (!raw.trim()) delete values[field]; else values[field] = kind === "number" ? Number(raw) : raw; // text is trimmed by the server: trimming here would eat the space in "vitamin D"
+    update(item.proposal.ref, field === "name" ? { values, unnamed: false } : { values });
   }
   async function save() {
     const sending = items.filter(ready);
@@ -210,7 +236,9 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
           {item.proposal.question?.kind === "choose_type" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option} onClick={() => chooseType(item, option)}>{title(option)}</button>)}</div>}
           {item.proposal.question?.kind === "choose_occurrence" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, { occurrence: option.occurrence, resolved: true })}>{option.label}</button>)}</div>}
           {item.whenOpen && item.proposal.when_question?.kind === "choose_occurrence" && <div role="group" aria-label={item.proposal.when_question.prompt}><p>{item.proposal.when_question.prompt}</p>{item.proposal.when_question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, answerWhen(item, option.occurrence))}>{option.label}</button>)}</div>}
-          {item.resolved && item.proposal.followups.filter(f => item.type === item.proposal.type).map(f => <label key={f.field}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)}><option value="">Skip</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)} />}</label>)}
+          {item.resolved && item.proposal.followups.filter(f => item.type === item.proposal.type && !(item.type === "medicine" && f.field === "name")).map(f => <label key={f.field}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)}><option value="">Skip</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} value={String(item.values[f.field] ?? "")} onChange={e => setFollowup(item, f.field, f.kind, e.target.value)} />}</label>)}
+          {item.resolved && item.type === "medicine" && !item.proposal.values.name && <div role="group" aria-label="Medicine name"><label>Which medicine was it?<input aria-label="Which medicine was it?" type="text" maxLength={64} value={String(item.values.name ?? "")} onChange={e => setFollowup(item, "name", "text", e.target.value)} /></label>
+            {needsName(item) && <button type="button" onClick={() => update(item.proposal.ref, { unnamed: true })}>Save without the name</button>}{item.unnamed && <p className="hint">This entry will not say which medicine was given.</p>}</div>}
           {item.resolved && item.type && <WhenFields occurrence={item.occurrence} timezone={timezone} today={today} onChange={next => update(item.proposal.ref, editWhen(next))} />}
           {item.candidate && (() => { const ask = duplicateQuestion(item, session.user.id, timezone); return <div role="group" aria-label="Possible duplicate"><p>{ask.text}</p>
             <button type="button" aria-pressed={item.decision === "same"} onClick={() => update(item.proposal.ref, { decision: "same" })}>{ask.same}</button>
@@ -223,11 +251,13 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    <FoodHistory key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
     <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
       {cut.length > 0 && <p role="note" className="error">Some entries are not shown: {cut.map(k => lists[k]).join(", ")} can hold at most 200 entries each, shown from the earliest of the day.</p>}
       <div className="care-days"><button type="button" disabled={!timeline} onClick={() => timeline && setDay(shiftDay(timeline.day, -1))}>Previous day</button><button type="button" disabled={!timeline || timeline.day === timeline.today} onClick={() => setDay(null)}>Today</button><button type="button" disabled={!timeline || timeline.day >= timeline.today} onClick={() => timeline && setDay(shiftDay(timeline.day, 1))}>Next day</button></div>
+      {timeline && <CareDaySummary timeline={timeline} />}
       {timeline && <><ul className="memory-list">{entriesToday.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>
         {timeline.date_only.length > 0 && <><h4>Date only</h4><ul className="memory-list">{timeline.date_only.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
         {timeline.uncertain.length > 0 && <><h4>Time unknown</h4><ul className="memory-list">{timeline.uncertain.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
@@ -241,7 +271,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
 function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, onHistory, onClose }: { entry: Entry; timezone: string; today: string; busy: boolean; history: Revision[] | null; onCorrect: (entry: Entry, form: { note: string; date: string; time: string; values: Record<string, string> }) => void; onVoid: (entry: Entry, reason: string) => void; onHistory: () => void; onClose: () => void }) {
   const [note, setNote] = useState(entry.note ?? "");
   const [when, setWhen] = useState(() => occurrenceFields(entry.occurrence, timezone));
-  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(correctable[entry.type].map(f => [f.name, f.name in entry.values ? String(entry.values[f.name]) : ""])));
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(correctable[entry.type].map(f => [f.name, listText(entry.values[f.name])])));
   const [reason, setReason] = useState("");
   const shown = (
     <>

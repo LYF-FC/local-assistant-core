@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select, text
 
-from app import care_proposals, identity
+from app import care_foods, care_proposals, identity
 from app import care_types as t
 from app.models import (
     AuthSession,
@@ -31,6 +31,7 @@ from app.models import (
 
 SCOPE = "parents_child"
 LIST_LIMIT = 200
+FOOD_LIMIT = 5000
 VOID = "typed_void"
 
 
@@ -218,14 +219,9 @@ def snapshot_of(entry_type: str, values: dict, note, provenance: dict | None = N
 # --- duplicates -------------------------------------------------------------------------------
 
 
-def medicine_name(values: dict) -> str | None:
-    name = values.get("name")
-    return name.strip().casefold() if isinstance(name, str) and name.strip() else None
-
-
 def repeat_medicine(existing: dict, incoming: dict) -> bool:
-    """Same name, or either name missing: the parent cannot be told apart from a double entry."""
-    before, now = medicine_name(existing), medicine_name(incoming)
+    """Same medicine under any known name, or a name missing: it cannot be told apart from a double entry."""
+    before, now = (t.medicine_identity(values.get("name")) for values in (existing, incoming))
     return before is None or now is None or before == now
 
 
@@ -239,13 +235,13 @@ def find_candidate(
     *,
     any_actor: bool = False,
 ):
-    """Best likely duplicate to ask about (open question Q1, owner decision C9).
+    """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
     The other parent's entry of the same type within 30 minutes (exact) or on the same date
-    (date-only); and, for medicine only, the same parent's own earlier exact entry within 4 hours
-    when the medicine name matches or either name is missing. The closest in time comes first.
+    (date-only); and, for medicine only, either parent's exact entry within 4 hours when it is the
+    same medicine or a name is missing. The closest in time comes first. It is only ever a question.
     A note import (open question Q11) also counts the importing parent's own entries in the first
-    two windows (``any_actor``).
+    window (``any_actor``).
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
     others = [] if any_actor else [CareEntry.actor_id != user_id]
@@ -261,21 +257,16 @@ def find_candidate(
             ).limit(50)
         ).all()
         if entry_type == "medicine":
-            own = timedelta(hours=t.SAME_PARENT_MEDICINE_WINDOW_HOURS)
-            mine = db.execute(
+            window = timedelta(hours=t.MEDICINE_WINDOW_HOURS)
+            given = db.execute(
                 base.where(
-                    CareEntry.actor_id == user_id,
                     exact,
-                    CareEntryRevision.occurred_at >= resolved.at - own,
-                    CareEntryRevision.occurred_at <= resolved.at + own,
-                ).limit(50)
+                    CareEntryRevision.occurred_at >= resolved.at - window,
+                    CareEntryRevision.occurred_at <= resolved.at + window,
+                )
             ).all()
-            seen = {r[0].entry_id for r in rows}
             rows += [
-                r
-                for r in mine
-                if r[0].entry_id not in seen
-                and repeat_medicine(r[1].snapshot.get("values", {}), values or {})
+                r for r in given if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
             ]
         if not rows:
             return None
@@ -545,6 +536,53 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
                 "uncertain": cut_unknown,
                 "voided": cut_gone,
             },
+        },
+    )
+
+
+def foods(db, token, csrf, body: t.JournalOnly):
+    """Spec 134: which foods were eaten and when, from live entries only. Nothing is stored or recommended."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+
+    def rows(kind):
+        """The newest entries of a type up to the limit, oldest first, and whether older ones were left out."""
+        found = db.execute(
+            pairs(body.journal_id)
+            .where(CareEntry.entry_type == kind)
+            .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id.desc())
+            .limit(FOOD_LIMIT + 1)
+        ).all()
+        dated = [
+            (
+                identity.aware(rev.occurred_at).astimezone(zone).date()
+                if rev.occurred_at
+                else rev.occurred_on,
+                rev.snapshot.get("values", {}),
+            )
+            for _, rev in reversed(found[:FOOD_LIMIT])
+        ]
+        return dated, len(found) > FOOD_LIMIT
+
+    meals, cut_meals = rows("feeding")
+    symptoms, cut_symptoms = rows("symptom")
+    result = care_foods.history(
+        ((day, values["foods"]) for day, values in meals if values.get("foods")),
+        {day for day, _ in symptoms if day},
+    )
+    session.last_seen_at = now
+    audit(db, user, "care.foods_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": now.astimezone(zone).date().isoformat(),
+            **result,
+            "truncated": cut_meals or cut_symptoms,
         },
     )
 

@@ -8,11 +8,10 @@ from uuid import uuid5
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity, routine_holidays, routines, worker_heartbeats
+from app import family_profile, identity, routine_holidays, routines, worker_heartbeats
 from app import manual_tasks as tasks
 from app import routine_contracts as contract
 from app import task_reminders as reminders
-from app.config import settings
 from app.db import SessionLocal
 from app.models import (
     ManualTask,
@@ -245,14 +244,7 @@ def main():
     group.add_argument("--once", action="store_true")
     group.add_argument("--loop", action="store_true")
     args = parser.parse_args()
-    if (
-        settings.env not in {"development", "test"}
-        or settings.postgres_user != "butler_runtime"
-        or (settings.env == "test" and not settings.postgres_db.startswith("butler_test"))
-    ):
-        raise RuntimeError(
-            "Routine worker requires restricted development/disposable-test credentials"
-        )
+    family_profile.require_local_worker("Routine worker")
     while True:
         if args.loop:
             worker_heartbeats.beat("routine_worker")

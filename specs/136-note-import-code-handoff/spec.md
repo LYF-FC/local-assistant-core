@@ -4,7 +4,7 @@ Slice brief: kanban task t_58011bb2 (A3, "prepare the existing Spec 136 importer
 
 ## What this slice is
 
-The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-note-import`) was built on main `ba3f598`. Main has moved to `ffed623` (48 commits). This slice produces a clean local review candidate: current main merged into the importer, conflicts resolved, the existing `.docx` flow unchanged, and a written account of what the importer touches that A1 must decide on. It adds no feature.
+The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-note-import`) was built on main `ba3f598`. Main has moved on: the slice brief pins `8f0cc43` (PR #192), reached after a first merge of `ffed623` (PR #181) was found to be the wrong base. This slice produces a clean local review candidate: the pinned main `8f0cc43` merged into the importer, conflicts resolved, the existing `.docx` flow unchanged, and a written account of what the importer touches that A1 must decide on. It adds no feature.
 
 ## Pinned identities
 
@@ -12,8 +12,8 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 |---|---|
 | Importer commit (second-parent line) | `28a35b73a6d36ddb766cfee5096a520804666298` (parents `1ae6388` importer branch, `ba3f598` main) |
 | Importer-only diff | `git diff ba3f598 28a35b7`: 30 files, +3117 / -49 |
-| Target base | `origin/main` = `ffed623233f73c98facfb7d8e83e618968bde956` (fetched 29 December 2026) |
-| Worktree base (task brief) | `8f0cc43` |
+| Target base (slice brief t_dd652d94) | `8f0cc43eab2e371ae98a5d9de4efccc623eaece9` (PR #192) |
+| Earlier, wrong base | `ffed623` (PR #181), merged in `3828fd8`; it is an ancestor of the pinned base but not the base itself |
 
 ## Requirements
 
@@ -28,7 +28,8 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 
 - C1. "Second parent" is read as `ba3f598` (main at the time of the merge): the importer-only diff is `ba3f598..28a35b7`.
 - C2. The brief names the receipts of A4 `t_1d9b8a2b` and A5 `t_089920ad`. Their workspaces were not found in `~/.hermes/kanban/workspaces`, so this slice could not reuse them and re-did no review or PostgreSQL work. What the repository itself records about A4/A5 (Spec 121 convergence, "Focused exact-head validation needed") is quoted instead.
-- C3. The base in the brief (`8f0cc43`) is not an ancestor of the worktree head `28a35b7`; the worktree was created at the importer commit by A1 (task comment). This slice merges main into that head.
+- C3. The base in the first brief (`8f0cc43`) was not an ancestor of the worktree head; the first slice merged `ffed623` instead. The follow-up brief (t_dd652d94) corrects this: `8f0cc43` is merged into `3828fd8` in the same worktree. A1 reported conflicts in `care_journal.py`, `CarePanel.tsx`, `care-api.test.ts` and `styles.css`; they are resolved as described under "Overlap".
+- C4. Main's change `8f0cc43` brought food history (Spec 134), the day summary (Spec 135), medicine for both parents (Spec 130) and others. In the medicine duplicate window main now looks at either parent's exact entry within 4 hours; the importer's `any_actor` flag only widens the first (30 minutes / same date) window, as before.
 
 ## Findings for A1
 
@@ -49,7 +50,9 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 
 ### Overlap with current childcare changes on main
 
-Textual conflicts (six files, resolved by keeping both sides): `care_routes.py` (import routes and the export route), `mvp_leakage_inventory.py` (route credits), `CarePanel.tsx` and `care-api.test.ts` (import lists), `scripts/care-browser-fixtures.py` (audit marker list and the two audit assertions), and the Spec 121 `convergence.md` (two sections). Files edited by both sides and merged without conflict: `care_journal.py`, `care-api.ts`, `styles.css`, `scripts/test-containers.sh`. Semantic clash found by a test, not by a textual conflict: the export (see Recovery). Only one added line outside conflict resolution.
+Textual conflicts in the first merge (`ffed623`; six files, resolved by keeping both sides): `care_routes.py` (import routes and the export route), `mvp_leakage_inventory.py` (route credits), `CarePanel.tsx` and `care-api.test.ts` (import lists), `scripts/care-browser-fixtures.py` (audit marker list and the two audit assertions), and the Spec 121 `convergence.md` (two sections). Files edited by both sides and merged without conflict: `care_journal.py`, `care-api.ts`, `styles.css`, `scripts/test-containers.sh`. Semantic clash found by a test, not by a textual conflict: the export (see Recovery). Only one added line outside conflict resolution.
+
+Second merge (`8f0cc43`), four textual conflicts: `care_journal.py` (the duplicate-question docstring, and the medicine window: main's `given` list is kept, the importer's own-entries list `mine` and the `seen` set are gone, `any_actor` still applies to the first window); `CarePanel.tsx` (both import lists: `CareImport` and `CareDaySummary`, `loadFoods`, `needsName`, `Food`, `Foods`); `care-api.test.ts` (both import lists); `styles.css` (`.care-import` and `.care-summary` rules). Behaviour change to check: a medicine entry within 4 hours is now matched against the importing parent's own entries only through main's rule (either parent), not through a separate importer list. Whether a repeated medicine from the same parent still yields the same question as before the merge was checked only by the existing tests (see convergence.md).
 
 ## Open questions (none answered by the owner)
 

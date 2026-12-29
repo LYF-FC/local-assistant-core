@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -179,6 +180,19 @@ def forgive(db: Session, key: str, *, all_failures: bool) -> None:
     table = AuthRateWindow.__table__
     remaining = 0 if all_failures else case((table.c.attempts > 0, table.c.attempts - 1), else_=0)
     db.execute(update(table).where(table.c.key == digest(key)).values(attempts=remaining))
+
+
+def source_group(host: str) -> str:
+    """What one visitor is counted as. An IPv6 visitor usually owns a whole /64, so its addresses share one counter."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((int(address) >> 64 << 64, 64)))
 
 
 def login_keys(slug: str, source: str, browser: str | None) -> tuple[str, str]:
