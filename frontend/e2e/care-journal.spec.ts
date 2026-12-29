@@ -442,3 +442,19 @@ test("a planned vaccine is written down, then marked as given with its lot, on a
   await expect(record).toContainText("None written down.");
   expect(await fitsTheScreen(page)).toBe(true);
 });
+
+test("a day keeps one emoji, which either parent can change (spec 139)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  // Two days back: no other test writes there.
+  for (let i = 0; i < 2; i++) { const before = await timeline(page).getByRole("heading", { level: 3 }).innerText(); await timeline(page).getByRole("button", { name: "Previous day", exact: true }).click(); await expect(timeline(page).getByRole("heading", { level: 3 })).not.toHaveText(before); }
+  await timeline(page).getByRole("button", { name: "Choose the day's emoji", exact: true }).click();
+  await timeline(page).getByRole("button", { name: "celebration", exact: true }).click();
+  await expect(timeline(page).getByRole("heading", { level: 3 })).toContainText("🥳");
+  await timeline(page).getByRole("button", { name: "Change the day's emoji", exact: true }).click();
+  await timeline(page).getByRole("button", { name: "no poo", exact: true }).click();
+  await expect(timeline(page).getByRole("heading", { level: 3 })).toContainText("🚫💩");
+  await expect(timeline(page).getByRole("heading", { level: 3 })).not.toContainText("🥳");
+  expect(await fitsTheScreen(page)).toBe(true);
+});

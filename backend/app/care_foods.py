@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 LONGEST_AGO = 5
+# Emoji, their skin tones and joiners. "Cn": emoji newer than the Unicode tables of this Python, such as 🫜.
+PICTURE = {"So", "Sk", "Cf", "Cn"}
 SHOWN = 100
 # Words before a food that do not change which food it is: "some carrot", "un peu de carotte", "de la pera".
 LEAD = re.compile(
@@ -19,9 +21,14 @@ LEAD = re.compile(
 
 
 def food_identity(name: str) -> str:
-    """A comparable form, so that "Carottes", "carotte" and "some carotte" are one food. Never shown."""
+    """A comparable form, so that "Carottes", "carotte 🥕" and "some carotte" are one food. Never shown."""
     folded = unicodedata.normalize("NFKD", name.casefold().replace("’", "'"))
-    folded = " ".join("".join(c for c in folded if not unicodedata.combining(c)).split())
+    kept = (
+        c for c in folded if not unicodedata.combining(c) and unicodedata.category(c) not in PICTURE
+    )
+    folded = (
+        " ".join("".join(kept).split()) or name
+    )  # a food written as an emoji alone stays that emoji
     folded = LEAD.sub("", folded) or folded
     return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in folded.split())
 
@@ -40,8 +47,11 @@ def history(servings: Iterable[tuple[date | None, list[str]]], symptoms: set[dat
     dates only. Offering the food again on a later day without one ends it.
     """
     foods: dict[str, Food] = {}
-    # Meals saved together share a confirmation time, so the shown name follows the meal's own day, not the arrival.
-    for day, names in sorted(servings, key=lambda s: (s[0] is None, s[0] or date.min)):
+    # Meals saved together share a confirmation time, so the shown name follows the meal's own day, then
+    # its spelling. Undated meals come first: a dated spelling wins.
+    for day, names in sorted(
+        servings, key=lambda s: (s[0] is not None, s[0] or date.min, sorted(s[1]))
+    ):
         for key, name in {food_identity(n): n for n in names}.items():
             food = foods.setdefault(key, Food(name))
             food.name = name

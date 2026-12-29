@@ -13,7 +13,8 @@ export type Food = { name: string; first_on: string; last_on: string; times: num
 export type Foods = { today: string; total: number; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
 export type Vaccines = { today: string; given: Entry[]; planned: Entry[]; truncated: boolean };
 export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
-export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
+export type DayEmoji = { emoji: string; entry_id: string; revision: number };
+export type Timeline = { journal: Journal; day: string; day_emoji: DayEmoji | null; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
@@ -81,7 +82,9 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
     latestByType[kind as EntryType] = last;
   }
   const cut = v.truncated as Truncated;
-  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+  const mark = v.day_emoji === undefined || v.day_emoji === null ? null : v.day_emoji;
+  if (mark !== null && (!object(mark) || !text(mark.emoji, 16) || !uuid(mark.entry_id) || !Number.isSafeInteger(mark.revision))) invalid();
+  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, day_emoji: mark as DayEmoji | null, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
 }
 export function parseVaccines(v: unknown, journal: string): Vaccines {
   if (!object(v) || v.journal_id !== journal || !day(v.today) || typeof v.truncated !== "boolean") invalid();

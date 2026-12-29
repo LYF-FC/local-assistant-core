@@ -10,7 +10,7 @@ function entry(type: EntryType, values: Values, at: string | null = "2026-12-22T
   return { id, journal_id: J, type, revision: 1, occurrence: { precision: at ? "exact" : on ? "date_only" : "unknown", at, on, source: "explicit" }, values, note: null, entered_at: "2026-12-22T15:00:00Z", updated_at: "2026-12-22T15:00:00Z", actor: null, contributors: [], voided: false, void_reason: null };
 }
 function day(change: Partial<Timeline>, timezone = "Europe/Paris"): Timeline {
-  return { journal: { id: J, timezone }, day: "2026-12-22", today: "2026-12-22", now: "2026-12-22T15:00:00Z", entries: [], date_only: [], uncertain: [], voided: [], latest: null, latest_by_type: {}, truncated: { entries: false, date_only: false, uncertain: false, voided: false }, ...change };
+  return { journal: { id: J, timezone }, day: "2026-12-22", day_emoji: null, today: "2026-12-22", now: "2026-12-22T15:00:00Z", entries: [], date_only: [], uncertain: [], voided: [], latest: null, latest_by_type: {}, truncated: { entries: false, date_only: false, uncertain: false, voided: false }, ...change };
 }
 
 it("adds milk and says which bottles had no amount", () => {

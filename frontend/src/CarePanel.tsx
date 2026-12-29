@@ -4,6 +4,7 @@ import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadFoods, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import type { ConfirmItem, Decision, Entry, EntryType, Food, Foods, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
+import CareDayEmoji from "./CareDayEmoji";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
@@ -254,7 +255,8 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     <FoodHistory key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
-    <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
+    <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}{timeline?.day_emoji && ` ${timeline.day_emoji.emoji}`}</h3>
+      {timeline && timeline.day <= timeline.today && <CareDayEmoji key={timeline.day} timeline={timeline} csrf={csrf} onSaved={() => void refresh()} onError={fail} />}
       {cut.length > 0 && <p role="note" className="error">Some entries are not shown: {cut.map(k => lists[k]).join(", ")} can hold at most 200 entries each, shown from the earliest of the day.</p>}
       <div className="care-days"><button type="button" disabled={!timeline} onClick={() => timeline && setDay(shiftDay(timeline.day, -1))}>Previous day</button><button type="button" disabled={!timeline || timeline.day === timeline.today} onClick={() => setDay(null)}>Today</button><button type="button" disabled={!timeline || timeline.day >= timeline.today} onClick={() => timeline && setDay(shiftDay(timeline.day, 1))}>Next day</button></div>
       {timeline && <CareDaySummary timeline={timeline} />}

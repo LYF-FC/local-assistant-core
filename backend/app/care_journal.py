@@ -422,6 +422,19 @@ def last_happened(db, journal_id, zone: ZoneInfo, now: datetime) -> dict:
     return found
 
 
+def day_emoji(dated) -> dict | None:
+    """The day's one emoji (spec 139). If two were saved at the same moment, the one written last counts."""
+    found = [p for p in dated if p[1].snapshot.get("values", {}).get("day_emoji")]
+    if not found:
+        return None
+    head, rev = max(found, key=lambda p: (identity.aware(p[1].revised_at), str(p[0].entry_id)))
+    return {
+        "emoji": rev.snapshot["values"]["day_emoji"],
+        "entry_id": str(head.entry_id),
+        "revision": rev.revision,
+    }
+
+
 def cap(db, query):
     """Rows of a list query, and whether it was cut at ``LIST_LIMIT`` (C11)."""
     rows = db.execute(query.limit(LIST_LIMIT + 1)).all()
@@ -500,6 +513,7 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
         {
             "journal": {"id": str(journal.id), "timezone": journal.timezone},
             "day": day.isoformat(),
+            "day_emoji": day_emoji(dated),
             "today": today.isoformat(),
             "now": iso(now),
             "entries": entry_views(db, journal.id, exact),
