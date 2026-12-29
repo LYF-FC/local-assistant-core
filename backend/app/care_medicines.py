@@ -95,7 +95,7 @@ class Dose:
     kind: str | None = None
     plan: str | None = None
     slot: str | None = None
-    linked_at: datetime | None = None  # when a parent last saved the entry with its link
+    linked_at: datetime | None = None  # when a parent gave it this link
     imported: bool = False  # from a note, not told to Butler
 
     @property

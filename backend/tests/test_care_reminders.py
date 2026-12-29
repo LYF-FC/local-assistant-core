@@ -290,8 +290,22 @@ def test_a_later_change_of_product_does_not_turn_an_earlier_dose_into_an_answer(
     drops = {**SYRUP, "name": "synthetic-drops"}
     assert write(a, world, drops, plan_id, 1).status_code == 201
     assert states(a, world)[evening] == "due"
+    # Editing something else in the entry is no new link. Linking it again is.
+    path = f"/entries/{entry['id']}/correct"
+
+    def edit(revision, **change):
+        world.clock.advance(minutes=1)
+        body = {"journal_id": world.ids["main"], "expected_revision": revision, **change}
+        assert a.post(path, body).status_code == 200
+        return states(a, world)[evening]
+
+    assert edit(1, note="synthetic note") == "due"
+    assert edit(2, values={"amount": "3", "unit": "ml"}) == "due"
+    assert edit(3, values={**link, "slot": "extra"}) == "due"
+    assert edit(4, values=link) == "given"
+    assert edit(5, note="another synthetic note") == "given"
     # Without a link it is asked, and the parent's answer after the change counts.
-    void = a.post(f"/entries/{entry['id']}/void", void_body(world, 1))
+    void = a.post(f"/entries/{entry['id']}/void", void_body(world, 6))
     assert void.status_code == 200
     typed = confirm(a, world, [given("synthetic-drops", "2026-12-22T16:05:00Z")])
     (asked,) = seen(a, world)["unclear"]

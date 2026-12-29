@@ -29,7 +29,8 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
   Another name of the same substance is always asked.
 - R8a. After a change of product, a dose answers a reminder only if the plan named that product when the reminder was due, when
   the dose was given, or when a parent linked the two. A product the plan took on later never answers for an earlier dose;
-  such a dose is asked.
+  such a dose is asked. The link dates from the version of the entry that chose the reminder; editing a note or an amount is no
+  new link.
 - R9. A reminder nobody answered is "not recorded", never "missed". Correcting or voiding a dose changes the list at once.
 - R10. A reminder keeps the plan as it was when it was due: its name, amount, "Given" state, dose review and history do not
   follow a later change, and the screen says that the plan has changed since. A time that had passed when a version was

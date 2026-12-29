@@ -61,7 +61,7 @@ def load_marks(db, journal_id, first, last) -> dict[tuple, CareReminderMark]:
     return found
 
 
-def dose_of(head, rev, imported: frozenset = frozenset()) -> rules.Dose:
+def dose_of(head, rev, linked_at=None, imported: bool = False) -> rules.Dose:
     values = rev.snapshot.get("values", {})
     return rules.Dose(
         str(head.entry_id),
@@ -72,8 +72,8 @@ def dose_of(head, rev, imported: frozenset = frozenset()) -> rules.Dose:
         values.get("kind"),
         values.get("plan"),
         values.get("slot"),
-        identity.aware(rev.revised_at),
-        head.entry_id in imported,
+        linked_at,
+        imported,
     )
 
 
@@ -89,6 +89,32 @@ def from_notes(db, journal_id, rows) -> frozenset:
             )
         )
     )
+
+
+def link_times(db, journal_id, rows) -> dict:
+    """When a parent gave each dose its present reminder. Editing anything else in the entry is no new link."""
+    linked = [h.entry_id for h, r in rows if r.snapshot.get("values", {}).get("plan")]
+    found: dict = {}
+    last: dict = {}
+    for rev in db.scalars(
+        select(CareEntryRevision)
+        .where(CareEntryRevision.journal_id == journal_id, CareEntryRevision.entry_id.in_(linked))
+        .order_by(CareEntryRevision.entry_id, CareEntryRevision.revision)
+    ):
+        values = rev.snapshot.get("values", {})
+        link = (values.get("plan"), values.get("slot"))
+        if last.get(rev.entry_id) != link:
+            last[rev.entry_id] = link
+            found[rev.entry_id] = identity.aware(rev.revised_at)
+    return found
+
+
+def as_doses(db, journal_id, rows) -> list[rules.Dose]:
+    imported, linked = from_notes(db, journal_id, rows), link_times(db, journal_id, rows)
+    return [
+        dose_of(head, rev, linked.get(head.entry_id), head.entry_id in imported)
+        for head, rev in rows
+    ]
 
 
 def recent_doses(db, journal_id, now, today):
@@ -166,8 +192,7 @@ def overview(db, token, csrf, body: t.JournalOnly):
     today = now.astimezone(zone).date()
     plans = load_plans(db, body.journal_id)
     rows = recent_doses(db, body.journal_id, now, today)
-    imported = from_notes(db, body.journal_id, rows.values())
-    doses = [dose_of(head, rev, imported) for head, rev in rows.values()]
+    doses = as_doses(db, body.journal_id, rows.values())
     slots = day_slots(plans, today, zone)
     unclear = rules.link_doses(slots, doses, zone)
     vaccines = planned_vaccines(db, body.journal_id, zone, today)
@@ -398,8 +423,7 @@ def mark(db, token, csrf, body: t.ReminderMarkRequest):
             return identity.Result(404, {"detail": "Not found"})
         slots = day_slots(plans, today, zone)
         rows = recent_doses(db, body.journal_id, now, today)
-        imported = from_notes(db, body.journal_id, rows.values())
-        rules.link_doses(slots, [dose_of(h, r, imported) for h, r in rows.values()], zone)
+        rules.link_doses(slots, as_doses(db, body.journal_id, rows.values()), zone)
         slot = next(
             (
                 s
