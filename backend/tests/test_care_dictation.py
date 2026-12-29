@@ -79,6 +79,13 @@ def test_a_time_of_day_never_becomes_a_length_and_what_is_unclear_is_asked(text)
     assert p["status"] == "needs_decision" and "duration_min" not in p["values"]
 
 
+def test_a_second_time_in_a_sentence_is_not_a_length():
+    p = one("s'est réveillé à 2h et rendormi à 2h40")
+    assert p["status"] == "needs_decision" and "duration_min" not in p["values"]
+    both = run("woke at 2h, asleep again at 2h40")
+    assert all("duration_min" not in p["values"] for p in both)
+
+
 @pytest.mark.parametrize("text, minutes", [("slept 2h30", 150), ("slept 11h", 660)])
 def test_a_plain_length_is_still_read(text, minutes):
     assert one(text)["values"] == {"duration_min": minutes}
