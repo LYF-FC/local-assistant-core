@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Iterator
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -33,12 +34,39 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+def origin_of(request: Request) -> str | None:
+    """The configured origin this request was sent to, by exact host and port."""
+    for origin in (settings.auth_origin, settings.external_origin):
+        if origin and request.url.netloc == urlsplit(origin).netloc:
+            return origin
+    return None
+
+
+def is_external(request: Request) -> bool:
+    return bool(settings.external_origin) and origin_of(request) == settings.external_origin
+
+
+def visitor(request: Request) -> str:
+    return identity.source_group(request.client.host) if request.client else "unknown"
+
+
+def visitor_is_known(request: Request) -> bool:
+    try:
+        return ipaddress.ip_address(request.client.host if request.client else "") is not None
+    except ValueError:
+        return False
+
+
 def request_guard(db: Session, request: Request, unsafe: bool) -> identity.Result | None:
     if request.url.scheme != "https":
         return identity.denied(db, 400, "auth.tls_required")
-    if request.url.netloc != urlsplit(settings.auth_origin).netloc:
+    origin = origin_of(request)
+    if origin is None:
         return identity.denied(db, 403, "auth.host_denied")
-    if unsafe and request.headers.get("origin") != settings.auth_origin:
+    if origin == settings.external_origin and not visitor_is_known(request):
+        # Spec 127: the reverse proxy must say who is calling, or the limits would count strangers as one.
+        return identity.denied(db, 403, "auth.host_denied")
+    if unsafe and request.headers.get("origin") != origin:
         return identity.denied(db, 403, "auth.origin_denied")
     return None
 
@@ -65,19 +93,19 @@ def approved_browser(db: Session, request: Request) -> str | None:
 
 @router.post("/login")
 def login(body: LoginRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
-    outcome = run(
-        db,
-        request,
-        lambda: identity.login(
+    def operation():
+        if is_external(request):  # spec 127: no password is ever looked at from outside
+            return identity.denied(db, 403, "auth.origin_denied")
+        return identity.login(
             db,
             body.slug,
             body.password.get_secret_value(),
-            request.client.host if request.client else "unknown",
+            visitor(request),
             request.cookies.get(identity.COOKIE),
             approved_browser(db, request),
-        ),
-        unsafe=True,
-    )
+        )
+
+    outcome = run(db, request, operation, unsafe=True)
     response = JSONResponse(outcome.payload, status_code=outcome.status)
     if outcome.token:
         response.set_cookie(

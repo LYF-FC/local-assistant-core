@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import identity, oidc, oidc_pairing
-from app.auth_routes import get_db, request_guard
+from app.auth_routes import get_db, is_external, request_guard, visitor
 from app.config import settings
 from app.oidc_pairing import BROWSER_COOKIE, TRANSACTION_COOKIE
 
@@ -86,10 +86,6 @@ def transact(db: Session, operation: Callable[[], object]) -> object:
         raise Unavailable from None
 
 
-def source_of(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
-
-
 def limit_key(db: Session, request: Request) -> str:
     """An approved browser is counted on its own key; everyone else shares the key of their source address.
 
@@ -100,7 +96,7 @@ def limit_key(db: Session, request: Request) -> str:
     browser = oidc_pairing.browser_for_cookie(db, request.cookies.get(BROWSER_COOKIE))
     if oidc_pairing.browser_is_approved(browser, identity.now_utc()):
         return f"browser:{browser.id}"
-    return source_of(request)
+    return visitor(request)
 
 
 def guarded(
@@ -112,6 +108,9 @@ def guarded(
         rejection = request_guard(db, request, unsafe)
         if rejection is not None:
             return denied_page(rejection.status)
+        if settings.external_origin and not is_external(request):
+            # Spec 127: provider sign-in returns to the external address, so it can only start there.
+            return denied_page(identity.denied(db, 403, "auth.host_denied").status)
         if not identity.attempt(db, f"{name}:{limit_key(db, request)}", limit, identity.now_utc()):
             identity.audit(db, "oidc.rate_limited", "denied")
             return denied_page(429)
@@ -160,7 +159,8 @@ def discover_or_none() -> tuple[oidc.Provider | None, str | None]:
 
 @router.get("/status")
 def status(request: Request, db: Annotated[Session, Depends(get_db)]):
-    """What the sign-in page needs: that the feature is on, and this browser's own approval state."""
+    """What the sign-in page needs: that the feature is on, this browser's own approval state, and whether the
+    password form is useless here (spec 127: the external address takes no password)."""
     try:
         refusal = guarded(db, request, unsafe=False, name="oidc-status")
         if refusal is not None:
@@ -174,7 +174,8 @@ def status(request: Request, db: Annotated[Session, Depends(get_db)]):
             state = "unknown"
         if browser and oidc_pairing.browser_status(browser, now) == "expired":
             state = "unknown"  # it must be approved again, so the page offers a new request
-        return JSONResponse({"enabled": True, "browser": state})
+        body = {"enabled": True, "browser": state}
+        return JSONResponse({**body, "local_sign_in": False} if is_external(request) else body)
     except Unavailable:
         return unavailable_page()
 
