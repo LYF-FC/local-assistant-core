@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadFoods, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import type { ConfirmItem, Decision, Entry, EntryType, Food, Foods, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
+import CareDaySummary from "./CareDaySummary";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
 
@@ -254,6 +255,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
       {cut.length > 0 && <p role="note" className="error">Some entries are not shown: {cut.map(k => lists[k]).join(", ")} can hold at most 200 entries each, shown from the earliest of the day.</p>}
       <div className="care-days"><button type="button" disabled={!timeline} onClick={() => timeline && setDay(shiftDay(timeline.day, -1))}>Previous day</button><button type="button" disabled={!timeline || timeline.day === timeline.today} onClick={() => setDay(null)}>Today</button><button type="button" disabled={!timeline || timeline.day >= timeline.today} onClick={() => timeline && setDay(shiftDay(timeline.day, 1))}>Next day</button></div>
+      {timeline && <CareDaySummary timeline={timeline} />}
       {timeline && <><ul className="memory-list">{entriesToday.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>
         {timeline.date_only.length > 0 && <><h4>Date only</h4><ul className="memory-list">{timeline.date_only.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}
         {timeline.uncertain.length > 0 && <><h4>Time unknown</h4><ul className="memory-list">{timeline.uncertain.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}

@@ -405,5 +405,9 @@ test("the food history follows what was saved and corrected, on a phone screen (
   await entry.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(foods).toContainText("baked apple");
   await expect(foods).not.toContainText("mashed pear");
+  // Spec 135: the day summary counts this meal and fits the phone.
+  const summary = page.getByRole("region", { name: "Day summary", exact: true });
+  await expect(summary).toContainText("Feeding");
+  await expect(summary.getByRole("img", { name: /^feeding at \d\d:\d\d/ })).toBeVisible();
   expect(await fitsTheScreen(page)).toBe(true);
 });

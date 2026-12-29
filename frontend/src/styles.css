@@ -469,3 +469,10 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .care-entry { display: block; width: 100%; text-align: left; }
 .care-days { display: flex; flex-wrap: wrap; gap: .25rem; }
 .care-left { opacity: .65; }
+.care-summary { max-width: 32rem; }
+.care-summary ul { list-style: none; margin: 0; padding: 0; }
+.care-summary li p { margin: 0; }
+.care-summary svg { display: block; width: 100%; height: auto; }
+.care-summary line { stroke: #aaa497; stroke-width: 1; }
+.care-summary circle { fill: #23231f; stroke: #f4f1ea; stroke-width: 1.5; }
+.care-hours { display: flex; justify-content: space-between; margin: 0; }
