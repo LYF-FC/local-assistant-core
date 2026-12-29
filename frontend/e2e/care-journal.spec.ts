@@ -384,3 +384,26 @@ test("a parent downloads one deterministic export that holds no unsaved text, an
     }
   }
 });
+
+test("the food history follows what was saved and corrected, on a phone screen (spec 134)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  await review(page, "ate mashed pear and rolled oats");
+  // The other parent may have saved a feeding minutes ago in an earlier test; this one is another meal.
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.count()) await different.click();
+  await save(page, "Save confirmed entries (1)");
+  const foods = journal(page).getByRole("region", { name: "Foods", exact: true });
+  await foods.getByRole("button", { name: "Show foods", exact: true }).click();
+  await expect(foods).toContainText("mashed pear");
+  await expect(foods).toContainText("eaten once");
+  // A wrong name is corrected on the entry, and the open history follows.
+  await timeline(page).getByRole("button", { name: /mashed pear/ }).click();
+  const entry = page.getByRole("article", { name: "Selected entry", exact: true });
+  await entry.getByLabel("foods, separated by commas", { exact: true }).fill("baked apple, rolled oats");
+  await entry.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(foods).toContainText("baked apple");
+  await expect(foods).not.toContainText("mashed pear");
+  expect(await fitsTheScreen(page)).toBe(true);
+});

@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select, text
 
-from app import care_proposals, identity
+from app import care_foods, care_proposals, identity
 from app import care_types as t
 from app.models import (
     AuthSession,
@@ -31,6 +31,7 @@ from app.models import (
 
 SCOPE = "parents_child"
 LIST_LIMIT = 200
+FOOD_LIMIT = 5000
 VOID = "typed_void"
 
 
@@ -512,6 +513,53 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
                 "uncertain": cut_unknown,
                 "voided": cut_gone,
             },
+        },
+    )
+
+
+def foods(db, token, csrf, body: t.JournalOnly):
+    """Spec 134: which foods were eaten and when, from live entries only. Nothing is stored or recommended."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+
+    def rows(kind):
+        """The newest entries of a type up to the limit, oldest first, and whether older ones were left out."""
+        found = db.execute(
+            pairs(body.journal_id)
+            .where(CareEntry.entry_type == kind)
+            .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id.desc())
+            .limit(FOOD_LIMIT + 1)
+        ).all()
+        dated = [
+            (
+                identity.aware(rev.occurred_at).astimezone(zone).date()
+                if rev.occurred_at
+                else rev.occurred_on,
+                rev.snapshot.get("values", {}),
+            )
+            for _, rev in reversed(found[:FOOD_LIMIT])
+        ]
+        return dated, len(found) > FOOD_LIMIT
+
+    meals, cut_meals = rows("feeding")
+    symptoms, cut_symptoms = rows("symptom")
+    result = care_foods.history(
+        ((day, values["foods"]) for day, values in meals if values.get("foods")),
+        {day for day, _ in symptoms if day},
+    )
+    session.last_seen_at = now
+    audit(db, user, "care.foods_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": now.astimezone(zone).date().isoformat(),
+            **result,
+            "truncated": cut_meals or cut_symptoms,
         },
     )
 
