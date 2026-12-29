@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, importMessage, listJournals, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
+import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -27,6 +27,30 @@ it("lists journals and validates them", async () => {
   expect(await listJournals("c")).toEqual([{ id: J, timezone: "UTC" }]);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ journals: [{ id: "x", timezone: "UTC" }] })));
   await expect(listJournals("c")).rejects.toThrow("Invalid journal");
+});
+const exported = { format: "butler-care-journal-export", version: 1, journal: { id: J, timezone: "UTC" }, entries: [], receipts: [] };
+it("downloads the exact bytes of the export with a POST, the CSRF token and a name built from the journal id", async () => {
+  const body = JSON.stringify(exported) + "\n";
+  const fetch = vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: { "Content-Disposition": 'attachment; filename="../../evil.json"' } }));
+  vi.stubGlobal("fetch", fetch);
+  const file = await exportJournal(J, "synthetic-csrf");
+  expect(fetch).toHaveBeenCalledWith("/api/v1/care/export", expect.objectContaining({ method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json", "X-CSRF-Token": "synthetic-csrf" } }));
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J });
+  expect(file.filename).toBe(`butler-care-journal-${J}.json`);
+  expect(await file.blob.text()).toBe(body);
+});
+it("refuses an export that is denied, for another journal or not the expected format", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Access denied" }, 403)));
+  const denied = await exportJournal(J, "c").catch(e => e);
+  expect(denied).toBeInstanceOf(CareError);
+  expect(denied.status).toBe(403);
+  expect(denied.message).not.toContain("Access denied");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ ...exported, journal: { id: E, timezone: "UTC" } })));
+  await expect(exportJournal(J, "c")).rejects.toThrow("Invalid journal response");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ ...exported, format: "other" })));
+  await expect(exportJournal(J, "c")).rejects.toThrow("Invalid journal response");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not json", { status: 200 })));
+  await expect(exportJournal(J, "c")).rejects.toThrow("Invalid journal response");
 });
 it.each([401, 403, 404, 409, 422, 503])("turns a %s into a sanitized CareError", async status => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Synthetic private upstream" }, status)));

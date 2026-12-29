@@ -1,0 +1,11 @@
+# Plan: spec 136 code-only handoff
+
+1. Pin identities: importer commit `28a35b7`, its parents, `origin/main` `ffed623` (R1).
+2. Compare the importer-only diff `ba3f598..28a35b7` with `ba3f598..origin/main`; the file lists and `git merge-tree` give the overlap.
+3. Merge `origin/main` into `work/gamma-private-import/a3-code-only-handoff` with `--no-ff`. Resolve each conflict by keeping both sides' lines; touch no importer logic (R2).
+4. Read the merged files where both sides edited without a textual conflict (`care_journal.py`, `care_routes.py` helpers, `test-containers.sh`) for meaning clashes; check that the export does not read snapshot provenance.
+5. Run `make check` (backend ruff and non-integration pytest, frontend `npm test` and build, policy scripts).
+6. Write the findings for A1 (migration/grants, recovery, erase) in spec.md; write convergence.md with what ran at which level and what did not.
+
+Rollback: discard the branch; the importer branch and main are unchanged.
+Data: synthetic only. No migration, grant, dependency or network use.

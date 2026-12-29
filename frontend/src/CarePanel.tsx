@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import CareImport from "./CareImport";
 import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
 import { answerWhen, chooseType as typeChoice, editWhen, ready, toItem } from "./care-review";
@@ -133,6 +133,18 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       }
     } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
   }
+  async function download() {
+    if (busy || !journalId) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const file = await exportJournal(journalId, csrf);
+      if (!live.current) return;
+      const url = URL.createObjectURL(file.blob), link = document.createElement("a");
+      link.href = url; link.download = file.filename; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage("Journal file downloaded. It holds every saved entry and its history, and no unsaved text. Keep it private.");
+    } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+  }
   async function open(entry: Entry) {
     setSelected(entry); setHistory(null); setMessage("");
   }
@@ -211,6 +223,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
     <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}</h3>
       {cut.length > 0 && <p role="note" className="error">Some entries are not shown: {cut.map(k => lists[k]).join(", ")} can hold at most 200 entries each, shown from the earliest of the day.</p>}

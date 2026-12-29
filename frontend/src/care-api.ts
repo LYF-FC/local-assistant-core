@@ -149,6 +149,17 @@ async function request(path: string, body: object, csrf: string, signal?: AbortS
   try { json = await response.json(); } catch { json = null; }
   return { status: response.status, json };
 }
+/** One parent-only download of the whole journal. The file is kept as the exact bytes the server sent; only its
+ * format and journal are checked, and the name is built here from the validated journal id. */
+export async function exportJournal(journal: string, csrf: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch("/api/v1/care/export", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ journal_id: journal }) });
+  if (response.status !== 200) throw new CareError(response.status);
+  const bytes = await response.arrayBuffer();
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { invalid(); }
+  if (!object(parsed) || parsed.format !== "butler-care-journal-export" || parsed.version !== 1 || !object(parsed.journal) || parsed.journal.id !== journal || !Array.isArray(parsed.entries) || !Array.isArray(parsed.receipts)) invalid();
+  return { blob: new Blob([bytes], { type: "application/json" }), filename: `butler-care-journal-${journal}.json` };
+}
 export async function listJournals(csrf: string, signal?: AbortSignal): Promise<Journal[]> {
   const { status, json } = await request("/journals", {}, csrf, signal);
   if (status !== 200) throw new CareError(status, json);

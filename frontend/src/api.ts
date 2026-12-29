@@ -2,7 +2,7 @@ export type Health = { status: "ok" | "unavailable" };
 export type User = { id: string; display_name: string; scopes: string[] };
 export type Session = { user: User; csrfToken: string };
 export class AuthError extends Error {
-  constructor(public status: number) { super(status === 401 ? "Sign-in required" : status === 429 ? "Too many attempts. Try again later." : "Unable to complete sign-in request"); }
+  constructor(public status: number, wait = 0) { super(status === 401 ? "Sign-in required" : status === 429 ? (wait > 0 && wait <= 60 ? `Too many wrong attempts. Try again in ${wait} seconds.` : "Too many attempts. Try again later.") : "Unable to complete sign-in request"); }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -22,7 +22,7 @@ async function auth(path: string, body?: object, signal?: AbortSignal, csrfToken
     headers: body ? { "Content-Type": "application/json", ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}) } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!response.ok) throw new AuthError(response.status);
+  if (!response.ok) throw new AuthError(response.status, Number(response.headers?.get("Retry-After")) || 0);
   return response.json();
 }
 export async function resumeSession(signal?: AbortSignal): Promise<Session> {

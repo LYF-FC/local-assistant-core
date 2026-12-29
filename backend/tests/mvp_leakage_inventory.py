@@ -581,6 +581,16 @@ group(
                 "test_care_import.py::test_revocation_denies_an_existing_session_before_and_after_a_preview",
             ),
         ),
+        (
+            "POST",
+            "/export",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_export.py::test_export_refuses_everyone_who_is_not_an_active_parent_member",
+                "test_care_export.py::test_a_revoked_parent_is_refused_the_export_with_a_live_session",
+            ),
+        ),
     ],
 )
 group(

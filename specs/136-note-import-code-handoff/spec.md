@@ -1,0 +1,68 @@
+# Spec 136: code-only handoff of the childcare note importer
+
+Slice brief: kanban task t_58011bb2 (A3, "prepare the existing Spec 136 importer for code-only handoff"). The brief comes from the slice planner and was released by standing delegation. It is not an owner decision. The importer itself is specified in [Spec 121, note import](../121-childcare-journal-foundation/spec.md); this folder describes only the reconciliation work.
+
+## What this slice is
+
+The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-note-import`) was built on main `ba3f598`. Main has moved to `ffed623` (48 commits). This slice produces a clean local review candidate: current main merged into the importer, conflicts resolved, the existing `.docx` flow unchanged, and a written account of what the importer touches that A1 must decide on. It adds no feature.
+
+## Pinned identities
+
+| Item | Value |
+|---|---|
+| Importer commit (second-parent line) | `28a35b73a6d36ddb766cfee5096a520804666298` (parents `1ae6388` importer branch, `ba3f598` main) |
+| Importer-only diff | `git diff ba3f598 28a35b7`: 30 files, +3117 / -49 |
+| Target base | `origin/main` = `ffed623233f73c98facfb7d8e83e618968bde956` (fetched 29 December 2026) |
+| Worktree base (task brief) | `8f0cc43` |
+
+## Requirements
+
+- R1. Current main is merged into the importer without dropping behaviour from either side: the importer routes, the main parent-only export route, the OIDC migration `0058` and the login limits.
+- R2. The existing `.docx` flow (`care_docx.py`, `care_note.py`, `care_import.py`, `CareImport.tsx`, the two routes) is unchanged by the reconciliation. Conflict resolution may only combine lines, plus the one export line named in the findings.
+- R3. No migration, grant, table, column or dependency is added. The importer needs none.
+- R4. The leakage inventory credits for the import and export routes, and both browser phases stay switched on in `scripts/test-containers.sh`.
+- R5. The JSON adapter is not added here. It belongs to Claude chat after A1 makes an audited synthetic base available.
+- R6. Only synthetic data is used. No private note or artifact was read.
+
+## Clarifications
+
+- C1. "Second parent" is read as `ba3f598` (main at the time of the merge): the importer-only diff is `ba3f598..28a35b7`.
+- C2. The brief names the receipts of A4 `t_1d9b8a2b` and A5 `t_089920ad`. Their workspaces were not found in `~/.hermes/kanban/workspaces`, so this slice could not reuse them and re-did no review or PostgreSQL work. What the repository itself records about A4/A5 (Spec 121 convergence, "Focused exact-head validation needed") is quoted instead.
+- C3. The base in the brief (`8f0cc43`) is not an ancestor of the worktree head `28a35b7`; the worktree was created at the importer commit by A1 (task comment). This slice merges main into that head.
+
+## Findings for A1
+
+### Migration and grants
+
+- The importer adds no revision. Alembic head on main is `0058_oidc_pairing` (after the owner-approved `0057_care_journal`). The importer's tables are the five reviewed ones; its runtime grants are those already in `runtime_role.py` (SELECT/INSERT on entries, revisions and receipts; UPDATE only on `care_entries.current_revision`).
+- The storage proposal [import-storage-proposal.md](../121-childcare-journal-foundation/import-storage-proposal.md) says its migration would follow `0057`. That is now stale: a revision would have to follow `0058`. It remains a proposal. **It awaits owner approval** (migration, new table, one SELECT/INSERT grant, CHECK change), then independent review.
+
+### Recovery
+
+- Imported entries are ordinary rows of the five care tables, so a database restore carries them. This slice ran no restore rehearsal for imported rows (Spec 121 convergence: "Restore rehearsal for imported entries" not run).
+- No copy of the uploaded file is kept, so there is nothing else to restore and nothing to recover the original from.
+- Main's parent-only export (`care_journal.export_journal`) has a test that the export equals what a parent can read in the history. The importer adds public provenance (kind, paragraph, reading; never the line key) to the history revision, so the merged tree failed that test until the same field was added to the export revision. This slice adds that one line (`care_journal.py`). It adds a key to export format version 1; whether that needs a version change, and whether the field should be there at all, is open (Q19). No test creates an imported entry and then exports it; that case is untested.
+
+### Erase
+
+- Revisions and receipts are append-only for the runtime role (no UPDATE or DELETE; the database refuses). An imported entry therefore cannot be erased or forgotten by the application; a void keeps the withdrawn values. Spec 121 Q5 (retention, export, forgetting) is unanswered. Importing real notes before Q5 is decided would make the data impossible to remove through the application.
+
+### Overlap with current childcare changes on main
+
+Textual conflicts (six files, resolved by keeping both sides): `care_routes.py` (import routes and the export route), `mvp_leakage_inventory.py` (route credits), `CarePanel.tsx` and `care-api.test.ts` (import lists), `scripts/care-browser-fixtures.py` (audit marker list and the two audit assertions), and the Spec 121 `convergence.md` (two sections). Files edited by both sides and merged without conflict: `care_journal.py`, `care-api.ts`, `styles.css`, `scripts/test-containers.sh`. Semantic clash found by a test, not by a textual conflict: the export (see Recovery). Only one added line outside conflict resolution.
+
+## Open questions (none answered by the owner)
+
+The owner has not answered any of these. Numbers follow Spec 121; note that Spec 121 uses Q9 twice (void rules, and source preservation).
+
+- Q5 retention, export and forgetting; Q9 (void rules) and Q9 (source preservation and storage); Q10 latest entry after an import; Q11 duplicate window; Q12 real note shape; Q13 parent-only lines; Q14 caps and chunking; Q15 food history; Q16 request size; Q17 voided imported line; Q18 meaning of "accepted/rejected preview receipts".
+- Q19 (new). Should the journal export include the import provenance of an entry?
+- Q20 (new). The JSON adapter: its input format and review are Claude chat's, after A1 provides the audited synthetic base.
+
+## Data leaving the private environment
+
+None. Nothing is sent anywhere; no AI call; synthetic fixtures only.
+
+## Not in this slice
+
+The JSON adapter, any migration or grant, real data, an import run, a push, hosted CI, deployment, status records (updated in the A6 step).

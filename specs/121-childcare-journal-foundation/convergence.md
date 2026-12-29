@@ -399,3 +399,7 @@ Starting head `1ae6388`; main `ba3f598` (PR #168) merged into the import branch.
 ### Open
 - Q9–Q16 as before; new Q17 (voided imported line) and Q18 ("accepted/rejected preview receipts" has no counterpart in the code; no receipt type was added).
 - Migration 0057 (including void) and grants await owner approval; records are updated in the A6 step.
+
+## Correction of 28 December 2026: migration 0057 approval
+
+The statements above that migration 0057 and its grants "still await owner approval" were true when written and are left as they are. They are superseded: the owner approved migration `0057_care_journal` on 25 December 2026 ("Yes, I approve migration 0057") for the head reviewed at `d729bb4`, for merging into main with PR #168. The text on main (`e5e3113`) is identical to `d729bb4`. The approval does not cover switching the journal on for the family, real family data, migration `r122` of PR #169 or any later change to 0057. See [DECISIONS.md](../../DECISIONS.md#spec-121-migration-0057-approved-for-merge--25-december-2026).

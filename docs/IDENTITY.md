@@ -27,13 +27,13 @@ docker compose --env-file .env -f infra/core/compose.yml run --rm migrate python
 
 Run this from the trusted host against its development stack, with Compose’s interactive terminal enabled. It uses the privileged migration container’s private DB connection; do not publish PostgreSQL to provision users. A standalone `uv run python -m app.manage` is suitable only for an explicitly configured isolated test/development database.
 
-Other actions: set-password, disable-user, enable-user, grant-scope and revoke-scope; each requires --slug, and scope changes require exactly one --scope. None is exposed as a web API. Administration records the trusted-host-operator identity and target/changes without secret values. No actual user/account commands are run by CI or setup automatically.
+Other actions: set-password, disable-user, enable-user, grant-scope, revoke-scope and unlock (clears an account's failed sign-ins); each requires --slug, and scope changes require exactly one --scope. None is exposed as a web API. Administration records the trusted-host-operator identity and target/changes without secret values. No actual user/account commands are run by CI or setup automatically.
 
 ## Audit and attempt controls
 
 Identity reads/denials, session changes and administration are minimally audited. Session mutations and their audit entries share one transaction. The merged audit/approval increment adds DB guards and a restricted API role; see docs/APPROVALS.md. Production archival/host/retention assurance remains open.
 
-Budgets persist across process restarts: 30 attempts per observed source and 5 per account per 15-minute fixed window, consumed atomically before verification. Forwarded IP headers cannot select a different source. Password verification concurrency is bounded per process. Proxy-aware source policy, broader abuse controls, retention/cleanup and production resource tuning remain future gates.
+Budgets persist across process restarts and count failed password sign-ins only ([spec 126](../specs/126-login-limits/spec.md)). An account is never locked: four failures are free, then each further failure makes the next attempt wait 5, 10, 20, 40 and at most 60 seconds. A successful sign-in, or 15 minutes without a failure, clears it; attempts made during a wait are refused without being counted. All accounts together get 100 failures per address per 15 minutes. An approved browser (spec 122) has its own counters. Forwarded IP headers cannot select a different source. Password verification concurrency is bounded per process. Proxy-aware source policy, broader abuse controls, retention/cleanup and production resource tuning remain future gates.
 
 ## Reload bootstrap
 

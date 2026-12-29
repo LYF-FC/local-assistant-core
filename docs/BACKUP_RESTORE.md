@@ -101,3 +101,39 @@ Spec060 [installation configuration](INSTALLATION_SETUP.md) participates in full
 A logical restore of the whole database leaves the synthetic local-folder pilot closed for writing until an explicit
 new activation, and restored filing requests never write. Physical rollback of the database cannot be recognised:
 withdraw writes first. See [LOCAL_FOLDER_PILOT](LOCAL_FOLDER_PILOT.md).
+
+## Nightly backup script — spec 125 (WPC-1 to WPC-5; installing it is an owner step)
+
+`scripts/backup/nightly.sh` backs up a running Butler compose stack: containers found by compose label, the live migration revision compared with the deployed api image's own `alembic heads` (a mismatch fails loudly and is recorded), `pg_dump -Fc`, `pg_restore --list` before encryption, optional host files named in `BACKUP_FILE_PATHS`, age encryption to public recipients, a manifest with commit, revision, sizes and SHA-256, and a final atomic rename so the output folder never shows a partial backup. It then optionally copies the finished folder to `BACKUP_NAS_FOLDER` (empty by default; copy only, hashed after copying, never deletes there), writes one `recovery_observations` row (`succeeded`, or `failed` for a failed run once the database is known) through its own owner connection, and only after a fully successful run keeps the newest `BACKUP_KEEP_COPIES` (default 14) local copies, never removing the newest copy that verifies. `BACKUP_CADDY_CA_FILE` adds the public Caddy CA certificate to the encrypted archive (the CA's private key is not archived). `pg_restore --list` does not read every data block: only a restore proves a backup. No real key, family stack or off-site copy has been used or proven. See [spec 125](../specs/125-nightly-backup/spec.md).
+
+### Guide: key pair, install, first backup, one restore (owner steps)
+
+Nothing below has been run on the real Mac mini or with a real key; it was written and tested only against synthetic stacks (see the spec's convergence). Until step 5 succeeds, treat every backup as **unproven**, including the old ones from 20 and 21 December (the private key for that recipient is not held).
+
+1. **Make the key pair away from the Mini and the NAS.** On another computer: `age-keygen -o butler-backup-identity.txt`. It prints the public recipient (`age1...`). The file holds the **private** key. Make **two copies** in two different places that are not the Mini, not the NAS and not inside any backup folder (for example a password manager and an offline drive), and check that both copies open. Never paste the private key into a chat, a ticket or a terminal on the Mini. Put only the public line into a file on the Mini, for example `backup-recipient`.
+2. **Install the one job.** On the Mini, from a clean checkout of `main` at the merged commit (the installer copies the script as committed, so the checkout may change or disappear later):
+
+   ```sh
+   export BACKUP_OUTPUT_DIR=...            # folder for finished backups (required, absolute)
+   export BACKUP_AGE_RECIPIENT_FILE=...    # the file with the PUBLIC recipient (required, absolute)
+   # optional: BACKUP_COMPOSE_PROJECT, BACKUP_FILE_PATHS (one absolute path per line), BACKUP_NAS_FOLDER,
+   #           BACKUP_CADDY_CA_FILE, BACKUP_KEEP_COPIES, BACKUP_APP_REPO (git folder of the deployed app, for the manifest)
+   bash scripts/backup/install-launchd.sh --dry-run    # shows the commit, the copy and the plist; writes nothing
+   bash scripts/backup/install-launchd.sh              # installs
+   bash scripts/backup/install-launchd.sh --check      # commit, SHA-256 of the copy and exactly one loaded job
+   ```
+
+   The installer puts a copy of `nightly.sh` at the recorded commit under `~/.local/share/butler-backup/releases/<commit>/` and writes `~/Library/LaunchAgents/local.butler.family-alpha-backup.plist` (**the same label** and 02:15 slot as the existing job). It boots out whatever is loaded under that label, boots the new plist in, and fails unless exactly one job carries the label. The job no longer depends on any checkout. The previous plist is kept in `previous-plists/`. It refuses a recipient file that holds a private key and refuses to continue if another LaunchAgent file looks like a backup schedule. To update later, run it again from a newer commit (older copies stay for rollback). It does **not** touch the old `backup.sh`, any database or container, and it does not run a backup.
+   Which host files belong in `BACKUP_FILE_PATHS` (the old job archived its environment file, network file and filing folder) and the real NAS and CA-file paths are your decisions; the installer chooses none. Without `BACKUP_APP_REPO` the manifest records the application commit as `unknown`.
+3. **Run it once now** instead of waiting for 02:15: `launchctl kickstart gui/$(id -u)/local.butler.family-alpha-backup`. Output goes to `~/.local/share/butler-backup/logs/`. A finished folder `butler-backup-<UTC>` in the output folder (and on the NAS, if set) means the checks inside the job passed. A failure leaves a line in `<output>/.state/failures.jsonl` and, once the database is known, a `failed` row for the operations view.
+4. **Do not retire the old job yet.** Only after step 5 succeeds on a backup made by this job, move the old uncommitted `backup.sh` aside yourself. Never run both. Then run `bash scripts/backup/install-launchd.sh --check` again.
+5. **Prove one restore.** Bring one finished backup folder (best the **NAS copy**, so the NAS is proven too) to the machine that holds a copy of the private key, which has Docker and the `postgres:17` image. Then:
+
+   ```sh
+   bash scripts/backup/restore-drill.sh --backup /path/to/butler-backup-<UTC> --identity /path/to/butler-backup-identity.txt --report drill-report.json
+   ```
+
+   The drill re-hashes the files, decrypts the dump and the file archive into pipes (no plaintext on disk), starts a throwaway PostgreSQL container **with no network** and no mounts, restores the dump there, checks that the restored migration revision equals the manifest, takes per-table row counts and content hashes, and removes the container. It never touches the live stack unless you ask it to compare: set `DRILL_COMPARE_PROJECT` (compose project of the running stack) and, for a system that is in use, `DRILL_COMPARE_TABLES` (comma-separated `schema.table` names that are stable) because a live database keeps changing. The report records the time of each step, so the total is a measured restore time for this data on this machine, not a promise. Exit 0 means this one backup restored; exit 3 the files or the key do not verify, 4 the restore failed, 5 the data differs.
+   Real data lands decrypted inside that throwaway container on that machine for the length of the run, and the report holds no row content. Do the drill only on a machine and account where family data may be.
+
+**What the drill does not do.** It does not run the [session quarantine](RESTORED_SESSION_QUARANTINE.md) (the report says `quarantine: not_done` and counts the unrevoked sessions in the restore): a drill database is thrown away, but a real recovery must quarantine before any consumer starts. It does not restore owners or grants and creates only empty, login-less stand-in roles named `butler` and `butler_runtime` in the throwaway server (set `DRILL_ROLES` if your database uses other role names), does not restore archived files to disk, does not start the application against the restore, and does not prove the document-archive volume or the Caddy CA private key (neither is in the backup). One restore of one backup does not prove tomorrow's backup: repeat after any change of key, script or settings.
