@@ -34,13 +34,14 @@ class Food:
 
 
 def history(servings: Iterable[tuple[date | None, list[str]]], symptoms: set[date]) -> dict:
-    """``servings`` holds one item per meal, oldest first: its local day (or None) and its foods.
+    """``servings`` holds one item per meal: its local day (or None) and its foods.
 
     A symptom written on the day of a food's latest serving, or the day after, sets the food apart. It is a match of
     dates only. Offering the food again on a later day without one ends it.
     """
     foods: dict[str, Food] = {}
-    for day, names in servings:
+    # Meals saved together share a confirmation time, so the shown name follows the meal's own day, not the arrival.
+    for day, names in sorted(servings, key=lambda s: (s[0] is None, s[0] or date.min)):
         for key, name in {food_identity(n): n for n in names}.items():
             food = foods.setdefault(key, Food(name))
             food.name = name
