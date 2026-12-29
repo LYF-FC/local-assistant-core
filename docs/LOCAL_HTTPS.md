@@ -6,7 +6,7 @@ Spec 006 adds loopback https://localhost:8443, sign-in/current access, reload bo
 
 Caddy issues a localhost certificate from its private-volume local CA and listens on container port 8443; Compose publishes only 127.0.0.1. HTTP probes remain on 8080, but HTTP shows no credential form and authentication rejects HTTP even with forged headers. Caddy overwrites forwarded scheme/source and removes Forwarded. Uvicorn trusts only Caddy's fixed 172.29.243.2 address on the internal 172.29.243.0/28 app network, outside its dynamic 172.29.243.8/29 allocation range so startup order cannot assign the proxy address to another service. API/PostgreSQL ports are not published. Do not widen that allowlist or use '*'. A VPN/Docker subnet overlap requires a reviewed address change in both Compose and the server command.
 
-The exact BUTLER_AUTH_ORIGIN must match the external HTTPS host/port. Default: https://localhost:8443. If changing BUTLER_HTTPS_PORT, update the Origin too. Do not use a LAN name/IP, change binds or add another proxy as part of this local POC. Production/private-remote access has separate gates.
+The exact BUTLER_AUTH_ORIGIN must match the external HTTPS host/port. Default: https://localhost:8443. If changing BUTLER_HTTPS_PORT, update the Origin too. Do not use a LAN name/IP, change binds or add another proxy here. Access from outside is a separate opt-in file with its own port and checks: see [EXTERNAL_ACCESS.md](EXTERNAL_ACCESS.md).
 
 ## M2 setup and CA lifecycle
 

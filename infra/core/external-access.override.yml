@@ -1,0 +1,49 @@
+# Spec 127: access from outside through the household reverse proxy. Add to the base file:
+#   docker compose --env-file .env -f infra/core/compose.yml -f infra/core/external-access.override.yml up -d
+# It opens one port, on one named address of the home network, that refuses everything not sent by the reverse proxy.
+# The loopback ports are unchanged. The API gains a path to the sign-in service only, through a relay.
+# Settings and steps: docs/EXTERNAL_ACCESS.md. Check the settings first: python3 scripts/external-access-config.py .env
+services:
+  api:
+    environment:
+      BUTLER_EXTERNAL_ORIGIN: "https://${BUTLER_EXTERNAL_HOST:?the public host name of Butler}"
+    networks:
+      - provider_link
+  caddy:
+    environment:
+      BUTLER_EXTERNAL_HOST: "${BUTLER_EXTERNAL_HOST:?the public host name of Butler}"
+      BUTLER_PROXY_SECRET: "${BUTLER_PROXY_SECRET:?the secret the reverse proxy adds}"
+    ports:
+      - "${BUTLER_LAN_ADDRESS:?the address of this computer on the home network}:${BUTLER_LAN_PORT:-9443}:9443"
+    volumes:
+      - ./external-access.caddy:/etc/caddy/external/site.caddy:ro
+  provider_relay:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: [python, -m, app.provider_relay]
+    environment:
+      BUTLER_OIDC_ISSUER: "${BUTLER_OIDC_ISSUER:?the issuer of the sign-in service}"
+      BUTLER_PROVIDER_HOST: "${BUTLER_PROVIDER_HOST:?the host name in the issuer}"
+      BUTLER_PROVIDER_ADDRESS: "${BUTLER_PROVIDER_ADDRESS:?the home network address and port of the sign-in service}"
+    networks:
+      provider_link:
+        aliases:
+          - "${BUTLER_PROVIDER_HOST:?the host name in the issuer}"
+      provider_host: {}
+    # The relay listens on the provider's own port, which can be 443, without any capability.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 128m
+networks:
+  provider_link:
+    internal: true
+  provider_host:
+    internal: false

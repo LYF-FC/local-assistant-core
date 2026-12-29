@@ -148,6 +148,34 @@ def answers_errors(answers):
     return profile_errors("local answers", ANSWERS_PROFILE, answers)
 
 
+# Spec 127: one file may open one port beyond loopback, on a named address, and one relay may reach the provider.
+EXTERNAL_FILE = "external-access.override.yml"
+EXTERNAL_PORT = "${BUTLER_LAN_ADDRESS:?the address of this computer on the home network}:${BUTLER_LAN_PORT:-9443}:9443"
+PROVIDER_NETWORKS = {"provider_link", "provider_host"}
+
+
+def external_errors(name, document):
+    errors = []
+    services = document.get("services") or {}
+    for service, config in services.items():
+        for port in (config or {}).get("ports") or []:
+            reviewed = name == EXTERNAL_FILE and service == "caddy" and port == EXTERNAL_PORT
+            if not reviewed and not str(port).startswith("127.0.0.1:"):
+                errors.append(f"{name}: {service} publishes a port beyond loopback")
+        joined = PROVIDER_NETWORKS & set((config or {}).get("networks") or [])
+        if joined and name not in (EXTERNAL_FILE, "external-access-synthetic.override.yml"):
+            errors.append(f"{name}: {service} must not join a provider network")
+        if "provider_host" in joined and service not in ("provider_relay", "fake_idp"):
+            errors.append(f"{name}: only the provider relay may join provider_host")
+    if name == EXTERNAL_FILE:
+        relay = services.get("provider_relay") or {}
+        if not relay.get("read_only") or relay.get("cap_drop") != ["ALL"] or "ports" in relay:
+            errors.append(f"{name}: the provider relay must stay confined and publish nothing")
+        if (document.get("networks") or {}).get("provider_link") != {"internal": True}:
+            errors.append(f"{name}: provider_link must be internal")
+    return errors
+
+
 def scan_errors(name, document):
     """Rules for every Compose file: only a reviewed profile file may touch its relay or model networks."""
     errors = []
@@ -304,7 +332,9 @@ def check(root: Path = ROOT) -> list[str]:
     for path in sorted((root / "infra/core").glob("*.y*ml")):
         strict = path.name in ("compose.yml", *PROFILES)
         loader = load_rules if strict else load_compose
-        errors.extend(scan_errors(path.name, loader(path.read_text())))
+        document = loader(path.read_text())
+        errors.extend(scan_errors(path.name, document))
+        errors.extend(external_errors(path.name, document))
     # Scan only source-controlled candidates; runtime environments are intentionally excluded.
     import subprocess
     paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=root, text=True).splitlines()
