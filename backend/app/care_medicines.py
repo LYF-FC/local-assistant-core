@@ -1,0 +1,262 @@
+"""Spec 140: medicine and vitamin plans, the shared reminders of a day and the next possible time.
+
+Pure: no database, clock or stored state. Everything shown is worked out from what the parents wrote, so a corrected
+or voided dose changes it at once. Nothing here proposes a medicine, an amount or an interval, or says that a dose is
+allowed: it repeats what a parent entered.
+"""
+
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from app.care_types import medicine_identity
+
+DAY = "day"
+EXTRA = "extra"
+VACCINE_LEAD_DAYS = 14
+# An entry without a link clears a reminder by itself only this close to exactly one of them.
+NEAR = timedelta(minutes=90)
+PREVIEW = 6
+
+
+@dataclass(frozen=True)
+class Version:
+    """One version of a plan. ``content`` is ``care_types.PlanContent`` in its canonical form."""
+
+    revision: int
+    active: bool
+    content: dict
+    parent_id: object
+    written_at: datetime
+
+
+@dataclass
+class Plan:
+    plan_id: str
+    versions: list[Version]
+
+    @property
+    def now(self) -> Version:
+        return self.versions[-1]
+
+    @property
+    def identity(self) -> str | None:
+        return medicine_identity(self.now.content["name"])
+
+    def before(self, instant: datetime) -> Version | None:
+        """The version in force at ``instant``: a change made today does not rewrite yesterday."""
+        found = [v for v in self.versions if v.written_at <= instant]
+        return found[-1] if found else None
+
+    def checked(self) -> Version | None:
+        """The version in which a parent entered the instruction as it is now. A new schedule is no new check."""
+        instruction = self.now.content.get("instruction")
+        if instruction is None:
+            return None
+        found = self.now
+        for version in reversed(self.versions):
+            if (
+                version.content.get("instruction") != instruction
+                or version.content["name"] != self.now.content["name"]
+            ):
+                break
+            found = version
+        return found
+
+
+@dataclass(frozen=True)
+class Dose:
+    """One live medicine entry. ``at`` for an exact time, ``on`` for a date alone, neither when it is unknown."""
+
+    entry_id: str
+    at: datetime | None
+    on: date | None
+    saved_at: datetime
+    name: str | None
+    kind: str | None = None
+    plan: str | None = None
+    slot: str | None = None
+
+    @property
+    def identity(self) -> str | None:
+        return medicine_identity(self.name)
+
+
+@dataclass
+class Slot:
+    plan: Plan
+    version: Version
+    day: date
+    label: str  # "HH:MM", or "day" for once a day at any time
+    due_at: datetime
+    doses: list[str] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        return f"{self.day.isoformat()} {self.label}"
+
+
+def local(day: date, label: str, zone: ZoneInfo) -> datetime:
+    clock = time.min if label == DAY else time.fromisoformat(label)
+    return datetime.combine(day, clock, tzinfo=zone)
+
+
+def runs_on(content: dict, day: date) -> bool:
+    ends = content.get("ends_on")
+    return date.fromisoformat(content["starts_on"]) <= day and (
+        ends is None or day <= date.fromisoformat(ends)
+    )
+
+
+def slots_of(plan: Plan, day: date, today: date, zone: ZoneInfo) -> list[Slot]:
+    """The reminders of one day. Times that had passed before the plan was first written are not among them."""
+    version = plan.now
+    if day < today:
+        version = plan.before(local(day + timedelta(days=1), DAY, zone))
+    if version is None or not version.active or not runs_on(version.content, day):
+        return []
+    labels = {"times": version.content.get("times", []), "daily": [DAY]}.get(
+        version.content["when"], []
+    )
+    slots = [Slot(plan, version, day, label, local(day, label, zone)) for label in labels]
+    written = plan.versions[0].written_at
+    return [s for s in slots if s.label == DAY or s.due_at >= written]
+
+
+def spelling(name: str | None) -> str | None:
+    """The name as written, without capitals and accents. "Vitamine D" and "vitamin D" are one spelling."""
+    known = medicine_identity(name)
+    if known is None or known.startswith("vitamin "):
+        return known
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    return " ".join("".join(c for c in folded if not unicodedata.combining(c)).split())
+
+
+def link_doses(slots: list[Slot], doses: Iterable[Dose], zone: ZoneInfo) -> list[tuple[Dose, list]]:
+    """Give each dose to its reminder. Returns the doses that could belong to more than one, or to none that is
+    near, with the reminders a parent can choose from.
+
+    Another name of the same substance is asked too, never assumed to be the planned product.
+    A dose with a link counts only while it still names the same medicine: a corrected name breaks the link.
+    """
+    by_key = {(s.plan.plan_id, s.key): s for s in slots}
+    unclear = []
+    for dose in doses:
+        same = [s for s in slots if dose.identity is not None and s.plan.identity == dose.identity]
+        if dose.plan and dose.slot:
+            linked = by_key.get((dose.plan, dose.slot))
+            if linked is not None and linked in same:
+                linked.doses.append(dose.entry_id)
+            continue
+        day = dose.on or (dose.at.astimezone(zone).date() if dose.at else None)
+        near = [
+            s
+            for s in same
+            if (s.label == DAY and s.day == day)
+            or (s.label != DAY and dose.at is not None and abs(s.due_at - dose.at) <= NEAR)
+        ]
+        same_name = all(spelling(s.plan.now.content["name"]) == spelling(dose.name) for s in near)
+        if len(near) == 1 and same_name and len({s.plan.plan_id for s in same}) == 1:
+            near[0].doses.append(dose.entry_id)
+        elif day is not None and (choices := [s for s in same if s.day == day]):
+            unclear.append((dose, choices))
+    return unclear
+
+
+def next_time(plan: Plan, doses: Iterable[Dose], now: datetime, zone: ZoneInfo) -> dict | None:
+    """When the time a parent entered between two doses is over, or None when nobody entered one.
+
+    Doses under another name of the same substance count too: they can only move the time later, never earlier.
+    The instruction itself is never used for another plan. If a recent entry leaves room for doubt, no time is given.
+    """
+    instruction = plan.now.content.get("instruction") or {}
+    interval, most = instruction.get("min_interval_min"), instruction.get("max_per_day")
+    if interval is None:
+        return None  # a schedule, or a daily maximum alone, does not say how long to wait
+    window = max(timedelta(minutes=interval), timedelta(days=1) if most else timedelta())
+    since = now - window
+    first_day = since.astimezone(zone).date()
+    unclear, given = [], []
+    for dose in doses:
+        nameless = dose.identity is None
+        if not nameless and dose.identity != plan.identity:
+            continue
+        if nameless and dose.kind == "vitamin" and plan.now.content["kind"] == "medicine":
+            continue
+        if dose.at is not None:
+            recent = dose.at > since
+        elif dose.on is not None:
+            recent = dose.on >= first_day
+        else:
+            recent = dose.saved_at > since
+        if recent and (nameless or dose.at is None):
+            unclear.append(dose.entry_id)
+        elif dose.at is not None and not nameless:
+            given.append(dose)
+    if unclear:
+        return {"state": "unclear", "entry_ids": sorted(unclear)}
+    if not given:
+        return {"state": "no_dose"}
+    given.sort(key=lambda d: (d.at, d.entry_id))
+    at = given[-1].at + timedelta(minutes=interval)
+    if most and len(given) >= most:
+        at = max(at, given[-most].at + timedelta(days=1))
+    return {
+        "state": "waiting" if at > now else "over",
+        "at": at,
+        "last_at": given[-1].at,
+        "last_entry_id": given[-1].entry_id,
+        "last_name": given[-1].name,
+    }
+
+
+def course(content: dict, today: date, active: bool = True) -> dict:
+    """First and last reminder, how many there are, and the days left, as arithmetic on what was entered."""
+    starts = date.fromisoformat(content["starts_on"])
+    ends = date.fromisoformat(content["ends_on"]) if content.get("ends_on") else None
+    labels = content.get("times", []) if content["when"] == "times" else [DAY]
+    if content["when"] == "needed":
+        labels = []
+    if not active:
+        state = "stopped"
+    elif today < starts:
+        state = "ahead"
+    elif ends is not None and today > ends:
+        state = "finished"
+    else:
+        state = "running"
+    result = {"state": state}
+    if ends is not None:
+        result["days_left"] = (ends - today).days if state in {"running", "ahead"} else None
+        if labels:
+            days = (ends - starts).days + 1
+            result["total"] = days * len(labels)
+            if result["total"] <= PREVIEW:
+                shown = [
+                    f"{starts + timedelta(days=d)} {label}" for d in range(days) for label in labels
+                ]
+            else:
+                shown = [f"{starts} {labels[0]}", f"{ends} {labels[-1]}"]
+            result["reminders"] = shown
+    return result
+
+
+def vaccine_due(day: date, today: date) -> bool:
+    return today >= day - timedelta(days=VACCINE_LEAD_DAYS)
+
+
+def newer_weight(
+    content: dict, checked_on: date, weights: Iterable[tuple[date, str]]
+) -> dict | None:
+    """The latest weight in the journal, when it is newer than the check and not the one the instruction names."""
+    named = (content.get("instruction") or {}).get("weight_kg")
+    if named is None:
+        return None
+    later = [(day, grams) for day, grams in weights if day > checked_on]
+    if not later:
+        return None
+    day, grams = max(later)
+    return None if Decimal(grams) == Decimal(named) * 1000 else {"weight_g": grams, "on": day}

@@ -158,6 +158,7 @@ def test_the_export_is_one_download_that_equals_what_a_parent_can_read(world):
     assert by_id[gone_id]["revisions"][-1]["void_reason"] == "synthetic-void-reason"
 
     assert document["food_decisions"] == []
+    assert document["medicine_plans"] == [] and document["reminder_marks"] == []
     receipts = document["receipts"]
     assert [r["submission_key"] for r in receipts] == [
         "synthetic-key-1",
@@ -218,6 +219,8 @@ def test_the_export_audit_row_holds_counts_and_a_digest_never_content(world):
         "revision_count": 5,
         "receipt_count": 3,
         "food_decision_count": 0,
+        "plan_version_count": 0,
+        "reminder_mark_count": 0,
         "export_sha256": hashlib.sha256(response.content).hexdigest(),
     }
     assert any(r.event_type == "care.access_denied" for r in rows)

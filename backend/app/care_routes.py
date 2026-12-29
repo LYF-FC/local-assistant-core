@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app import care_journal as care
+from app import care_reminders as reminders
 from app import care_types as t
 from app import identity
 from app.auth_routes import get_db, run
@@ -52,6 +53,35 @@ def decide_food(
 @router.post("/vaccines")
 def vaccines(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.vaccines(db, token, csrf, body))
+
+
+@router.post("/reminders")
+def read_reminders(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.overview(db, token, csrf, body))
+
+
+@router.post("/reminders/mark")
+def mark_reminder(
+    body: t.ReminderMarkRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: reminders.mark(db, token, csrf, body))
+
+
+@router.post("/plans")
+def save_plan(body: t.PlanRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.save_plan(db, token, csrf, body))
+
+
+@router.post("/plans/history")
+def plan_history(
+    body: t.PlanHistoryRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: reminders.plan_history(db, token, csrf, body))
+
+
+@router.post("/doses")
+def doses(body: t.DoseHistoryRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.doses(db, token, csrf, body))
 
 
 @router.post("/draft")
