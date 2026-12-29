@@ -476,3 +476,40 @@ def test_a_duration_word_nothing_understood_is_shown_as_not_understood(text):
     assert p["status"] == "needs_decision"
     assert p["question"]["prompt"].startswith("Not understood")
     assert p["values"] == {}
+
+
+@pytest.mark.parametrize(
+    "text, foods, meal",
+    [
+        ("He ate carrots and chicken for lunch", ["carrots", "chicken"], "lunch"),
+        (
+            "Il a mangé de la carotte et du poulet au déjeuner",
+            ["de la carotte", "du poulet"],
+            "lunch",
+        ),
+        ("Au petit-déjeuner il a mangé de la banane", ["de la banane"], "breakfast"),
+        ("Comió zanahoria y pollo en el almuerzo", ["zanahoria", "pollo"], "lunch"),
+        ("Il a mangé une compote au goûter", ["une compote"], "snack"),
+        ("dinner: ate rice", ["rice"], "dinner"),
+    ],
+)
+def test_the_meal_is_read_and_is_never_part_of_a_food(text, foods, meal):
+    (p,) = run(text)
+    assert p["values"] == {"kind": "solid", "foods": foods, "meal": meal}
+    assert p["followups"] == []
+
+
+def test_the_meal_is_asked_when_foods_are_written_without_it():
+    (p,) = run("ate pear at 12:15")
+    assert "meal" not in p["values"]  # never guessed from the time
+    assert [(f["field"], f["options"]) for f in p["followups"]] == [
+        ("meal", ["breakfast", "lunch", "snack", "dinner"])
+    ]
+
+
+def test_two_meals_or_a_lunch_beside_another_event_stay_apart():
+    assert [p["values"].get("meal") for p in run("ate cake for lunch and pear for dinner")] == [
+        "lunch",
+        "dinner",
+    ]
+    assert [p["type"] for p in run("lunch and wet diaper")] == ["feeding", "diaper"]

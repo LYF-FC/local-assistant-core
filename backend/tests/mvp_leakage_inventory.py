@@ -591,6 +591,15 @@ group(
                 "test_care_food_history.py::test_everyone_else_is_refused_alike",
             ),
         ),
+        (
+            "POST",
+            "/foods/decide",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_food_history.py::test_nobody_else_can_decide_about_a_food",
+            ),
+        ),
     ],
 )
 group(

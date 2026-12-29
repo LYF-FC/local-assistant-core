@@ -1821,6 +1821,36 @@ class CareConfirmationReceipt(Base):
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class CareFoodDecision(Base):
+    """Spec 134 slice B: what a parent decided about one food. Append-only; a food's state is its latest decision."""
+
+    __tablename__ = "care_food_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "parent_id"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_food_member",
+        ),
+        ForeignKeyConstraint(
+            ["journal_id", "symptom_entry_id"],
+            ["care_entries.journal_id", "care_entries.entry_id"],
+            name="fk_care_food_symptom",
+        ),
+        CheckConstraint("number >= 1", name="ck_care_food_number"),
+        CheckConstraint("length(food_name) BETWEEN 1 AND 64", name="ck_care_food_name"),
+        CheckConstraint(
+            "action IN ('paused','resumed','excluded','brought_back')", name="ck_care_food_action"
+        ),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    food_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    parent_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    symptom_entry_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+
+
 class OcrJob(Base):
     """One background OCR of one exact document revision (spec 120, provisional number).
 

@@ -42,6 +42,13 @@ def foods(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(
     return execute(db, request, lambda token, csrf: care.foods(db, token, csrf, body))
 
 
+@router.post("/foods/decide")
+def decide_food(
+    body: t.FoodDecisionRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care.decide_food(db, token, csrf, body))
+
+
 @router.post("/vaccines")
 def vaccines(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.vaccines(db, token, csrf, body))

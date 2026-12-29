@@ -24,6 +24,7 @@ from app.models import (
     CareConfirmationReceipt,
     CareEntry,
     CareEntryRevision,
+    CareFoodDecision,
     CareJournal,
     CareJournalMember,
     User,
@@ -534,40 +535,66 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
     )
 
 
-def foods(db, token, csrf, body: t.JournalOnly):
-    """Spec 134: which foods were eaten and when, from live entries only. Nothing is stored or recommended."""
-    current = authority(db, token, csrf, body.journal_id)
-    if isinstance(current, identity.Result):
-        return current
-    user, session = current
-    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
-    now = identity.now_utc()
+def food_facts(db, journal_id, zone: ZoneInfo):
+    """What the food rules need, from live entries and the decisions: ``(meals, symptoms, choices, cut_meals, cut_symptoms)``."""
 
     def rows(kind):
         """The newest entries of a type up to the limit, oldest first, and whether older ones were left out."""
         found = db.execute(
-            pairs(body.journal_id)
+            pairs(journal_id)
             .where(CareEntry.entry_type == kind)
             .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id.desc())
             .limit(FOOD_LIMIT + 1)
         ).all()
         dated = [
             (
+                head,
                 identity.aware(rev.occurred_at).astimezone(zone).date()
                 if rev.occurred_at
                 else rev.occurred_on,
                 rev.snapshot.get("values", {}),
             )
-            for _, rev in reversed(found[:FOOD_LIMIT])
+            for head, rev in reversed(found[:FOOD_LIMIT])
         ]
         return dated, len(found) > FOOD_LIMIT
 
-    meals, cut_meals = rows("feeding")
-    symptoms, cut_symptoms = rows("symptom")
-    result = care_foods.history(
-        ((day, values["foods"]) for day, values in meals if values.get("foods")),
-        {day for day, _ in symptoms if day},
-    )
+    fed, cut_meals = rows("feeding")
+    noted, cut_symptoms = rows("symptom")
+    meals = [
+        care_foods.Meal(day, values.get("foods", []), values.get("meal") == "lunch")
+        for _, day, values in fed
+    ]
+    symptoms = [
+        care_foods.Symptom(
+            day, identity.aware(head.confirmed_at), str(head.entry_id), values.get("name")
+        )
+        for head, day, values in noted
+        if day
+    ]
+    choices = {}
+    for row in db.scalars(
+        select(CareFoodDecision)
+        .where(CareFoodDecision.journal_id == journal_id)
+        .order_by(CareFoodDecision.number)
+    ):
+        choices[care_foods.food_identity(row.food_name)] = care_foods.Choice(
+            row.food_name, row.action, row.number, identity.aware(row.decided_at)
+        )
+    return meals, symptoms, choices, cut_meals, cut_symptoms
+
+
+def foods(db, token, csrf, body: t.JournalOnly):
+    """Spec 134: which foods were eaten and when, and the follow-ups. Nothing is stored or recommended."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    meals, symptoms, choices, cut_meals, cut_symptoms = food_facts(db, body.journal_id, zone)
+    result = care_foods.overview(meals, symptoms, choices, complete=not cut_meals)
+    for held in (*result["paused"], *result["excluded"]):
+        held["since"] = held.pop("decided_at").astimezone(zone).date().isoformat()
     session.last_seen_at = now
     audit(db, user, "care.foods_read", body.journal_id)
     return identity.Result(
@@ -579,6 +606,81 @@ def foods(db, token, csrf, body: t.JournalOnly):
             "truncated": cut_meals or cut_symptoms,
         },
     )
+
+
+def decide_food(db, token, csrf, body: t.FoodDecisionRequest):
+    """Spec 134 slice B: either parent pauses, resumes, leaves out or brings back a food. Appends one row.
+
+    The parent must have seen the current state: a decision or a symptom that arrived since is answered with 409.
+    Sending the same decision again changes nothing.
+    """
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    meals, symptoms, choices, cut_meals, _ = food_facts(db, body.journal_id, zone)
+    key = care_foods.food_identity(body.food)
+    eaten = care_foods.gather(meals)
+    states = care_foods.standing(eaten, symptoms, choices, complete=not cut_meals)
+    if key not in states:
+        return identity.Result(404, {"detail": "Food not found"})
+    state, reaction = states[key]
+    before = choices.get(key)
+    session.last_seen_at = now
+    if (before.number if before else 0) != body.expected_decision:
+        latest = db.get(CareFoodDecision, (body.journal_id, before.number)) if before else None
+        earlier = [
+            row.number
+            for row in db.scalars(
+                select(CareFoodDecision).where(CareFoodDecision.journal_id == body.journal_id)
+            )
+            if care_foods.food_identity(row.food_name) == key and row is not latest
+        ]
+        if (
+            latest is not None
+            and (latest.parent_id, latest.action) == (user.id, body.action)
+            and latest.symptom_entry_id == body.symptom_id
+            and max(earlier, default=0) == body.expected_decision
+        ):
+            audit(db, user, "care.food_decision_replayed", body.journal_id, number=latest.number)
+            return identity.Result(
+                200, {"decision": latest.number, "action": latest.action, "replayed": True}
+            )
+        return identity.Result(
+            409, {"detail": "This food changed. Look at it again.", "code": "food_changed"}
+        )
+    if (reaction.entry_id if reaction else None) != (
+        str(body.symptom_id) if body.symptom_id else None
+    ) or body.action not in care_foods.NEXT[state]:
+        return identity.Result(
+            409, {"detail": "This food changed. Look at it again.", "code": "food_changed"}
+        )
+    number = max((c.number for c in choices.values()), default=0) + 1
+    db.add(
+        CareFoodDecision(
+            journal_id=body.journal_id,
+            number=number,
+            food_name=eaten[key].name if key in eaten else before.name,
+            action=body.action,
+            parent_id=user.id,
+            decided_at=now,
+            symptom_entry_id=body.symptom_id,
+        )
+    )
+    db.flush()
+    # The food is not named here: the number leads to it in the journal.
+    audit(
+        db,
+        user,
+        "care.food_decided",
+        body.journal_id,
+        entities=[body.symptom_id] if body.symptom_id else [],
+        action=body.action,
+        number=number,
+    )
+    return identity.Result(201, {"decision": number, "action": body.action, "replayed": False})
 
 
 def vaccines(db, token, csrf, body: t.JournalOnly):
@@ -1033,7 +1135,7 @@ def export_bytes(document: dict) -> bytes:
 
 def export_journal(db, token, csrf, body: t.JournalOnly):
     """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
-    its full revision history, and the confirmation receipts. Draft text is never stored, so it cannot be
+    its full revision history, the confirmation receipts and the food decisions. Draft text is never stored, so it cannot be
     in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
     and the audit row is committed before the file is released. The file carries no export time."""
     current = authority(db, token, csrf, body.journal_id, write=True)
@@ -1066,11 +1168,19 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
             )
         )
     )
+    decisions = list(
+        db.scalars(
+            select(CareFoodDecision)
+            .where(CareFoodDecision.journal_id == journal.id)
+            .order_by(CareFoodDecision.number)
+        )
+    )
     people = names(
         db,
         {h.actor_id for h in heads}
         | {r.actor_id for revs in revisions.values() for r in revs}
-        | {r.parent_id for r in receipts},
+        | {r.parent_id for r in receipts}
+        | {d.parent_id for d in decisions},
     )
     document = {
         "format": EXPORT_FORMAT,
@@ -1110,6 +1220,17 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
             }
             for r in receipts
         ],
+        "food_decisions": [
+            {
+                "number": d.number,
+                "food": d.food_name,
+                "action": d.action,
+                "parent": people.get(d.parent_id),
+                "decided_at": iso(d.decided_at),
+                "symptom_entry_id": str(d.symptom_entry_id) if d.symptom_entry_id else None,
+            }
+            for d in decisions
+        ],
     }
     session.last_seen_at = identity.now_utc()
     # Counts and a digest of the file, never entry ids, values or notes.
@@ -1121,6 +1242,7 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
         entry_count=len(heads),
         revision_count=sum(len(v) for v in revisions.values()),
         receipt_count=len(receipts),
+        food_decision_count=len(decisions),
         export_sha256=hashlib.sha256(export_bytes(document)).hexdigest(),
     )
     return identity.Result(200, document)
