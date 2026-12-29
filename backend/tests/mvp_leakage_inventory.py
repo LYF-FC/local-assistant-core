@@ -593,6 +593,15 @@ group(
         ),
         (
             "POST",
+            "/nights",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_nights_route.py::test_everyone_else_is_refused",
+            ),
+        ),
+        (
+            "POST",
             "/foods/decide",
             credited(
                 CARE_REASON,

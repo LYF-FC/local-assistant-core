@@ -158,6 +158,8 @@ class Diaper(_Values):
 class Sleep(_Values):
     phase: Literal["started", "ended", "slept"] | None = None
     duration_min: Minutes | None = None
+    # Spec 141. Only a sleep a parent marked as "night" enters a night; "waking" is time awake in it.
+    part: Literal["night", "nap", "waking"] | None = None
 
 
 class Hygiene(_Values):

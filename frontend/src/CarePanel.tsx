@@ -6,6 +6,7 @@ import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, Occurr
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
 import CareFoods from "./CareFoods";
+import CareNights from "./CareNights";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
@@ -230,6 +231,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    {journalId && <CareNights key={`n-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} />}
     <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={proposal => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)])} />
     <CareFoods key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>

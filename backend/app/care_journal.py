@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select, text
 
-from app import care_foods, care_proposals, identity
+from app import care_foods, care_nights, care_proposals, identity
 from app import care_types as t
 from app.models import (
     AuthSession,
@@ -33,6 +33,9 @@ from app.models import (
 SCOPE = "parents_child"
 LIST_LIMIT = 200
 FOOD_LIMIT = 5000
+NIGHT_LIMIT = 1500
+# Entries written by a parent. Anything else, such as an import, never enters a typical night (spec 141).
+TYPED = {"typed_entry", "typed_merge", "typed_correction"}
 VOID = "typed_void"
 
 
@@ -720,6 +723,85 @@ def vaccines(db, token, csrf, body: t.JournalOnly):
             "given": entry_views(db, body.journal_id, given),
             "planned": entry_views(db, body.journal_id, planned),
             "truncated": cut,
+        },
+    )
+
+
+def nights(db, token, csrf, body: t.JournalOnly):
+    """Spec 141: last night, nights to look at, and typical values over 7 and 28 days. Nothing is stored."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    today = now.astimezone(zone).date()
+    start, end = care_nights.window(today, zone)
+    rows = db.execute(
+        pairs(body.journal_id)
+        .where(
+            CareEntry.entry_type == "sleep",
+            or_(
+                and_(CareEntryRevision.occurred_at >= start, CareEntryRevision.occurred_at < end),
+                and_(
+                    CareEntryRevision.occurred_on >= today - timedelta(days=28),
+                    CareEntryRevision.occurred_on <= today,
+                ),
+            ),
+        )
+        .order_by(CareEntryRevision.occurred_at.desc(), CareEntry.entry_id)
+        .limit(NIGHT_LIMIT + 1)
+    ).all()
+    if len(rows) > NIGHT_LIMIT:
+        return identity.Result(422, {"detail": "Too many sleep entries to work out the nights"})
+    known = {str(head.entry_id): (head, rev) for head, rev in rows}
+    entries = []
+    for entry_id, (_, rev) in known.items():
+        values = rev.snapshot.get("values", {})
+        entries.append(
+            care_nights.Sleep(
+                entry_id,
+                identity.aware(rev.occurred_at) if rev.occurred_at else None,
+                values.get("phase"),
+                values.get("part"),
+                values.get("duration_min"),
+                rev.occurred_on,
+                rev.source not in TYPED,
+            )
+        )
+    found, problems, onset = care_nights.build(entries, now)
+    care_nights.add_wakings(found, entries, zone)
+    # The first evening of the window may belong to a night that began before it: no question is raised there.
+    problems = [p for p in problems if p.at >= now - timedelta(days=7)]
+
+    def view(night) -> dict:
+        return {
+            "wake_date": night.end.astimezone(zone).date().isoformat(),
+            "start": iso(night.start),
+            "end": iso(night.end),
+            "midpoint": iso(night.middle),
+            "span_min": night.minutes,
+            "awake_min": night.awake,
+            "wakings": len(night.wakings),
+            "entry_ids": [*night.entry_ids, *night.wakings],
+        }
+
+    shown = [view(n) for n in sorted(found, key=lambda n: n.end, reverse=True)]
+    mentioned = {i for n in shown for i in n["entry_ids"]} | {
+        i for p in problems for i in p.entry_ids
+    }
+    session.last_seen_at = now
+    audit(db, user, "care.nights_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": today.isoformat(),
+            "asleep_since": iso(onset.at) if onset else None,
+            "nights": shown,
+            "to_check": [{"reason": p.reason, "entry_ids": list(p.entry_ids)} for p in problems],
+            "trends": care_nights.trends(found, today, zone),
+            "entries": entry_views(db, body.journal_id, [known[i] for i in sorted(mentioned)]),
         },
     )
 
