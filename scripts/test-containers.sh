@@ -92,7 +92,8 @@ if [[ "${BUTLER_BROWSER_TESTS:-0}" == 1 ]]; then
   compose --profile reminders build reminder_worker
   [[ "$(compose --profile reminders run --rm -T --no-deps reminder_worker id -u)" == 10001 ]]
   compose run --rm -T migrate python - seed < scripts/reminder-browser-fixtures.py
-  compose --profile reminders run --rm -T --no-deps reminder_worker python -m app.reminder_worker --once
+  # Spec 128: the first pass runs as the family installation would and must deliver; the second must find nothing.
+  compose --profile reminders run --rm -T --no-deps -e BUTLER_ENV=family_alpha reminder_worker python -m app.reminder_worker --once
   compose --profile reminders run --rm -T --no-deps reminder_worker python -m app.reminder_worker --once
   compose run --rm -T migrate python - check < scripts/reminder-browser-fixtures.py
   if compose --profile reminders run --rm -T --no-deps reminder_worker python - check < scripts/reminder-browser-fixtures.py >/dev/null 2>&1; then
@@ -223,7 +224,8 @@ PYLANES
   fi
   answers_compose run --rm -T migrate python - seed < scripts/routine-browser-fixtures.py
   answers_compose --profile routines build routine_worker
-  answers_compose --profile routines run --rm -T --no-deps routine_worker python -m app.routine_worker --once
+  # Spec 128: as above, the first pass runs in the family environment.
+  answers_compose --profile routines run --rm -T --no-deps -e BUTLER_ENV=family_alpha routine_worker python -m app.routine_worker --once
   answers_compose --profile routines run --rm -T --no-deps routine_worker python -m app.routine_worker --once
   answers_compose run --rm -T migrate python - check < scripts/routine-browser-fixtures.py
   # Calendar cases share this existing fresh phase, preserving real login rate limits.

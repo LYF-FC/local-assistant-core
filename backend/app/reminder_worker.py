@@ -8,10 +8,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import identity, worker_heartbeats
+from app import family_profile, identity, worker_heartbeats
 from app import queue_eligibility as eligible
 from app import task_reminders as reminders
-from app.config import settings
 from app.db import SessionLocal
 from app.models import ManualTask, ReminderPreferences, TaskReminder, TaskReminderEvent, User
 
@@ -221,12 +220,7 @@ def main():
     group.add_argument("--once", action="store_true")
     group.add_argument("--loop", action="store_true")
     args = parser.parse_args()
-    if settings.env not in {"development", "test"} or settings.postgres_user != "butler_runtime":
-        raise RuntimeError(
-            "Reminder worker requires development/test restricted runtime credentials"
-        )
-    if settings.env == "test" and not settings.postgres_db.startswith("butler_test"):
-        raise RuntimeError("Disposable test database required")
+    family_profile.require_local_worker("Reminder worker")
     while True:
         if args.loop:
             worker_heartbeats.beat("reminder_worker")
