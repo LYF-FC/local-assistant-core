@@ -8,4 +8,5 @@
 - [x] T6 Write spec.md, plan.md, tasks.md, convergence.md.
 - [x] T8 Correction (t_dd652d94): merge `8f0cc43` into `3828fd8`, resolve four conflicts, update this folder. Validation in convergence.md.
 - [x] T9 Reconciliation (t_a99a61b5): merge `3c00c98` into `6abe135`, resolve two conflicts, fix the `CareImport.tsx` end-of-file blank line. Validation in convergence.md.
+- [x] T10 Hardening (t_73e25c22): defusedxml in `care_docx.py`, dependency declared, two tests added. Validation in convergence.md.
 - [ ] T7 Not done here, by the brief: JSON adapter (R5), push, hosted CI, PostgreSQL and browser runs, import.

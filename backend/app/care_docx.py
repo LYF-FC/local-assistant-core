@@ -1,15 +1,17 @@
 """Spec 121 note import: read the text of a synthetic ``.docx`` file, bounded and without trust.
 
 A ``.docx`` is a ZIP archive. Only ``word/document.xml`` is read; nothing is extracted to disk, nothing
-is executed and no external reference is followed. The standard library parses the XML after any
-``<!DOCTYPE`` or ``<!ENTITY`` is refused, so entity expansion cannot happen. Every failure is one of a
-closed set of codes and carries no text from the file.
+is executed and no external reference is followed. Any ``<!DOCTYPE`` or ``<!ENTITY`` is refused
+before parsing, and the XML is then parsed by ``defusedxml`` (a locked dependency) with DTDs, entities and
+external references forbidden, a second layer that also catches encodings the byte check cannot see. Every
+failure is one of a closed set of codes and carries no text from the file.
 """
 
 import io
 import re
 import zipfile
-from xml.etree import ElementTree
+
+from defusedxml import DefusedXmlException, ElementTree
 
 # Sized for a shared note with a few images (a typical one is about 200 KiB). The file is sent as base64
 # twice (preview and confirmation), so the proxy bound for these two routes is 1 MiB; see
@@ -66,7 +68,11 @@ def paragraphs(data: bytes) -> list[str]:
     if len(xml) > MAX_XML_BYTES or FORBIDDEN.search(xml):
         raise DocxError("unsafe_document")
     try:
-        root = ElementTree.fromstring(xml)
+        root = ElementTree.fromstring(
+            xml, forbid_dtd=True, forbid_entities=True, forbid_external=True
+        )
+    except DefusedXmlException:
+        raise DocxError("unsafe_document") from None
     except (ElementTree.ParseError, ValueError):
         raise DocxError("not_docx") from None
     if root.tag != W + "document":

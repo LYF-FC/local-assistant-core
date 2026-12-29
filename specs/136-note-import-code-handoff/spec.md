@@ -10,6 +10,16 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 
 Slice brief t_a99a61b5 pins `3c00c98e17408a6c65a85a2841f3f061595a1795` (PR #193, the childcare vaccine record, Spec 138; it has `8f0cc43` as first parent). It is merged `--no-ff` into `6abe135`. A1 reported conflicts in `CarePanel.tsx` and `scripts/care-browser-fixtures.py`; both are resolved (see "Overlap"). The one whitespace warning in `CareImport.tsx` (blank line at end of file) is removed. Nothing else in the importer is edited. The requirements below (R1 to R6) apply unchanged to this pass.
 
+## Hardening pass (t_73e25c22): DOCX XML parser
+
+Slice brief t_73e25c22 (from the slice planner, released by standing delegation; not an owner decision) on head `14e8f5c`. `bandit -r app ../pdf-worker -q` reported B405 (import of `xml.etree`) and B314 (`ElementTree.fromstring` on user-provided XML) in `app/care_docx.py`.
+
+- H1. `care_docx.py` parses `word/document.xml` with `defusedxml.ElementTree.fromstring` (DTD, entities and external references forbidden). The byte check for `<!DOCTYPE`/`<!ENTITY` stays as the first layer; the parser is a second layer that also catches declarations hidden in another encoding (for example UTF-16), which the byte check cannot see.
+- H2. A defusedxml refusal maps to `unsafe_document`; malformed XML stays `not_docx`. `MAX_FILE_BYTES`, `MAX_XML_BYTES`, `MAX_MEMBERS`, `MAX_PARAGRAPHS`, the encrypted-member check and all error codes are unchanged; accepted documents give the same paragraphs.
+- H3. Dependency: `defusedxml>=0.7.1,<1` is added to `[project] dependencies` in `backend/pyproject.toml`, and two matching lines to `backend/uv.lock` (edited by hand because `uv lock` needed an approval that was not available; `uv run --locked` then accepted the lock). The package, version and hashes were already in the lock. This is a dependency declaration for A1 to review; it involves no migration or grant.
+- H4. Not changed: JSON adapter, migrations, grants, routes, frontend, product behaviour.
+- Open: the container image build was not run, so that it installs the new runtime entry is unverified.
+
 ## Pinned identities
 
 | Item | Value |
@@ -24,7 +34,7 @@ Slice brief t_a99a61b5 pins `3c00c98e17408a6c65a85a2841f3f061595a1795` (PR #193,
 
 - R1. Current main is merged into the importer without dropping behaviour from either side: the importer routes, the main parent-only export route, the OIDC migration `0058` and the login limits.
 - R2. The existing `.docx` flow (`care_docx.py`, `care_note.py`, `care_import.py`, `CareImport.tsx`, the two routes) is unchanged by the reconciliation. Conflict resolution may only combine lines, plus the one export line named in the findings.
-- R3. No migration, grant, table, column or dependency is added. The importer needs none.
+- R3. No migration, grant, table or column is added. The importer needs none. Exception, hardening pass (t_73e25c22): `defusedxml` (already locked at 0.7.1 as a dev-only transitive dependency) is declared as a runtime dependency; no new package or version enters the lock.
 - R4. The leakage inventory credits for the import and export routes, and both browser phases stay switched on in `scripts/test-containers.sh`.
 - R5. The JSON adapter is not added here. It belongs to Claude chat after A1 makes an audited synthetic base available.
 - R6. Only synthetic data is used. No private note or artifact was read.

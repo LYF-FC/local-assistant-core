@@ -90,3 +90,19 @@ def test_an_encrypted_member_and_too_many_members_or_paragraphs_are_refused():
 def test_only_the_document_part_is_read_and_nothing_else_is_followed():
     data = docx(["kept"], members={"word/media/other.xml": "<w:t>never read</w:t>"})
     assert care_docx.paragraphs(data) == ["kept"]
+
+
+def test_a_doctype_hidden_in_another_encoding_is_refused_by_the_parser_layer():
+    # The byte check cannot see a UTF-16 declaration; the hardened parser must still refuse it.
+    xml = (
+        '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE w:document [<!ENTITY a "x">]>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body><w:p><w:r><w:t>&a;</w:t></w:r></w:p></w:body></w:document>"
+    ).encode("utf-16")
+    assert care_docx.FORBIDDEN.search(xml) is None
+    assert code(docx([], xml=xml)) == "unsafe_document"
+
+
+@pytest.mark.parametrize("xml", ["<w:document xmlns:w='x'><w:p></w:document>", "\x00\x01 not xml"])
+def test_malformed_xml_is_not_a_docx_and_leaks_no_text(xml):
+    assert code(docx([], xml=xml)) == "not_docx"

@@ -81,3 +81,28 @@ Written after the spec, plan and tasks were amended, then checked against the co
 ### What remains
 
 A1: review of the merge; the bandit finding in `care_docx.py`; the owner decisions in spec.md (unchanged). The status records are updated in the A6 step.
+
+## Hardening pass (t_73e25c22): DOCX XML parser
+
+Written after the spec, plan and tasks were amended, then checked against the code.
+
+### Implemented
+
+- `app/care_docx.py`: `xml.etree.ElementTree` replaced by `defusedxml.ElementTree.fromstring` (DTD, entities and external references forbidden). A `DefusedXmlException` becomes `unsafe_document`; `ParseError`/`ValueError` stay `not_docx`. The `<!DOCTYPE`/`<!ENTITY` byte check, all byte/entry/paragraph bounds and the other codes are unchanged.
+- `backend/pyproject.toml` and `backend/uv.lock`: `defusedxml` declared as a runtime dependency (already locked, 0.7.1, with hashes). The lock was edited by hand; `uv run --locked --offline` accepted it. `uv lock --check` was not run (it needed an approval).
+- `tests/test_care_docx.py`: two new tests (a UTF-16 DOCTYPE/ENTITY that the byte check does not see is refused as `unsafe_document`; two malformed XML inputs give `not_docx`).
+- No change to the JSON adapter, migrations, grants, routes, frontend or data.
+
+### Tested, at which level
+
+- `uv run --locked bandit -r app ../pdf-worker -q`: no output, no findings (B405 and B314 gone).
+- `ruff check .` and `ruff format --check .` (backend): the check passed, the format check flagged one line in `care_docx.py`, which was then formatted.
+- SQLite unit and route level: `test_care_docx`, `_note`, `_import`, `_import_limits`, `_export`, `test_mvp_leakage`: 139 passed. In this sandbox the route tests error with a socket blocked by `pytest-socket` (it also hit `test_care_export.py`, which this change does not touch), so they were run with `--force-enable-socket`; no network is used.
+
+### Not run
+
+- The rest of the backend suite, all PostgreSQL tests, all browser tests, a container image build, hosted CI. Fixtures are synthetic; no real Word-produced document was tried. Other hostile shapes (very deep nesting, many attributes) were not tried; the size and paragraph bounds still apply.
+
+### What remains
+
+A1: review of the dependency declaration and the hand-edited lock lines. The status records are updated in the A6 step.

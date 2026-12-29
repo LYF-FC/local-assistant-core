@@ -9,5 +9,7 @@
 
 7. Reconciliation pass (t_a99a61b5): merge `3c00c98` (PR #193) into `6abe135` with `--no-ff`; resolve the `CarePanel.tsx` history line and the `care-browser-fixtures.py` marker list by keeping both sides; remove the blank line at the end of `CareImport.tsx`; rerun `make check`. Checks of unchanged behaviour from the earlier passes are not repeated beyond what `make check` covers.
 
+8. Hardening pass (t_73e25c22): replace `xml.etree` in `care_docx.py` with `defusedxml.ElementTree` (forbid DTD, entities, external); keep the byte pre-check and all bounds; map defusedxml refusals to `unsafe_document`; declare `defusedxml` in `pyproject.toml` and `uv.lock` (already locked); add two tests (UTF-16 DOCTYPE, malformed XML); run bandit, ruff and the docx/import tests.
+
 Rollback: discard the branch; the importer branch and main are unchanged.
-Data: synthetic only. No migration, grant, dependency or network use.
+Data: synthetic only. No migration, grant or network use. The hardening pass declares one already-locked dependency (`defusedxml`).
