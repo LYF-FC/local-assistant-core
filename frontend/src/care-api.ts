@@ -9,6 +9,8 @@ export type OccurrenceInput = { precision: "exact" | "date_only" | "unknown"; at
 export type Values = Record<string, string | number | string[]>;
 export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[]; voided: boolean; void_reason: string | null };
 export type Journal = { id: string; timezone: string };
+export type Food = { name: string; first_on: string; last_on: string; times: number };
+export type Foods = { today: string; total: number; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
 export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
 export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
@@ -79,6 +81,14 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
   }
   const cut = v.truncated as Truncated;
   return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+}
+export function parseFoods(v: unknown, journal: string): Foods {
+  if (!object(v) || v.journal_id !== journal || !day(v.today) || !Number.isSafeInteger(v.total) || (v.total as number) < 0 || typeof v.truncated !== "boolean" || !Array.isArray(v.undated) || v.undated.length > 100 || !v.undated.every(n => text(n, 64))) invalid();
+  const list = (raw: unknown, max: number): Food[] => {
+    if (!Array.isArray(raw) || raw.length > max) invalid();
+    return raw.map(f => { if (!object(f) || !text(f.name, 64) || !day(f.first_on) || !day(f.last_on) || f.first_on > f.last_on || !Number.isSafeInteger(f.times) || (f.times as number) < 1) invalid(); return { name: f.name, first_on: f.first_on, last_on: f.last_on, times: f.times as number }; });
+  };
+  return { today: v.today, total: v.total as number, longest_ago: list(v.longest_ago, 5), offered_once: list(v.offered_once, 100), symptom_noted: list(v.symptom_noted, 100), undated: v.undated as string[], truncated: v.truncated };
 }
 function occurrenceInput(v: unknown): OccurrenceInput {
   if (!object(v) || !["exact", "date_only", "unknown"].includes(v.precision as string) || !(v.at === undefined || when(v.at)) || !(v.on === undefined || day(v.on))) invalid();
@@ -169,6 +179,11 @@ export async function loadTimeline(journal: string, dayValue: string | null, csr
   if (status !== 200) throw new CareError(status, json);
   return parseTimeline(json, journal);
 }
+export async function loadFoods(journal: string, csrf: string, signal?: AbortSignal): Promise<Foods> {
+  const { status, json } = await request("/foods", { journal_id: journal }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseFoods(json, journal);
+}
 export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal): Promise<Proposal[]> {
   const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
@@ -198,11 +213,11 @@ export async function entryHistory(journal: string, entry: string, csrf: string,
   return parseHistory(json, entry);
 }
 
-/** The scalar values a parent may set, change or clear on each type (lists such as foods are not edited here). */
-export type Field = { name: string; label: string; kind: "number" | "choice" | "text"; options?: string[]; required?: boolean };
+/** The values a parent may set, change or clear on each type. A list is typed with commas (spec 134). */
+export type Field = { name: string; label: string; kind: "number" | "choice" | "text" | "list"; options?: string[]; required?: boolean };
 const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind: "choice", options });
 export const correctable: Record<EntryType, Field[]> = {
-  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }],
+  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }],
   diaper: [kinds(["wet", "dirty", "both", "dry"])],
   sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
   hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],
@@ -221,6 +236,13 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
   const values: Values = {};
   const clear: string[] = [];
   for (const field of correctable[type]) {
+    if (field.kind === "list") {
+      const items = (form[field.name] ?? "").split(",").map(item => item.trim()).filter(Boolean);
+      const was = before[field.name];
+      if (Array.isArray(was) ? items.join("\n") === was.join("\n") : !items.length) continue;
+      if (items.length) values[field.name] = items; else clear.push(field.name);
+      continue;
+    }
     const raw = (form[field.name] ?? "").trim();
     const was = field.name in before ? String(before[field.name]) : "";
     if (raw === was) continue;
