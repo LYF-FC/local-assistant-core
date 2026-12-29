@@ -66,7 +66,7 @@ with SessionLocal.begin() as db:
             f"{row.metadata_json} {row.before_json} {row.after_json}"
             for row in db.scalars(select(AuditEvent).where(AuditEvent.event_type.like("care.%")))
         )
-        for marker in ("browser-care-note-marker", "She looked at the snow", "browser-care-void-marker", "synthetic-syrup", "browser-care-draft-only-marker"):
+        for marker in ("browser-care-note-marker", "She looked at the snow", "browser-care-void-marker", "synthetic-syrup", "browser-care-draft-only-marker", "Dr Synthetic", "SYN-001"):
             if marker in audit:
                 raise RuntimeError("Journal content reached the audit trail")
         if not db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_type == "care.journal_exported")):

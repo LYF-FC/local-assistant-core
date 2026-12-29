@@ -219,7 +219,15 @@ class Milestone(_Values):
 
 
 class Vaccine(_Values):
+    """``planned`` is a date the parents were given, never a schedule Butler worked out (spec 138). Without a status
+    the vaccine was given, as in every entry saved before."""
+
     name: Short | None = None
+    status: Literal["given", "planned"] | None = None
+    doctor: Medium | None = None
+    address: Medium | None = None
+    phone: Annotated[str, StringConstraints(pattern=r"^[0-9+(). /-]{3,32}$")] | None = None
+    lot: Short | None = None
 
 
 class Appointment(_Values):
@@ -343,9 +351,15 @@ def resolve_occurrence(
     )
 
 
-def future_problem(entry_type: str, resolved: Resolved, now: datetime, today: date) -> bool:
-    """Only appointments may lie ahead. ``today`` is the date in the journal's timezone."""
-    if entry_type == "appointment":
+def is_planned(entry_type: str, values: dict) -> bool:
+    return entry_type == "vaccine" and values.get("status") == "planned"
+
+
+def future_problem(
+    entry_type: str, resolved: Resolved, now: datetime, today: date, values: dict | None = None
+) -> bool:
+    """Only appointments and planned vaccines may lie ahead. ``today`` is the date in the journal's timezone."""
+    if entry_type == "appointment" or is_planned(entry_type, values or {}):
         return False
     if resolved.on is not None:
         return resolved.on > today
