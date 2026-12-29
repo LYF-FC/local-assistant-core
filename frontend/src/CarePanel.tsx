@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadFoods, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
-import type { ConfirmItem, Decision, Entry, EntryType, Food, Foods, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
+import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
+import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
+import CareFoods from "./CareFoods";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
@@ -44,28 +45,6 @@ function WhenFields({ occurrence, timezone, today, onChange }: { occurrence: Occ
 function EntryLine({ entry, timezone, onOpen }: { entry: Entry; timezone: string; onOpen: (entry: Entry) => void }) {
   const detail = describeValues(entry.values);
   return <li className={entry.voided ? "care-left" : undefined}><button type="button" className="care-entry" onClick={() => onOpen(entry)}><strong>{occurrenceLabel(entry.occurrence, timezone)}</strong> {title(entry.type)}{detail && ` · ${detail}`}{entry.note && ` · ${entry.note}`}{entry.voided && ` · Voided: ${entry.void_reason ?? "no reason given"}`}<span className="hint"> · {entry.contributors.length > 1 ? entry.contributors.map(c => c.display_name).join(" + ") : person(entry)}{entry.revision > 1 ? ` · revision ${entry.revision}` : ""}</span></button></li>;
-}
-
-/** Foods already eaten (spec 134). Opened on demand, and read again whenever the timeline is. It states dates; it recommends nothing. */
-function FoodHistory({ journalId, readAt, csrf, onError }: { journalId: string; readAt: string; csrf: string; onError: (err: unknown) => void }) {
-  const [foods, setFoods] = useState<Foods | null>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    loadFoods(journalId, csrf, controller.signal).then(next => { if (!controller.signal.aborted) setFoods(next); }).catch(err => { if (!controller.signal.aborted) { setOpen(false); onError(err); } });
-    return () => controller.abort();
-  }, [open, journalId, readAt, csrf, onError]);
-  const line = (f: Food) => <li key={f.name}><strong>{f.name}</strong> · last on {f.last_on} · {f.times === 1 ? "eaten once" : `${f.times} times since ${f.first_on}`}</li>;
-  return <section aria-label="Foods" className="care-foods"><button type="button" aria-expanded={open} onClick={() => { setFoods(null); setOpen(!open); }}>{open ? "Hide foods" : "Show foods"}</button>
-    {open && !foods && <p>Loading…</p>}
-    {open && foods && <><h3>Foods</h3>{foods.total === 0 ? <p>No food recorded yet.</p> : <>
-      {foods.truncated && <p role="note" className="error">Only the most recent entries were read, so first dates and counts can be wrong.</p>}
-      {foods.longest_ago.length > 0 && <><h4>Not eaten for the longest time</h4><ul>{foods.longest_ago.map(line)}</ul></>}
-      {foods.offered_once.length > 0 && <><h4>Eaten once so far</h4><ul>{foods.offered_once.map(line)}</ul></>}
-      {foods.symptom_noted.length > 0 && <><h4>A symptom was noted the same day or the next day</h4><ul>{foods.symptom_noted.map(line)}</ul><p className="hint">The dates match, nothing more. Butler does not know whether the food had anything to do with it.</p></>}
-      {foods.undated.length > 0 && <><h4>Eaten, date unknown</h4><p>{foods.undated.join(", ")}</p></>}</>}</>}
-  </section>;
 }
 
 export default function CarePanel({ session, onUnauthorized }: { session: Session; onUnauthorized: () => void }) {
@@ -252,7 +231,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
     <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={proposal => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)])} />
-    <FoodHistory key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
+    <CareFoods key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
     <section aria-label="Today's timeline" className="care-timeline"><h3>{timeline && timeline.day !== timeline.today ? `Timeline for ${timeline.day}` : "Today"}{timeline?.day_emoji && ` ${timeline.day_emoji.emoji}`}</h3>

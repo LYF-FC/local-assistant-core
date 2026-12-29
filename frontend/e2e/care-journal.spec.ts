@@ -405,6 +405,13 @@ test("the food history follows what was saved and corrected, on a phone screen (
   await entry.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(foods).toContainText("baked apple");
   await expect(foods).not.toContainText("mashed pear");
+  // Slice B: a food left out is in its own list only, until it is brought back.
+  await foods.getByRole("button", { name: "Leave out: rolled oats", exact: true }).first().click();
+  await expect(foods.getByRole("status")).toContainText("rolled oats: saved for both parents.");
+  await expect(foods.getByRole("button", { name: "Leave out: rolled oats", exact: true })).toHaveCount(0);
+  await foods.getByRole("button", { name: "Bring back: rolled oats", exact: true }).click();
+  await expect(foods.getByRole("button", { name: "Leave out: rolled oats", exact: true }).first()).toBeVisible();
+  expect(await fitsTheScreen(page)).toBe(true);
   // Spec 135: the day summary counts this meal and fits the phone.
   const summary = page.getByRole("region", { name: "Day summary", exact: true });
   await expect(summary).toContainText("Feeding");

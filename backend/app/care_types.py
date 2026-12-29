@@ -148,6 +148,7 @@ class Feeding(_Values):
     amount_ml: Amount | None = None
     duration_min: Minutes | None = None
     foods: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    meal: Literal["breakfast", "lunch", "snack", "dinner"] | None = None
 
 
 class Diaper(_Values):
@@ -507,6 +508,19 @@ class CorrectRequest(JournalOnly):
 class VoidRequest(JournalOnly):
     expected_revision: int = Field(strict=True, ge=1)
     reason: Medium
+
+
+FOOD_ACTIONS = ("paused", "resumed", "excluded", "brought_back")
+
+
+class FoodDecisionRequest(JournalOnly):
+    """``expected_decision`` and ``symptom_id`` are what the parent saw: the food's latest decision (0: none) and the
+    symptom the question was about (null: no question)."""
+
+    food: Short
+    action: Literal["paused", "resumed", "excluded", "brought_back"]
+    expected_decision: int = Field(strict=True, ge=0, le=2**31 - 1)
+    symptom_id: uuid.UUID | None
 
 
 def canonical_json(value: object) -> bytes:

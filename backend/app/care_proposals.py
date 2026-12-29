@@ -281,6 +281,18 @@ EAT_VERBS = re.compile(
     r"\b(?:ate|eats|eating|had|mange|mangé|a mange|comio|comió|tomo)\s+(?P<foods>.+)$",
     re.IGNORECASE,
 )
+# Which meal it was (spec 134 slice B), on folded text. "Petit dejeuner" comes first: it is not a lunch.
+MEALS = {
+    "breakfast": r"petit[- ]dejeuner|breakfast|desayuno",
+    "lunch": r"dejeuner|lunch|almuerzo",
+    "snack": r"gouter|snack|merienda",
+    "dinner": r"dinner|diner|cena",
+}
+MEAL = re.compile(
+    r"(?:\b(?:for|at|during|au|pour|comme|para|en|de|as|a)\s+)?(?:\b(?:the|a|le|el|la)\s+)?\b(?:"
+    + "|".join(f"(?P<{name}>{words})" for name, words in MEALS.items())
+    + r")\b"
+)
 CONJUNCTION = re.compile(r"\s+(?:and|et|y|with|avec|con|&)\s+|,", re.IGNORECASE)
 SPLITTERS = re.compile(
     r"[;!?\n]+|(?<!\b[ap]\.m)\.(?=\s|$)|\s+(?:then|puis|ensuite|luego|despues|después)\s+",
@@ -539,6 +551,17 @@ def only_details(piece: str) -> bool:
     return re.search(r"[^\W\d_]", DAY_WORDS.sub(" ", fold(piece))) is None
 
 
+def same_meal(before: str, piece: str) -> bool:
+    """ "Ate carrots and chicken for lunch" is one meal: "chicken for lunch" is a meal only by the word "lunch"."""
+    folded = fold(piece)
+    return (
+        EAT_VERBS.search(before) is not None
+        and MEAL.search(fold(before)) is None
+        and classify(folded) == ["feeding"]
+        and not classify(MEAL.sub(" ", folded))
+    )
+
+
 def fragments(text: str) -> list[str]:
     return [piece for piece, _ in grouped(text)]
 
@@ -564,7 +587,11 @@ def grouped(text: str) -> list[tuple[str, int]]:
             halves = AND_SPLIT.split(piece)
             # Split on a conjunction only when each side is itself a recognised event.
             if len(halves) > 1 and all(len(classify(fold(h))) == 1 for h in halves):
-                result.extend((h.strip(), sentence) for h in halves)
+                for half in halves:
+                    if result and result[-1][1] == sentence and same_meal(result[-1][0], half):
+                        result[-1] = (f"{result[-1][0]}, {half.strip()}", sentence)
+                    else:
+                        result.append((half.strip(), sentence))
             else:
                 result.append((piece, sentence))
     return result[:20]
@@ -848,7 +875,14 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
         if (m := MINUTES.search(fragment)) is not None:
             values["duration_min"] = int(m["n"])
             used["duration_min"] = m.span()
-        eaten = EAT_VERBS.search(fragment)
+        written = {m.lastgroup for m in MEAL.finditer(folded)}
+        if len(written) == 1:
+            values["meal"] = written.pop()
+        eaten = fragment
+        if len(folded) == len(fragment):  # "carrots for lunch": the food is "carrots"
+            for m in reversed(list(MEAL.finditer(folded))):
+                eaten = eaten[: m.start()] + " " * (m.end() - m.start()) + eaten[m.end() :]
+        eaten = EAT_VERBS.search(eaten)
         if eaten:
             body = CLOCK.sub("", eaten["foods"])
             foods = [f.strip(" .") for f in CONJUNCTION.split(body)]
@@ -947,8 +981,18 @@ def followups_for(entry_type: str, values: dict) -> list[dict]:
         and "amount_ml" not in values
         and values.get("kind") in {"bottle", None}
         and "foods" not in values
+        and "meal" not in values
     ):
         result.append({"field": "amount_ml", "kind": "number", "label": "How many ml? (optional)"})
+    if entry_type == "feeding" and "foods" in values and "meal" not in values:
+        result.append(
+            {
+                "field": "meal",
+                "kind": "choice",
+                "label": "Which meal was it? (optional)",
+                "options": list(MEALS),
+            }
+        )
     if entry_type == "diaper" and "kind" not in values:
         result.append(
             {
