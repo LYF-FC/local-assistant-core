@@ -8,6 +8,7 @@ import pytest
 from app import care_proposals as proposals
 
 PARIS = ZoneInfo("Europe/Paris")
+NEW_YORK = ZoneInfo("America/New_York")
 NOW = datetime(2026, 12, 22, 15, 0, tzinfo=UTC)  # 16:00 in Paris
 
 
@@ -238,3 +239,65 @@ def test_the_day_before_keeps_its_own_length():
     p = told("slept from 20:00 to 7:00", datetime(2026, 3, 29, 19, 0, tzinfo=UTC))
     assert "end later than now" in p["question"]["prompt"]
     assert p["values"]["duration_min"] == 600
+
+
+def instants(p):
+    return [o["occurrence"].get("at") for o in p["question"]["options"]]
+
+
+# Tuesday 27 October and Tuesday 31 March 2026: "Sunday" is the day the clocks changed.
+AFTER_AUTUMN = datetime(2026, 10, 27, 11, 0, tzinfo=UTC)
+AFTER_SPRING = datetime(2026, 3, 31, 10, 0, tzinfo=UTC)
+TWICE = ["2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z"]
+
+
+@pytest.mark.parametrize(
+    "now, text",
+    [
+        (AFTER_AUTUMN, "bottle 120 ml sunday at 2:30"),  # a weekday
+        (AUTUMN.replace(hour=0, minute=5), "bottle 120 ml at 2:30 on 25/10"),  # later than now
+        (datetime(2027, 1, 5, 11, 0, tzinfo=UTC), "bottle 120 ml at 2:30 on 25/10"),  # last year
+        (datetime(2026, 10, 26, 0, 0, tzinfo=UTC), "bottle 120 ml at 2:30"),  # yesterday
+        (datetime(2026, 10, 26, 11, 0, tzinfo=UTC), "bottle 120 ml yesterday at 2:30"),
+    ],
+)
+def test_every_day_offered_in_the_repeated_hour_offers_both_times(now, text):
+    p = told(text, now)
+    found = [i for i in instants(p) if i is not None]
+    if now.hour == 0 and now.day == 25:
+        assert found == []  # both are still to come: only now, or no time
+    else:
+        assert found == TWICE
+    labels = [o["label"] for o in p["question"]["options"]]
+    assert len(set(labels)) == len(labels)
+
+
+def test_a_weekday_in_the_skipped_hour_says_what_the_clock_showed():
+    p = told("bottle 120 ml sunday at 2:30", AFTER_SPRING)
+    assert instants(p)[0] == "2026-03-29T01:30:00Z"
+    assert "at 03:30, as 02:30 did not exist" in p["question"]["options"][0]["label"]
+
+
+def test_a_date_with_two_readings_checks_each_of_them():
+    """1/11 is 1 November, when the clocks of New York went back, or 11 January."""
+    p = told("bottle 120 ml at 1:30 on 1/11", datetime(2026, 12, 1, 12, 0, tzinfo=UTC), NEW_YORK)
+    assert instants(p) == ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z", "2026-01-11T06:30:00Z"]
+
+
+@pytest.mark.parametrize(
+    "now, text",
+    [
+        (AFTER_AUTUMN, "slept sunday from 2:30 to 7:00"),
+        (AFTER_SPRING, "slept sunday from 2:30 to 7:00"),
+        (datetime(2026, 10, 26, 0, 0, tzinfo=UTC), "slept from 2:30 to 7:00"),
+    ],
+)
+def test_a_range_on_an_offered_day_never_guesses_its_length(now, text):
+    p = told(text, now)
+    assert "duration_min" not in p["values"]
+    assert [f["field"] for f in p["followups"]][-1] == "duration_min"
+
+
+def test_a_range_on_an_offered_day_keeps_a_length_that_is_certain():
+    p = told("slept saturday from 20:30 to 7:00", AFTER_AUTUMN)
+    assert p["values"]["duration_min"] == 690

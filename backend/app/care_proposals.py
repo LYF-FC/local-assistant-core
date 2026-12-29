@@ -857,11 +857,20 @@ def ends_later(occurrence: dict, length: int, now: datetime, zone: ZoneInfo) -> 
     if start + timedelta(minutes=length) <= now + timedelta(minutes=FUTURE_TOLERANCE_MINUTES):
         return None
     local = start.astimezone(zone)
-    before = datetime.combine(local.date() - timedelta(days=1), local.time(), tzinfo=zone)
+    day, clock = local.date() - timedelta(days=1), (local.hour, local.minute)
+    text = "The day before at that time"
+    # The hour the clocks repeat gives two answers. For the one they skip, the parent sets the time.
+    before = [
+        (
+            text if len(meant) == 1 else f"{text}, the {name} one",
+            {"precision": "exact", "at": iso_utc(at)},
+        )
+        for meant in [readings(day, clock, zone)]
+        for name, at in zip(("first", "second"), meant, strict=False)
+    ]
     return choose_when(
         "That would end later than now. Which start did you mean?",
-        [("The day before at that time", {"precision": "exact", "at": iso_utc(before)})]
-        + NOW_OR_NO_TIME,
+        [*before, *NOW_OR_NO_TIME],
     )
 
 
@@ -1102,6 +1111,24 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             "at": iso_utc(datetime.combine(day, time(*clock), tzinfo=zone)),
         }
 
+    def choices(day: date, text: str | None = None) -> list[tuple[str, dict]]:
+        """The answers one day gives: two in the hour the clocks repeat. A time they skipped says what it became."""
+        if clock is None:
+            return [(text or day.isoformat(), on(day))]
+        meant = readings(day, clock, zone)
+        told = f"{clock[0]:02d}:{clock[1]:02d}"
+        where = text or day.isoformat()
+        if len(meant) == 2:
+            return [
+                (f"{where}, the {name} {told}", {"precision": "exact", "at": iso_utc(at)})
+                for name, at in zip(("first", "second"), meant, strict=True)
+            ]
+        occurrence = on(day)
+        if not meant:
+            later = datetime.fromisoformat(occurrence["at"]).astimezone(zone)
+            return [(f"{where} at {later:%H:%M}, as {told} did not exist", occurrence)]
+        return [(text or occurrence["at"], occurrence)]
+
     def is_future(occurrence: dict) -> bool:
         if entry_type == "appointment":
             return False
@@ -1111,9 +1138,6 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             return False
         at = datetime.fromisoformat(occurrence["at"])
         return (at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
-
-    def label(occurrence: dict) -> str:
-        return occurrence.get("on") or occurrence["at"]
 
     blanked = "".join(blank)
     if ago is not None:
@@ -1126,7 +1150,7 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         days = [today - timedelta(days=back or 7)]
         if back == 0:
             days.insert(0, today)
-        options = [(label(o), o) for o in map(on, days) if not is_future(o)]
+        options = [c for day in days for c in choices(day) if not is_future(c[1])]
         if not options or not all(occurrence_is_valid(o) for _, o in options):
             return exact, None, blanked, understood
         prompt = (
@@ -1136,7 +1160,7 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         )
         return exact, choose_when(prompt, [*options, *NOW_OR_NO_TIME]), blanked, []
     elif dates:
-        usable: list[tuple[dict, bool]] = []
+        usable: list[tuple[date, bool]] = []
         for day, written in dates:
             moved = False
             if day > today and entry_type != "appointment" and not written:
@@ -1145,21 +1169,21 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
                 except ValueError:
                     continue
             if occurrence_is_valid(on(day)) and not is_future(on(day)):
-                usable.append((on(day), moved))
+                usable.append((day, moved))
         if len(usable) > 1:
             prompt = "That date can be read two ways. Which did you mean?"
-            options = [(label(o), o) for o, _ in usable]
+            options = [c for day, _ in usable for c in choices(day)]
             return exact, choose_when(prompt, options), blanked, []
         if len(usable) == 1 and usable[0][1]:
             prompt = "That date is later than today. Which did you mean?"
-            options = [(label(usable[0][0]), usable[0][0]), *NOW_OR_NO_TIME]
+            options = [*choices(usable[0][0]), *NOW_OR_NO_TIME]
             return exact, choose_when(prompt, options), blanked, []
         if not usable:
             if not occurrence_is_valid(on(dates[0][0])):
                 return exact, None, blanked, understood
             prompt = "That date is later than today. Which did you mean?"
             return exact, choose_when(prompt, NOW_OR_NO_TIME), blanked, []
-        occurrence = usable[0][0]
+        occurrence = on(usable[0][0])
     else:
         back = offsets[0] if offsets else 0
         occurrence = exact if clock is None and not back else on(today - timedelta(days=back))
@@ -1168,8 +1192,8 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         if is_future(occurrence):
             if back:
                 return exact, None, blanked, understood
-            earlier = on(today - timedelta(days=1))
-            options = [("Yesterday at that time", earlier), ("Now (entry time)", exact)]
+            earlier = choices(today - timedelta(days=1), "Yesterday at that time")
+            options = [*earlier, ("Now (entry time)", exact)]
             question = choose_when("That time is later than now. Which did you mean?", options)
             return occurrence, question, blanked, []
     if not occurrence_is_valid(occurrence):
