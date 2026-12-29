@@ -96,6 +96,8 @@ async function openJournal(page: Page) {
   await expect(importer(page).getByLabel("Note file", { exact: true })).toBeVisible();
 }
 async function choose(page: Page, paragraphs: string[], media: Buffer | null = null) {
+  // After an import the field stays closed until the timeline is read again. A person cannot press it; a script could.
+  await expect(importer(page).getByLabel("Note file", { exact: true })).toBeEnabled();
   const response = page.waitForResponse(r => r.url().endsWith("/api/v1/care/import/preview") && r.request().method() === "POST");
   await importer(page).getByLabel("Note file", { exact: true }).setInputFiles(file(paragraphs, media));
   expect((await response).status()).toBe(200);
