@@ -125,6 +125,9 @@ async function requestApproval(page: Page, tap: boolean) {
   await expect(page.getByRole("heading", { name: "Approval requested", exact: true })).toBeVisible();
   const code = (await page.locator("strong").innerText()).trim();
   expect(code).toMatch(/^[A-Z0-9]{8}$/);
+  // From a Home Screen icon there is no Back or Reload button (spec 133).
+  await click("Back to Butler");
+  await expect(page.getByRole("link", { name: "Check again", exact: true })).toBeVisible();
   return code;
 }
 async function enrolAndLink(page: Page, slug: string, person: string, tap: boolean) {

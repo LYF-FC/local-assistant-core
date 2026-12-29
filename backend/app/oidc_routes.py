@@ -43,11 +43,13 @@ class Unavailable(Exception):
 
 def page(title: str, body: str, status: int = 200, *, form: bool = False) -> HTMLResponse:
     """A plain page. A page that holds a form is served with ``same-origin`` referrer policy: under the API-wide
-    ``no-referrer`` a browser sends ``Origin: null`` on the form post and the exact-origin guard refuses it."""
+    ``no-referrer`` a browser sends ``Origin: null`` on the form post and the exact-origin guard refuses it.
+    Every page links back to Butler: opened from a Home Screen icon there is no Back button (spec 133)."""
     html = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}</main></body></html>"
+        f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}"
+        '<p><a href="/">Back to Butler</a></p></main></body></html>'
     )
     response = HTMLResponse(html, status_code=status)
     if form:
