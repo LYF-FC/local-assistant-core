@@ -28,7 +28,9 @@ from pydantic import (
 
 LOCK_NAMESPACE = 1508311
 MERGE_WINDOW_MINUTES = 30
-SAME_PARENT_MEDICINE_WINDOW_HOURS = 4  # owner decision of 24 December 2026 (C9)
+MEDICINE_WINDOW_HOURS = (
+    4  # owner decisions: same parent (C9, 24 December 2026), both parents (28 December 2026)
+)
 FUTURE_TOLERANCE_MINUTES = 5
 EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)

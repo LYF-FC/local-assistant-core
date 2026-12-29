@@ -18,12 +18,14 @@ function payload(items: Item[]): ConfirmItem[] {
 }
 
 /** The question about a likely duplicate. Another parent's entry asks "same event?"; the same parent's own medicine asks
- * whether it is the same entry or a separate dose. Neither says anything about how much or how often to give. */
+ * whether it is the same entry or a separate dose; the other parent's medicine asks whether it is the same dose or a new
+ * one (spec 130). None says anything about how much or how often to give. */
 function duplicateQuestion(item: Item, me: string, timezone: string) {
   const found = item.candidate as Entry;
   const detail = describeValues(found.values);
   const what = `${title(found.type)}${detail && ` · ${detail}`} at ${occurrenceLabel(found.occurrence, timezone)}`;
   if (found.type === "medicine" && found.actor?.id === me) return { text: `You already saved ${what}. Is this the same entry, entered twice, or a separate dose?`, same: "Same entry", different: "Separate dose" };
+  if (found.type === "medicine") return { text: `${item.notice ? `${item.notice} ` : ""}${person(found)} already saved ${what}. Is this the same dose, or a new one?`, same: "Same dose", different: "New dose" };
   return { text: `${item.notice || "A similar entry was already saved."} ${person(found)} saved ${what}. Is this the same event?`, same: "Same event", different: "Different event" };
 }
 const lists = { entries: "the timeline", date_only: "the date-only list", uncertain: "the time-unknown list", voided: "the voided list" } as const;
