@@ -119,4 +119,3 @@ export default function CareImport({ journalId, csrf, timezone, onDone, onFailur
     {message &&<p role="status">{message}</p>}
   </section>;
 }
-

@@ -53,3 +53,31 @@ Written after the spec, plan and tasks were amended, then checked against the co
 ### What remains
 
 A1: review of the merge, in particular the medicine window (no importer test for a repeated medicine across both parents was added). The owner decisions in spec.md are unchanged. The status records are updated in the A6 step.
+
+## Reconciliation pass (t_a99a61b5): pinned base `3c00c98` (PR #193) merged
+
+Written after the spec, plan and tasks were amended, then checked against the code.
+
+### Implemented
+
+- `3c00c98e17408a6c65a85a2841f3f061595a1795` (PR #193, vaccine record, Spec 138) merged `--no-ff` into `6abe135`. Its first parent is `8f0cc43`, the earlier pinned base. Parents of the new merge commit: `6abe135` and `3c00c98`.
+- Two textual conflicts resolved by keeping both sides. `CarePanel.tsx` history line: `describeValues(r.values, true)` from main plus the importer's "imported from note, line N". `scripts/care-browser-fixtures.py` audit markers: the union of both lists.
+- `CareImport.tsx`: the blank line at the end of the file removed (`git diff --cached --check` clean).
+- No migration, grant, table, dependency, JSON adapter or private data. `scripts/test-containers.sh` is unchanged and still runs `care-journal.spec.ts` and `care-import.spec.ts`.
+
+### Tested, at which level
+
+- `make check` as a whole did not finish: it was stopped at its time limit at about 58% of the backend run (in `test_operations_recovery_status.py`), with no failure shown before that. Its parts were run separately.
+- `ruff check` and `ruff format --check`: passed (inside the `make check` run).
+- Backend SQLite unit and route level, 13 files (`test_care_vaccines`, `_import`, `_import_limits`, `_note`, `_docx`, `_journal`, `_export`, `test_binary_upload`, `test_mvp_leakage`, `test_care_foods`, `_food_history`, `_medicine_reader`, `_proposals`): 524 passed.
+- Frontend `npm test`: 1555 passed (60 files). `npm run build`: passed (chunk-size warning only).
+- `scripts/check_repository.py`: passed. `scripts/care-browser-fixtures.py` byte-compiles; it only runs in the browser container.
+- `bandit -r app ../pdf-worker -q`: exit 1 on two findings in `app/care_docx.py` (B405 low, B314 medium: the stdlib XML parser in the importer's `.docx` reader). The file is unchanged by this pass, so the finding comes from the importer, not the merge. Not fixed here (R2); for A1 to decide.
+
+### Not run
+
+- The rest of the non-integration backend suite (outside the 13 files and the first 58%). All PostgreSQL tests. All browser tests, including the merged fixtures. Hosted CI. No test imports a note and then records or reads a vaccine, or exports an imported entry.
+
+### What remains
+
+A1: review of the merge; the bandit finding in `care_docx.py`; the owner decisions in spec.md (unchanged). The status records are updated in the A6 step.

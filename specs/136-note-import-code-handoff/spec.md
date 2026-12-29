@@ -6,6 +6,10 @@ Slice brief: kanban task t_58011bb2 (A3, "prepare the existing Spec 136 importer
 
 The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-note-import`) was built on main `ba3f598`. Main has moved on: the slice brief pins `8f0cc43` (PR #192), reached after a first merge of `ffed623` (PR #181) was found to be the wrong base. This slice produces a clean local review candidate: the pinned main `8f0cc43` merged into the importer, conflicts resolved, the existing `.docx` flow unchanged, and a written account of what the importer touches that A1 must decide on. It adds no feature.
 
+## Reconciliation pass (t_a99a61b5)
+
+Slice brief t_a99a61b5 pins `3c00c98e17408a6c65a85a2841f3f061595a1795` (PR #193, the childcare vaccine record, Spec 138; it has `8f0cc43` as first parent). It is merged `--no-ff` into `6abe135`. A1 reported conflicts in `CarePanel.tsx` and `scripts/care-browser-fixtures.py`; both are resolved (see "Overlap"). The one whitespace warning in `CareImport.tsx` (blank line at end of file) is removed. Nothing else in the importer is edited. The requirements below (R1 to R6) apply unchanged to this pass.
+
 ## Pinned identities
 
 | Item | Value |
@@ -13,6 +17,7 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 | Importer commit (second-parent line) | `28a35b73a6d36ddb766cfee5096a520804666298` (parents `1ae6388` importer branch, `ba3f598` main) |
 | Importer-only diff | `git diff ba3f598 28a35b7`: 30 files, +3117 / -49 |
 | Target base (slice brief t_dd652d94) | `8f0cc43eab2e371ae98a5d9de4efccc623eaece9` (PR #192) |
+| Target base (slice brief t_a99a61b5) | `3c00c98e17408a6c65a85a2841f3f061595a1795` (PR #193, vaccine record) |
 | Earlier, wrong base | `ffed623` (PR #181), merged in `3828fd8`; it is an ancestor of the pinned base but not the base itself |
 
 ## Requirements
@@ -53,6 +58,8 @@ The importer (commit `28a35b7`, branch `work/gamma-private-import/a3-repeatable-
 Textual conflicts in the first merge (`ffed623`; six files, resolved by keeping both sides): `care_routes.py` (import routes and the export route), `mvp_leakage_inventory.py` (route credits), `CarePanel.tsx` and `care-api.test.ts` (import lists), `scripts/care-browser-fixtures.py` (audit marker list and the two audit assertions), and the Spec 121 `convergence.md` (two sections). Files edited by both sides and merged without conflict: `care_journal.py`, `care-api.ts`, `styles.css`, `scripts/test-containers.sh`. Semantic clash found by a test, not by a textual conflict: the export (see Recovery). Only one added line outside conflict resolution.
 
 Second merge (`8f0cc43`), four textual conflicts: `care_journal.py` (the duplicate-question docstring, and the medicine window: main's `given` list is kept, the importer's own-entries list `mine` and the `seen` set are gone, `any_actor` still applies to the first window); `CarePanel.tsx` (both import lists: `CareImport` and `CareDaySummary`, `loadFoods`, `needsName`, `Food`, `Foods`); `care-api.test.ts` (both import lists); `styles.css` (`.care-import` and `.care-summary` rules). Behaviour change to check: a medicine entry within 4 hours is now matched against the importing parent's own entries only through main's rule (either parent), not through a separate importer list. Whether a repeated medicine from the same parent still yields the same question as before the merge was checked only by the existing tests (see convergence.md).
+
+Third merge (`3c00c98`), two textual conflicts. `CarePanel.tsx`, the entry-history line: main's version passes `full = true` to `describeValues` (so vaccine details show in full); the importer's version appends " · imported from note, line N". The merged line has both. `scripts/care-browser-fixtures.py`, the audit-leak marker list: main added "Dr Synthetic" and "SYN-001", the importer added "carrot", "08:30 bottle" and "line_key"; the merged list has all of them. Files merged without conflict that both sides touched: `care_journal.py`, `care_routes.py`, `care_types.py`, `care-api.ts`, `mvp_leakage_inventory.py`. Vaccine entries are not produced by the importer, and no test imports a note and then records or reads a vaccine; that combination is untested. This pass adds no migration or grant (main's PR #193 added none either, per its own spec; not re-audited here).
 
 ## Open questions (none answered by the owner)
 

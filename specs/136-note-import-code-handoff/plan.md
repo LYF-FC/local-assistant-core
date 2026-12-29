@@ -7,5 +7,7 @@
 5. Run `make check` (backend ruff and non-integration pytest, frontend `npm test` and build, policy scripts).
 6. Write the findings for A1 (migration/grants, recovery, erase) in spec.md; write convergence.md with what ran at which level and what did not.
 
+7. Reconciliation pass (t_a99a61b5): merge `3c00c98` (PR #193) into `6abe135` with `--no-ff`; resolve the `CarePanel.tsx` history line and the `care-browser-fixtures.py` marker list by keeping both sides; remove the blank line at the end of `CareImport.tsx`; rerun `make check`. Checks of unchanged behaviour from the earlier passes are not repeated beyond what `make check` covers.
+
 Rollback: discard the branch; the importer branch and main are unchanged.
 Data: synthetic only. No migration, grant, dependency or network use.

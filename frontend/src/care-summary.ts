@@ -25,6 +25,7 @@ function detail(type: EntryType, entries: Entry[]): string {
   // Names only. Doses are never added up here: the entries below show each one.
   if (type === "medicine") return tally(entries.map(e => String(e.values.name ?? "name not recorded")));
   if (type === "diaper") return tally(entries.map(e => (e.values.kind === "both" ? "wet and dirty" : String(e.values.kind ?? "kind not recorded"))));
+  if (type === "vaccine") return entries.map(e => `${e.values.name ?? "name not recorded"}${e.values.status === "planned" ? " (planned)" : ""}`).join(", ");
   if (type === "hygiene") return tally(entries.map(e => String(e.values.kind ?? "kind not recorded").replace("_", " ")));
   return "";
 }

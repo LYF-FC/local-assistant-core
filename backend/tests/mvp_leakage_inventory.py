@@ -593,6 +593,15 @@ group(
         ),
         (
             "POST",
+            "/vaccines",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_vaccines.py::test_everyone_else_is_refused_alike",
+            ),
+        ),
+        (
+            "POST",
             "/foods",
             credited(
                 CARE_REASON,

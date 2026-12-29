@@ -11,6 +11,7 @@ export type Entry = { id: string; journal_id: string; type: EntryType; revision:
 export type Journal = { id: string; timezone: string };
 export type Food = { name: string; first_on: string; last_on: string; times: number };
 export type Foods = { today: string; total: number; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
+export type Vaccines = { today: string; given: Entry[]; planned: Entry[]; truncated: boolean };
 export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
 export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
@@ -81,6 +82,12 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
   }
   const cut = v.truncated as Truncated;
   return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+}
+export function parseVaccines(v: unknown, journal: string): Vaccines {
+  if (!object(v) || v.journal_id !== journal || !day(v.today) || typeof v.truncated !== "boolean") invalid();
+  const given = entries(v.given, journal), planned = entries(v.planned, journal);
+  if (given.some(e => e.type !== "vaccine" || e.values.status === "planned") || planned.some(e => e.type !== "vaccine" || e.values.status !== "planned")) invalid();
+  return { today: v.today, given, planned, truncated: v.truncated };
 }
 export function parseFoods(v: unknown, journal: string): Foods {
   if (!object(v) || v.journal_id !== journal || !day(v.today) || !Number.isSafeInteger(v.total) || (v.total as number) < 0 || typeof v.truncated !== "boolean" || !Array.isArray(v.undated) || v.undated.length > 100 || !v.undated.every(n => text(n, 64))) invalid();
@@ -186,6 +193,11 @@ export async function loadFoods(journal: string, csrf: string, signal?: AbortSig
   if (status !== 200) throw new CareError(status, json);
   return parseFoods(json, journal);
 }
+export async function loadVaccines(journal: string, csrf: string, signal?: AbortSignal): Promise<Vaccines> {
+  const { status, json } = await request("/vaccines", { journal_id: journal }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseVaccines(json, journal);
+}
 export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal): Promise<Proposal[]> {
   const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
@@ -230,7 +242,7 @@ export const correctable: Record<EntryType, Field[]> = {
   mood: [{ name: "mood", label: "mood", kind: "choice", options: ["calm", "happy", "fussy", "crying", "tired", "other"] }],
   growth: [{ name: "weight_g", label: "weight g", kind: "number" }, { name: "length_cm", label: "length cm", kind: "number" }, { name: "head_cm", label: "head cm", kind: "number" }],
   milestone: [{ name: "text", label: "text", kind: "text", required: true }],
-  vaccine: [{ name: "name", label: "name", kind: "text" }],
+  vaccine: [{ name: "name", label: "name", kind: "text" }, { name: "status", label: "status", kind: "choice", options: ["given", "planned"] }, { name: "doctor", label: "doctor", kind: "text" }, { name: "address", label: "address", kind: "text" }, { name: "phone", label: "phone", kind: "text" }, { name: "lot", label: "lot number", kind: "text" }],
   appointment: [{ name: "title", label: "title", kind: "text" }, { name: "details", label: "details", kind: "text" }],
 };
 /** Turn the form's raw text per field into the correction request fields: what to set and what to clear. */
@@ -255,8 +267,9 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
 }
 
 const labels: Record<string, string> = { amount_ml: "ml", duration_min: "min", weight_g: "g", length_cm: "cm", head_cm: "cm head" };
-export function describeValues(entryValues: Values): string {
-  return Object.entries(entryValues).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "text" || key === "title" || key === "name" ? String(value) : String(value))).join(" · ");
+/** A doctor's address and phone stay out of the one-line form; the vaccine list and an entry's history show them. */
+export function describeValues(entryValues: Values, full = false): string {
+  return Object.entries(entryValues).filter(([key, value]) => full || !(key === "address" || key === "phone" || (key === "status" && value === "given"))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
 }
 export function clockLabel(instant: string, timezone: string): string {
   return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(instant));
