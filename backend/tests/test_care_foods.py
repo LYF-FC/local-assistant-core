@@ -1,5 +1,6 @@
 """Spec 134: the food history as a pure function."""
 
+import itertools
 from datetime import date
 
 import pytest
@@ -19,6 +20,7 @@ def names(foods):
         ("carrot", "Carrots", "some carrots", "a bit of carrot"),
         ("carotte", "Carottes", "des carottes", "un peu de carotte"),
         ("plátano", "platano", "un poco de plátano", "Plátanos"),
+        ("carotte", "carottes 🥕", "🥕 carotte"),
         ("oeuf", "l'oeuf", "l’oeuf", "d'oeuf"),
     ],
 )
@@ -49,7 +51,7 @@ def test_the_five_foods_eaten_longest_ago_come_first():
 def test_first_last_and_count_do_not_depend_on_the_order_of_entry():
     result = history([(D[5], ["Pear"]), (D[1], ["pears"]), (None, ["pear"])], set())
     assert result["longest_ago"] == [
-        {"name": "pear", "first_on": "2026-12-02", "last_on": "2026-12-06", "times": 3}
+        {"name": "Pear", "first_on": "2026-12-02", "last_on": "2026-12-06", "times": 3}
     ]
     assert result["offered_once"] == [] and result["undated"] == []
 
@@ -91,3 +93,23 @@ def test_nothing_recorded():
         "symptom_noted": [],
         "undated": [],
     }
+
+
+def test_the_shown_name_never_depends_on_the_order_the_meals_arrive_in():
+    servings = [
+        (D[1], ["pear"]),
+        (D[4], ["Pears"]),
+        (D[4], ["pear 🍐"]),
+        (None, ["PEAR"]),
+        (None, ["pears"]),
+    ]
+    shown = {
+        history(order, set())["longest_ago"][0]["name"]
+        for order in itertools.permutations(servings)
+    }
+    assert shown == {"pear 🍐"}
+
+
+def test_a_food_that_is_only_an_emoji_is_a_food_of_its_own():
+    result = history([(D[0], ["🍌"]), (D[1], ["🍎"])], set())
+    assert names(result["longest_ago"]) == ["🍌", "🍎"]

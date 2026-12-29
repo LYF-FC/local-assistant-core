@@ -8,6 +8,8 @@ Requested by the owner on 29 December 2026: keep every emoji the parents write, 
   screens, the one written last is shown.
 - R4. It is not a mood, a symptom or a diaper: it is not counted in the day summary, and "no poo" beside a date records nothing else.
 - R5. The server accepts pictures only, no letters, digits or markup, at most 16 characters. Emoji in notes stay as typed.
+- R7. A food keeps the emoji the parents typed with it, and "carotte 🥕" and "carotte" are one food in the history. The name
+  shown is that of the latest dated meal, with a fixed order for equal days (a finding on spec 134).
 - R6. Access, history, voiding and export are those of the journal. No migration, grant or role change.
 
 It is stored as an optional value of a dated mood entry, inside its existing snapshot. It can be removed by voiding that entry.
