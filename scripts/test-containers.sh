@@ -17,10 +17,19 @@ BUTLER_CI_CA_DIR=$(mktemp -d)
 export BUTLER_CI_CA_FILE="$BUTLER_CI_CA_DIR/root.crt"
 export COMPOSE_PROJECT_NAME=butler-ci
 export BUTLER_SPEECH_ENABLED=false
+# Spec 127: read only by external-access.override.yml. Synthetic, and on loopback in this disposable stack.
+export BUTLER_EXTERNAL_HOST=butler.example.test
+export BUTLER_LAN_ADDRESS=127.0.0.1
+export BUTLER_LAN_PORT=19444
+export BUTLER_PROXY_SECRET=5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e
+export BUTLER_OIDC_ISSUER=https://idp.localhost:19443
+export BUTLER_PROVIDER_HOST=idp.localhost
+export BUTLER_PROVIDER_ADDRESS=172.29.249.5:19443
 compose() { docker compose -f infra/core/compose.yml "$@"; }
 pdf_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml "$@"; }
 ocr_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml -f infra/core/ocr-background.override.yml --profile ocr-candidate "$@"; }
 oidc_compose() { docker compose -f infra/core/compose.yml -f infra/core/oidc-fake-provider.override.yml "$@"; }
+external_compose() { docker compose -f infra/core/compose.yml -f infra/core/external-access.override.yml -f infra/core/external-access-synthetic.override.yml "$@"; }
 answers_compose() { docker compose -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml "$@"; }
 archive_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml "$@"; }
 synthetic_compose() { docker compose -f infra/core/compose.yml -f infra/core/work-synthetic.override.yml "$@"; }
@@ -30,6 +39,7 @@ cleanup() {
   set +e
   if [[ "$status" != 0 ]]; then compose logs --no-color --tail 80; fi
   answers_compose down --volumes --remove-orphans
+  external_compose down --volumes --remove-orphans
   oidc_compose down --volumes --remove-orphans
   ocr_compose down --volumes --remove-orphans
   pdf_compose down --volumes --remove-orphans
@@ -192,6 +202,14 @@ PYLANES
   [[ "$BUTLER_OIDC_REFUSAL" == *"development or test option"* ]] || { echo 'OIDC authority file was not refused in the family environment' >&2; exit 1; }
   BUTLER_OIDC_BROWSER_TESTS=1 BUTLER_CI_EXTRA_CA_FILE="$BUTLER_OIDC_PROVIDER_CA" bash scripts/test-ci-browser.sh oidc-sign-in.spec.ts
   oidc_compose down --volumes --remove-orphans
+  # Spec 127: the same fake provider on the far side of the relay, and a script that plays the household reverse proxy.
+  external_compose up --build -d --wait --wait-timeout 240
+  external_compose run --rm -T migrate python - seed < scripts/oidc-browser-fixtures.py
+  external_compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$BUTLER_CI_CA_FILE"
+  external_compose cp fake_idp:/var/lib/butler-synthetic-filing/ca.crt "$BUTLER_OIDC_PROVIDER_CA"
+  [[ "$(external_compose exec -T provider_relay id -u)" == 10001 ]]
+  BUTLER_OIDC_PROVIDER_CA="$BUTLER_OIDC_PROVIDER_CA" python3 -B scripts/external-access-stack.py
+  external_compose down --volumes --remove-orphans
   # Fresh local-only simulated model phase; no existing host runtime is contacted.
   answers_compose up --build -d --wait --wait-timeout 180
   if answers_compose run --rm -T --no-deps api python - seed < scripts/browser-fixtures.py >/dev/null 2>&1; then

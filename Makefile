@@ -19,3 +19,4 @@ policy:
 	bash scripts/backup/test-install.sh
 	bash scripts/backup/test-restore-drill.sh
 	python3 -B scripts/test_recording.py
+	python3 -B scripts/test_external_access_config.py

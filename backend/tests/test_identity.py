@@ -156,7 +156,7 @@ def test_account_budget_persists_in_database_and_expires(auth_client, auth_store
                     AuthRateWindow.key == identity.digest("account:alice")
                 )
             )
-            == 6
+            == 5  # refused while waiting: not counted
         )
     now = identity.now_utc()
     monkeypatch.setattr(identity, "now_utc", lambda: now + timedelta(minutes=16))
@@ -166,8 +166,8 @@ def test_account_budget_persists_in_database_and_expires(auth_client, auth_store
 def test_source_budget_cannot_be_bypassed_with_forwarded_headers(auth_client, auth_store):
     # Pre-fill the source budget with atomic database calls, avoiding expensive test hashing.
     with auth_store.begin() as db:
-        for _ in range(30):
-            assert identity.attempt(db, "source:testclient", 30, identity.now_utc())
+        for _ in range(identity.PLACE_FAILURES):
+            assert identity.reserve_place(db, "source:testclient", identity.now_utc()) == 0
     assert login(auth_client, headers={"X-Forwarded-For": "different-source"}).status_code == 429
 
 

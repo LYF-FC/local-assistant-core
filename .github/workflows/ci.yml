@@ -37,7 +37,7 @@ jobs:
         working-directory: backend
       - run: python3 scripts/test_mvp01_owner.py && python3 -B scripts/test_mvp01_isolated_preflight.py
       # Local co-developer harness and host readiness: stand-ins and a loopback stub only; no model, container or download.
-      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py && python3 -B scripts/test_recording.py
+      - run: python3 -B scripts/cobrain/test_cobrain.py && python3 -B scripts/readiness/test_readiness.py && python3 -B scripts/test_recording.py && python3 -B scripts/test_external_access_config.py
       # Nightly backup script (spec 125): fake docker on PATH, real age; synthetic keys and data only.
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends age && bash scripts/backup/test-nightly.sh && bash scripts/backup/test-install.sh && bash scripts/backup/test-restore-drill.sh
       - id: scope
@@ -50,7 +50,7 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.backend == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -137,7 +137,7 @@ jobs:
           BUTLER_ENV: test
           BUTLER_LOCAL_UI_TESTS: '1'
           BUTLER_RECORDING_LANE: mocked-local
-        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts original-filing.spec.ts recording-selftest.spec.ts
+        run: npx playwright test --config playwright.local.config.ts documents-import.spec.ts documents-original.spec.ts invoice-ux.spec.ts original-filing.spec.ts recording-selftest.spec.ts sign-in-options.spec.ts
         working-directory: frontend
       - run: sudo apt-get install -y libnss3-tools age
       - run: bash scripts/test-containers.sh
