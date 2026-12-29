@@ -20,13 +20,15 @@ def caddy_block(name: str) -> str:
     return re.search(name + r" \{([^}]*)\}", text).group(1)
 
 
-def test_the_proxy_bound_is_scoped_to_exactly_the_two_import_routes_and_the_general_bound_is_kept():
+def test_the_proxy_bound_is_scoped_to_exactly_the_import_routes_and_the_general_bound_is_kept():
     text = (ROOT / "infra/core/Caddyfile").read_text()
     block = caddy_block("@care_note_import")
     assert "method POST" in block and "*" not in block
     assert block.split("path")[1].split() == [
         "/api/v1/care/import/preview",
         "/api/v1/care/import/confirm",
+        "/api/v1/care/import/reviewed/preview",
+        "/api/v1/care/import/reviewed/confirm",
     ]
     # Declared before the general handler, whose 64KB bound is unchanged and still the last of its kind.
     assert text.index("@care_note_import {") < text.index("handle {\n            request_body")

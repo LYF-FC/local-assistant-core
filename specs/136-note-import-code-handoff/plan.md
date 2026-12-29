@@ -13,3 +13,12 @@
 
 Rollback: discard the branch; the importer branch and main are unchanged.
 Data: synthetic only. No migration, grant or network use. The hardening pass declares one already-locked dependency (`defusedxml`).
+
+# Slice B
+
+- `backend/app/care_reviewed.py`: check and save one batch; `care_types.py`: its request; `care_routes.py`: two routes.
+- `backend/app/care_journal.py`: the duplicate question can skip entries of a reviewed file.
+- `frontend/src/care-reviewed.ts`, `CareReviewedImport.tsx`: reading, batches, questions, progress; opened from `CareImport.tsx`.
+- `infra/core/Caddyfile`: the two routes join the import request bound.
+
+Rollback: revert the code. Entries already imported are ordinary journal entries and stay readable.

@@ -583,6 +583,24 @@ group(
         ),
         (
             "POST",
+            "/import/reviewed/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
+            "/import/reviewed/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
             "/export",
             credited(
                 CARE_REASON,
@@ -607,6 +625,15 @@ group(
                 CARE_REASON,
                 CARE_ACCESS,
                 "test_care_food_history.py::test_everyone_else_is_refused_alike",
+            ),
+        ),
+        (
+            "POST",
+            "/foods/decide",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_food_history.py::test_nobody_else_can_decide_about_a_food",
             ),
         ),
     ],

@@ -30,10 +30,11 @@
             import butler_api_proxy
         }
         # Spec 121: the note import sends one .docx (at most 512 KiB, about 683 KiB as base64) in both the
-        # preview and the confirmation, plus the parent's choices. Only these two routes get this bound.
+        # preview and the confirmation, plus the parent's choices. Spec 136: a reviewed file comes in batches of
+        # at most 200 entries. Only these four routes get this bound.
         @care_note_import {
             method POST
-            path /api/v1/care/import/preview /api/v1/care/import/confirm
+            path /api/v1/care/import/preview /api/v1/care/import/confirm /api/v1/care/import/reviewed/preview /api/v1/care/import/reviewed/confirm
         }
         handle @care_note_import {
             request_body {

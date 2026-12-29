@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadFoods, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseFoods, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
+import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, decideFood, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadFoods, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseFoods, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -264,11 +264,33 @@ it("sets, keeps and clears a list typed with commas, and never drops one it did 
   expect(diffValues("feeding", before, { kind: "solid", foods: " , " })).toEqual({ values: {}, clear: ["foods"] });
   expect(diffValues("feeding", { kind: "solid" }, { kind: "solid", foods: "" })).toEqual({ values: {}, clear: [] });
 });
+const emptyFoods = { journal_id: J, today: "2026-12-22", total: 0, asked: [], due: [], paused: [], excluded: [], longest_ago: [], offered_once: [], symptom_noted: [], undated: [], truncated: false };
 it("reads the food history and refuses another journal, impossible dates and unbounded lists", async () => {
-  const food = { name: "pear", first_on: "2026-12-01", last_on: "2026-12-20", times: 3 };
-  const good = { journal_id: J, today: "2026-12-22", total: 1, longest_ago: [food], offered_once: [], symptom_noted: [], undated: [], truncated: false };
-  expect(parseFoods(good, J)).toEqual({ today: "2026-12-22", total: 1, longest_ago: [food], offered_once: [], symptom_noted: [], undated: [], truncated: false });
-  for (const bad of [{ ...good, journal_id: E }, { ...good, longest_ago: Array(6).fill(food) }, { ...good, longest_ago: [{ ...food, first_on: "2026-12-21" }] }, { ...good, longest_ago: [{ ...food, times: 0 }] }, { ...good, undated: [1] }, { ...good, truncated: undefined }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
+  const food = { name: "pear", first_on: "2026-12-01", last_on: "2026-12-20", times: 3, decision: 0 };
+  const good = { ...emptyFoods, total: 1, longest_ago: [food] };
+  const shown: Partial<typeof good> = { ...good };
+  delete shown.journal_id;
+  expect(parseFoods(good, J)).toEqual(shown);
+  for (const bad of [{ ...good, journal_id: E }, { ...good, longest_ago: Array(6).fill(food) }, { ...good, longest_ago: [{ ...food, first_on: "2026-12-21" }] }, { ...good, longest_ago: [{ ...food, times: 0 }] }, { ...good, longest_ago: [{ ...food, decision: undefined }] }, { ...good, undated: [1] }, { ...good, truncated: undefined }, { ...good, asked: undefined }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Access denied" }, 403)));
   await expect(loadFoods(J, "c")).rejects.toBeInstanceOf(CareError);
+});
+it("reads the food follow-ups and refuses an unknown due time, a question without its symptom and a held food without a decision", () => {
+  const food = { name: "egg", first_on: "2026-12-18", last_on: "2026-12-18", times: 1, decision: 0 };
+  const symptom = { entry_id: E, on: "2026-12-19", name: null };
+  const held = { name: "kiwi", decision: 4, since: "2026-12-20" };
+  const good = { ...emptyFoods, total: 3, asked: [{ ...food, symptom }], due: [{ ...food, due: "next_lunch" }], paused: [held], excluded: [held] };
+  const shown: Partial<typeof good> = { ...good };
+  delete shown.journal_id;
+  expect(parseFoods(good, J)).toEqual(shown);
+  for (const bad of [{ ...good, asked: [food] }, { ...good, asked: [{ ...food, symptom: { ...symptom, entry_id: "x" } }] }, { ...good, due: [{ ...food, due: "today" }] }, { ...good, paused: [{ ...held, decision: 0 }] }, { ...good, excluded: [{ ...held, since: "soon" }] }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
+});
+it("sends a food decision with what the parent saw, and says when the food changed", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(reply({ decision: 1, action: "paused", replayed: false }, 201)).mockResolvedValueOnce(reply({ detail: "", code: "food_changed" }, 409)).mockResolvedValueOnce(reply({ detail: "Access denied" }, 403));
+  vi.stubGlobal("fetch", fetchMock);
+  expect(await decideFood(J, { name: "egg", decision: 0, symptom: { entry_id: E } }, "paused", "c")).toBe("saved");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ journal_id: J, food: "egg", action: "paused", expected_decision: 0, symptom_id: E });
+  expect(await decideFood(J, { name: "egg", decision: 1 }, "resumed", "c")).toBe("changed");
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).symptom_id).toBeNull();
+  await expect(decideFood(J, { name: "egg", decision: 1 }, "resumed", "c")).rejects.toBeInstanceOf(CareError);
 });

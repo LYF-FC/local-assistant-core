@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { MAX_REQUEST_CHARS, confirmImport, describeValues, importMessage, previewImport, readNote, submissionKey } from "./care-api";
+import CareReviewedImport from "./CareReviewedImport";
+import { isReviewedFile } from "./care-reviewed";
 import type { Conflict, Entry, ImportChoice, ImportItem, ImportPreview } from "./care-api";
 
 // Spec 121 note import. The file is read in memory, sent to the preview and again to the confirmation, and
@@ -35,17 +37,19 @@ export default function CareImport({ journalId, csrf, timezone, onDone, onFailur
   const [content, setContent] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
+  const [reviewed, setReviewed] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const reset = () => { setContent(null); setPreview(null); setRows([]); attempt.current = null; if (input.current) input.current.value = ""; };
+  const reset = () => { setContent(null); setPreview(null); setRows([]); setReviewed(null); attempt.current = null; if (input.current) input.current.value = ""; };
   const patch = (ref: string, change: Partial<Row>) => setRows(list => list.map(row => row.item.ref === ref ? { ...row, ...change } : row));
 
   async function choose(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     reset(); setMessage("");
     if (!file || busy) return;
+    if (isReviewedFile(file)) { setReviewed(file); return; }
     setBusy(true);
     try {
       const encoded = await readNote(file);
@@ -91,8 +95,9 @@ export default function CareImport({ journalId, csrf, timezone, onDone, onFailur
   const blocked = rows.filter(r => r.item.blocked);
   const count = rows.filter(ready).length;
   return <section aria-label="Import a note" className="care-import"><h3>Import a note</h3>
-    <p className="hint">Choose a Word (.docx) note. Review it here before anything is saved. The file itself is not kept; each saved entry keeps its original line.</p>
-    <label>Note file<input ref={input} aria-label="Note file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e => void choose(e)} /></label>
+    <p className="hint">Choose a Word (.docx) note, or a note already reviewed (.json). Review it here before anything is saved. The file itself is not kept; each saved entry keeps its original line.</p>
+    <label>Note file<input ref={input} aria-label="Note file" type="file" accept=".docx,.json,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e => void choose(e)} /></label>
+    {reviewed && <CareReviewedImport chosen={reviewed} journalId={journalId} csrf={csrf} timezone={timezone} onDone={onDone} onFailure={onFailure} onClose={reset} />}
     {preview && <section aria-label="Import preview">
       <p role="status">{preview.counts.new + preview.counts.possible_duplicate + preview.counts.review} to review · {preview.counts.already_imported} already imported{preview.counts.not_in_file ? ` · ${preview.counts.not_in_file} saved earlier and not in this note (kept)` : ""}</p>
       <ul className="memory-list">{shown.map(row => <li key={row.item.ref}>

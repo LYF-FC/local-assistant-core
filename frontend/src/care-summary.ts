@@ -36,7 +36,7 @@ export function daySummary(timeline: Timeline): Row[] {
   const timezone = timeline.journal.timezone;
   return order.flatMap(type => {
     const timed = timeline.entries.filter(e => e.type === type && e.occurrence.at !== null);
-    const untimed = [...timeline.date_only, ...timeline.uncertain].filter(e => e.type === type);
+    const untimed = [...timeline.date_only, ...timeline.uncertain].filter(e => e.type === type && e.values.day_emoji === undefined); // the day's emoji is not a mood (spec 139)
     const all = [...timed, ...untimed];
     if (!all.length) return [];
     const minutes = timed.map(e => { const [h, m] = localTime(e.occurrence.at as string, timezone).split(":").map(Number); return h * 60 + m; }).sort((a, b) => a - b);

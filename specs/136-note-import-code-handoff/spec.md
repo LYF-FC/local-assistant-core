@@ -85,4 +85,25 @@ None. Nothing is sent anywhere; no AI call; synthetic fixtures only.
 
 ## Not in this slice
 
-The JSON adapter, any migration or grant, real data, an import run, a push, hosted CI, deployment, status records (updated in the A6 step).
+The JSON adapter (see slice B below), any migration or grant, real data, an import run, a push, hosted CI, deployment, status records (updated in the A6 step).
+
+# Slice B: a reviewed note
+
+**Status:** branch engineering, synthetic evidence only. **Author:** Claude chat, after the audited base `b3d647a`.
+
+A parent reviewed the historical note line by line outside Butler. The result is a JSON file of typed entries. This slice lets the same "Import a note" screen read that file. The `.docx` flow is unchanged.
+
+- B1. The phone accepts a `.json` file of format `butler-childcare-import`, version 2, in the journal's own time zone. It refuses a file with an entry that still needs a review, without a time or date, or with a repeated reference.
+- B2. The phone sends the entries in batches of at most 200. The original lines, the lines left out and the review remarks in the file are never sent. The file is not kept.
+- B3. The server checks each entry by the same rules as a typed one and saves it through the same step: parent access, journal lock, receipt, audit without contents. Only appointments and planned vaccines may lie ahead.
+- B4. The emoji beside a date (spec 139) becomes that day's journal entry. Vaccines keep their details (spec 138).
+- B5. An entry is known by its reference in the file. Once saved it is never written again, also after a correction or a cancellation. If a later file says something else, the journal keeps what it has and the screen counts the difference.
+- B6. An entry close to one that was not in the file is a question: leave it out (the default) or import it as a different event. Nothing is merged. Entries of the file are never questioned against each other: a parent already told them apart.
+- B7. Each batch is saved whole or not at all. After a stop or a lost connection the same file carries on where it stopped.
+- B8. The entry's history shows "imported from note, line N". The provenance keeps the reference and a digest, which no one sees in the application.
+- B9. An imported entry is history. It does not enter typical nights (spec 141) and starts no reminder.
+- B10. No migration, grant, role, model or outbound access. The four import routes share the existing 1 MiB request bound.
+
+**Limits a parent must know:** an import can only be undone entry by entry, and nothing can be erased (Q5 above is still open). Before a real import: the sign-in check, one restored backup and a fresh backup.
+
+**Answered for this slice:** Q12, Q14 and Q20. Q19 is unchanged: the export shows the line, not the reference.

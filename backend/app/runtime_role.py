@@ -387,6 +387,12 @@ def configure(connection, password: str) -> None:
                 "public.care_confirmation_receipts TO {}"
             ).format(sql.Identifier(ROLE))
         )
+        # Spec 134 slice B (migration 0063): the parents' decisions about foods, append-only.
+        cursor.execute(
+            sql.SQL("GRANT SELECT, INSERT ON public.care_food_decisions TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
         cursor.execute(
             sql.SQL("GRANT INSERT ON public.audit_events TO {}").format(sql.Identifier(ROLE))
         )

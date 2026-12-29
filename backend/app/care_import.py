@@ -23,6 +23,7 @@ from sqlalchemy import select
 from app import care_docx, care_note, identity
 from app import care_types as t
 from app.care_journal import (
+    REVIEWED,
     apply_items,
     audit,
     authority,
@@ -79,7 +80,11 @@ def imported_keys(db, journal_id) -> dict[str, object]:
     )
     for entry_id, snapshot in rows:
         proof = snapshot.get("provenance") if isinstance(snapshot, dict) else None
-        if isinstance(proof, dict) and proof.get("kind") == "note_import":
+        if (
+            isinstance(proof, dict)
+            and proof.get("kind") == "note_import"
+            and proof.get("format") != REVIEWED
+        ):
             known[str(proof.get("line_key"))] = entry_id
     return known
 

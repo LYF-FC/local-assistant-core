@@ -405,6 +405,13 @@ test("the food history follows what was saved and corrected, on a phone screen (
   await entry.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(foods).toContainText("baked apple");
   await expect(foods).not.toContainText("mashed pear");
+  // Slice B: a food left out is in its own list only, until it is brought back.
+  await foods.getByRole("button", { name: "Leave out: rolled oats", exact: true }).first().click();
+  await expect(foods.getByRole("status")).toContainText("rolled oats: saved for both parents.");
+  await expect(foods.getByRole("button", { name: "Leave out: rolled oats", exact: true })).toHaveCount(0);
+  await foods.getByRole("button", { name: "Bring back: rolled oats", exact: true }).click();
+  await expect(foods.getByRole("button", { name: "Leave out: rolled oats", exact: true }).first()).toBeVisible();
+  expect(await fitsTheScreen(page)).toBe(true);
   // Spec 135: the day summary counts this meal and fits the phone.
   const summary = page.getByRole("region", { name: "Day summary", exact: true });
   await expect(summary).toContainText("Feeding");
@@ -440,5 +447,21 @@ test("a planned vaccine is written down, then marked as given with its lot, on a
   await entry.getByRole("button", { name: "Save correction", exact: true }).click();
   await expect(record.getByRole("button", { name: /2026-01-10.*lot SYN-001/ })).toBeVisible();
   await expect(record).toContainText("None written down.");
+  expect(await fitsTheScreen(page)).toBe(true);
+});
+
+test("a day keeps one emoji, which either parent can change (spec 139)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  // Two days back: no other test writes there.
+  for (let i = 0; i < 2; i++) { const before = await timeline(page).getByRole("heading", { level: 3 }).innerText(); await timeline(page).getByRole("button", { name: "Previous day", exact: true }).click(); await expect(timeline(page).getByRole("heading", { level: 3 })).not.toHaveText(before); }
+  await timeline(page).getByRole("button", { name: "Choose the day's emoji", exact: true }).click();
+  await timeline(page).getByRole("button", { name: "celebration", exact: true }).click();
+  await expect(timeline(page).getByRole("heading", { level: 3 })).toContainText("🥳");
+  await timeline(page).getByRole("button", { name: "Change the day's emoji", exact: true }).click();
+  await timeline(page).getByRole("button", { name: "no poo", exact: true }).click();
+  await expect(timeline(page).getByRole("heading", { level: 3 })).toContainText("🚫💩");
+  await expect(timeline(page).getByRole("heading", { level: 3 })).not.toContainText("🥳");
   expect(await fitsTheScreen(page)).toBe(true);
 });

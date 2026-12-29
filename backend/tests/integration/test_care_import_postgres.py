@@ -287,3 +287,38 @@ def test_imported_content_is_absent_from_memory_and_answer_surfaces(fresh_databa
         # Counts and previews of the import are not visible to a household-only identity either.
         household = w.client("household")
         assert preview(household, w.main, note).status_code == 403
+
+
+def test_a_reviewed_file_is_saved_in_batches_and_never_twice_on_postgresql(fresh_database):
+    """Spec 136, slice B: provenance is searched in JSONB, and one full batch fits the statement limits."""
+    items = [
+        {
+            "ref": f"L{n:04d}-1",
+            "line": n + 1,
+            "type": "feeding",
+            "occurrence": {
+                "precision": "exact",
+                "at": f"2026-03-{n // 40 + 1:02d}T{n % 20:02d}:00:00Z",
+            },
+            "values": {"kind": "bottle", "amount_ml": 100 + n % 20},
+        }
+        for n in range(200)
+    ]
+
+    def send(client, step, journal, part, **extra):
+        body = {"journal_id": journal, "source_sha256": "a" * 64, "items": part, **extra}
+        return call(client, f"/import/reviewed/{step}", body)
+
+    with world(fresh_database) as w:
+        a, b = w.client("a"), w.client("b")
+        first = send(a, "confirm", w.main, items[:50], submission_key="reviewed-batch-1")
+        assert first.status_code == 201, first.text
+        seen = send(b, "preview", w.main, items)
+        assert seen.status_code == 200, seen.text
+        assert seen.json()["counts"]["already_imported"] == 50
+        assert seen.json()["counts"]["new"] == 150 and seen.json()["questions"] == []
+        rest = send(b, "confirm", w.main, items, submission_key="reviewed-batch-2")
+        assert rest.status_code == 201 and rest.json()["imported"] == 150, rest.text
+        assert scalar(w.db, "SELECT count(*) FROM care_entries") == 200
+        again = send(a, "confirm", w.main, items, submission_key="reviewed-batch-3")
+        assert again.status_code == 200 and again.json()["imported"] == 0

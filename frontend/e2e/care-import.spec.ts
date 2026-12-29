@@ -261,3 +261,26 @@ test("a note of an actual size over 200 KiB is previewed and imported through th
   await expect(importer(page).getByRole("status")).toContainText("too large for this installation");
   await expect(previewing(page)).toHaveCount(0);
 });
+
+test("a note already reviewed is checked, imported once and not again (spec 136)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  const entry = (id: string, line: number, type: string, at: string, values: object) => ({ id, status: "clear", review_reasons: [], flags: [], source: { line, day: "2026-02-10", text: "synthetic line" }, item: { type, occurrence: { precision: "exact", at }, values } });
+  const reviewed = (extra: object = {}) => ({ name: "synthetic-reviewed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ format: "butler-childcare-import", version: 2, timezone: "Europe/Paris", source: { sha256: "a".repeat(64) }, first_day: "2026-02-10", last_day: "2026-02-10", entries: [entry("L001-1", 3, "feeding", "2026-02-10T07:00:00Z", { kind: "bottle", amount_ml: 110 }), entry("L001-2", 4, "diaper", "2026-02-10T08:00:00Z", { kind: "wet" })], day_emoji: { "2026-02-10": "\u{1F60A}" }, ...extra })) });
+  const choice = importer(page).getByLabel("Note file", { exact: true });
+  const note = page.getByRole("region", { name: "Reviewed note", exact: true });
+
+  await choice.setInputFiles(reviewed({ timezone: "UTC" }));
+  await expect(importer(page)).toContainText("Nothing was read.");
+  await choice.setInputFiles(reviewed());
+  await expect(note).toContainText("3 entries from 2026-02-10 to 2026-02-10: 3 new, 0 already imported.");
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/v1/care/import/reviewed/confirm"));
+  await note.getByRole("button", { name: "Import 3 entries", exact: true }).click();
+  expect((await saved).status()).toBe(201);
+  await expect(journal(page).getByRole("status").first()).toContainText("Imported 3 entries.");
+  await choice.setInputFiles(reviewed());
+  await expect(note).toContainText("0 new, 3 already imported.");
+  await expect(note.getByRole("button", { name: "Nothing to import", exact: true })).toBeDisabled();
+  expect(await fitsTheScreen(page)).toBe(true);
+});

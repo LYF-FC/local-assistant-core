@@ -1,0 +1,202 @@
+"""Spec 136, slice B: a reviewed file into the journal, on SQLite through the real app and login (synthetic values)."""
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+from test_care_journal import PEOPLE, clock, confirm, count, world  # noqa: F401
+
+from app.models import AuditEvent, CareConfirmationReceipt, CareEntry, CareEntryRevision
+
+SOURCE = "a" * 64
+# The clock of ``world`` starts on 22 December 2026 at 16:00 in Paris.
+FILE = [
+    {
+        "ref": "L001-1",
+        "line": 12,
+        "type": "feeding",
+        "occurrence": {"precision": "exact", "at": "2026-03-01T07:00:00Z"},
+        "values": {"kind": "bottle", "amount_ml": 120},
+    },
+    {
+        "ref": "L001-2",
+        "line": 12,
+        "type": "feeding",
+        "occurrence": {"precision": "exact", "at": "2026-03-01T07:10:00Z"},
+        "values": {"kind": "bottle", "amount_ml": 30},
+        "note": "the rest of the bottle",
+    },
+    {
+        "ref": "D2026-03-01",
+        "type": "mood",
+        "occurrence": {"precision": "date_only", "on": "2026-03-01"},
+        "values": {"day_emoji": "\U0001f60a"},
+    },
+]
+
+
+def send(actor, world, step, items=FILE, **extra):  # noqa: F811
+    body = {"journal_id": world.ids["main"], "source_sha256": SOURCE, "items": items, **extra}
+    if step == "confirm":
+        body.setdefault("submission_key", uuid.uuid4().hex)
+    return actor.post(f"/import/reviewed/{step}", body)
+
+
+def test_a_check_writes_nothing_and_a_save_keeps_every_value(world):  # noqa: F811
+    a = world.actor("parent-a")
+    seen = send(a, world, "preview")
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["counts"] == {
+        "new": 3,
+        "already_imported": 0,
+        "changed": 0,
+        "possible_duplicate": 0,
+        "future": 0,
+    }
+    assert seen.json()["questions"] == [] and count(world, CareEntry) == 0
+    done = send(a, world, "confirm")
+    assert done.status_code == 201, done.text
+    assert (done.json()["imported"], done.json()["already_imported"]) == (3, 0)
+    day = a.post("/timeline", {"journal_id": world.ids["main"], "day": "2026-03-01"}).json()
+    assert [e["values"]["amount_ml"] for e in day["entries"]] in ([120, 30], [30, 120])
+    assert day["day_emoji"]["emoji"] == "\U0001f60a"
+    second = next(e for e in day["entries"] if e["values"]["amount_ml"] == 30)
+    assert second["note"] == "the rest of the bottle"
+    history = a.post(f"/entries/{second['id']}/history", {"journal_id": world.ids["main"]}).json()
+    assert history["revisions"][0]["provenance"] == {
+        "kind": "note_import",
+        "paragraph": 12,
+        "reading": "as_written",
+    }
+
+
+def test_the_same_file_twice_and_a_changed_one_write_nothing_more(world):  # noqa: F811
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    assert send(a, world, "confirm", submission_key="same-key-1").status_code == 201
+    again = send(a, world, "confirm", submission_key="same-key-1")
+    assert again.status_code == 200 and again.json()["replayed"] is True
+    forced = send(b, world, "confirm")
+    assert (forced.status_code, forced.json()["already_imported"]) == (200, 3)
+    changed = [{**FILE[0], "values": {"kind": "bottle", "amount_ml": 150}}, *FILE[1:]]
+    counts = send(b, world, "preview", changed).json()["counts"]
+    assert (counts["already_imported"], counts["changed"], counts["new"]) == (2, 1, 0)
+    assert send(b, world, "confirm", changed).json()["imported"] == 0
+    assert count(world, CareEntry) == 3 and count(world, CareConfirmationReceipt) == 1
+
+
+def test_an_interrupted_import_carries_on_without_questions_about_itself(world):  # noqa: F811
+    """The second feeding is ten minutes from the first, saved in an earlier batch of the same file."""
+    a = world.actor("parent-a")
+    assert send(a, world, "confirm", FILE[:1]).status_code == 201
+    seen = send(a, world, "preview").json()
+    assert seen["counts"]["new"] == 2 and seen["questions"] == []
+    done = send(a, world, "confirm")
+    assert done.status_code == 201 and done.json()["imported"] == 2
+
+
+def test_a_corrected_or_cancelled_import_is_not_written_again(world):  # noqa: F811
+    a = world.actor("parent-a")
+    first, second, _ = send(a, world, "confirm").json()["entries"]
+    fix = {
+        "journal_id": world.ids["main"],
+        "expected_revision": 1,
+        "values": {"kind": "bottle", "amount_ml": 90},
+    }
+    assert a.post(f"/entries/{first['id']}/correct", fix).status_code == 200
+    void = {"journal_id": world.ids["main"], "expected_revision": 1, "reason": "wrong day"}
+    assert a.post(f"/entries/{second['id']}/void", void).status_code == 200
+    assert send(a, world, "confirm").json()["already_imported"] == 3
+    assert count(world, CareEntry) == 3
+
+
+def test_an_entry_typed_in_butler_is_asked_about_and_kept_apart_on_request(world):  # noqa: F811
+    a = world.actor("parent-a")
+    typed = {k: FILE[0][k] for k in ("type", "occurrence", "values")}
+    assert confirm(a, world, [typed]).status_code == 201
+    seen = send(a, world, "preview", FILE[:1]).json()
+    (question,) = seen["questions"]
+    assert (question["ref"], question["reason"]) == ("L001-1", "possible_duplicate")
+    refused = send(a, world, "confirm", FILE[:1])
+    assert refused.status_code == 409 and count(world, CareEntry) == 1
+    answer = {
+        "decision": "different",
+        "candidate_id": question["candidate"]["id"],
+        "candidate_revision": question["candidate"]["revision"],
+    }
+    kept = send(a, world, "confirm", [{**FILE[0], "duplicate_decision": answer}])
+    assert kept.status_code == 201 and count(world, CareEntry) == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"occurrence": {"precision": "exact"}},
+        {"occurrence": {"precision": "unknown"}},
+        {"values": {"kind": "bottle", "amount_ml": 120, "secret": "x"}},
+        {"ref": "not a reference"},
+        {"ref": None},
+        {"line": 0},
+        {"text": "the original line"},
+    ],
+)
+def test_an_entry_that_is_not_complete_refuses_the_batch(world, change):  # noqa: F811
+    a = world.actor("parent-a")
+    items = [{**FILE[0], **change}, FILE[1]]
+    assert send(a, world, "preview", items).status_code == 422
+    assert send(a, world, "confirm", items).status_code == 422
+    assert count(world, CareEntry) == 0
+
+
+def test_batches_are_bounded_and_references_distinct(world):  # noqa: F811
+    a = world.actor("parent-a")
+    many = [{**FILE[0], "ref": f"L{i}"} for i in range(201)]
+    assert send(a, world, "preview", many).status_code == 422
+    assert send(a, world, "preview", [FILE[0], FILE[0]]).status_code == 422
+    assert send(a, world, "preview", many[:200]).status_code == 200
+
+
+def test_only_a_plan_may_lie_ahead(world):  # noqa: F811
+    a = world.actor("parent-a")
+    ahead = {**FILE[0], "occurrence": {"precision": "exact", "at": "2027-03-01T07:00:00Z"}}
+    seen = send(a, world, "preview", [ahead]).json()
+    assert seen["counts"]["future"] == 1 and seen["questions"][0]["reason"] == "future"
+    assert send(a, world, "confirm", [ahead]).status_code == 422
+    plan = {
+        "ref": "L009-1",
+        "line": 9,
+        "type": "vaccine",
+        "occurrence": {"precision": "date_only", "on": "2027-04-01"},
+        "values": {"name": "Synthetic vaccine", "status": "planned"},
+    }
+    assert send(a, world, "confirm", [plan]).status_code == 201
+
+
+def test_only_current_parent_members_can_check_or_save_a_reviewed_file(world):  # noqa: F811
+    for slug in PEOPLE:
+        if slug in {"parent-a", "parent-b", "parent-r"}:
+            continue
+        for step in ("preview", "confirm"):
+            denied = send(world.actor(slug), world, step)
+            assert denied.status_code == 403 and denied.json() == {"detail": "Access denied"}
+    a = world.actor("parent-a")
+    assert send(a, world, "preview").status_code == 200
+    a.headers = {}
+    assert send(a, world, "confirm").status_code == 403
+    assert count(world, CareEntry) == 0
+
+
+def test_the_audit_trail_holds_counts_and_never_contents(world):  # noqa: F811
+    a = world.actor("parent-a")
+    send(a, world, "preview")
+    send(a, world, "confirm")
+    with world.store() as db:
+        found = db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type.in_(["care.import_previewed", "care.import_confirmed"])
+            )
+        ).all()
+        trail = " ".join(f"{e.metadata_json} {e.before_json} {e.after_json}" for e in found)
+        proofs = [s["provenance"] for s in db.scalars(select(CareEntryRevision.snapshot))]
+    assert len(found) == 2 and len(proofs) == 3
+    for private in ("rest of the bottle", "L001", SOURCE, "\U0001f60a"):
+        assert private not in trail

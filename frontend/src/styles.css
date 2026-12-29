@@ -478,4 +478,5 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .care-summary svg { display: block; width: 100%; height: auto; }
 .care-summary line { stroke: #aaa497; stroke-width: 1; }
 .care-summary circle { fill: #23231f; stroke: #f4f1ea; stroke-width: 1.5; }
+.care-emoji [role="group"] button { min-width: 2.75rem; font-size: 1.25rem; }
 .care-hours { display: flex; justify-content: space-between; margin: 0; }

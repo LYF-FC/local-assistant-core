@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import care_import, identity
+from app import care_import, care_reviewed, identity
 from app import care_journal as care
 from app import care_types as t
 from app.auth_routes import get_db, run
@@ -40,6 +40,13 @@ def timeline(body: t.TimelineRequest, request: Request, db: Annotated[Session, D
 @router.post("/foods")
 def foods(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.foods(db, token, csrf, body))
+
+
+@router.post("/foods/decide")
+def decide_food(
+    body: t.FoodDecisionRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care.decide_food(db, token, csrf, body))
 
 
 @router.post("/vaccines")
@@ -111,6 +118,20 @@ def import_confirm(
     body: t.ImportConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]
 ):
     return execute(db, request, lambda token, csrf: care_import.confirm(db, token, csrf, body))
+
+
+@router.post("/import/reviewed/preview")
+def reviewed_preview(
+    body: t.ReviewedPreviewRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_reviewed.preview(db, token, csrf, body))
+
+
+@router.post("/import/reviewed/confirm")
+def reviewed_confirm(
+    body: t.ReviewedConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_reviewed.confirm(db, token, csrf, body))
 
 
 @router.post("/export")

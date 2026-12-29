@@ -9,11 +9,16 @@ export type OccurrenceInput = { precision: "exact" | "date_only" | "unknown"; at
 export type Values = Record<string, string | number | string[]>;
 export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[]; voided: boolean; void_reason: string | null };
 export type Journal = { id: string; timezone: string };
-export type Food = { name: string; first_on: string; last_on: string; times: number };
-export type Foods = { today: string; total: number; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
+export type Food = { name: string; first_on: string; last_on: string; times: number; decision: number };
+export type AskedFood = Food & { symptom: { entry_id: string; on: string; name: string | null } };
+export type DueFood = Food & { due: "next_lunch" | "lunch_after_next" };
+export type HeldFood = { name: string; decision: number; since: string };
+export type FoodAction = "paused" | "resumed" | "excluded" | "brought_back";
+export type Foods = { today: string; total: number; asked: AskedFood[]; due: DueFood[]; paused: HeldFood[]; excluded: HeldFood[]; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
 export type Vaccines = { today: string; given: Entry[]; planned: Entry[]; truncated: boolean };
 export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
-export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
+export type DayEmoji = { emoji: string; entry_id: string; revision: number };
+export type Timeline = { journal: Journal; day: string; day_emoji: DayEmoji | null; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
@@ -81,7 +86,9 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
     latestByType[kind as EntryType] = last;
   }
   const cut = v.truncated as Truncated;
-  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+  const mark = v.day_emoji === undefined || v.day_emoji === null ? null : v.day_emoji;
+  if (mark !== null && (!object(mark) || !text(mark.emoji, 16) || !uuid(mark.entry_id) || !Number.isSafeInteger(mark.revision))) invalid();
+  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, day_emoji: mark as DayEmoji | null, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
 }
 export function parseVaccines(v: unknown, journal: string): Vaccines {
   if (!object(v) || v.journal_id !== journal || !day(v.today) || typeof v.truncated !== "boolean") invalid();
@@ -91,11 +98,26 @@ export function parseVaccines(v: unknown, journal: string): Vaccines {
 }
 export function parseFoods(v: unknown, journal: string): Foods {
   if (!object(v) || v.journal_id !== journal || !day(v.today) || !Number.isSafeInteger(v.total) || (v.total as number) < 0 || typeof v.truncated !== "boolean" || !Array.isArray(v.undated) || v.undated.length > 100 || !v.undated.every(n => text(n, 64))) invalid();
-  const list = (raw: unknown, max: number): Food[] => {
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  const each = <T>(raw: unknown, max: number, read: (f: Record<string, unknown>) => T): T[] => {
     if (!Array.isArray(raw) || raw.length > max) invalid();
-    return raw.map(f => { if (!object(f) || !text(f.name, 64) || !day(f.first_on) || !day(f.last_on) || f.first_on > f.last_on || !Number.isSafeInteger(f.times) || (f.times as number) < 1) invalid(); return { name: f.name, first_on: f.first_on, last_on: f.last_on, times: f.times as number }; });
+    return raw.map(f => object(f) ? read(f) : invalid());
   };
-  return { today: v.today, total: v.total as number, longest_ago: list(v.longest_ago, 5), offered_once: list(v.offered_once, 100), symptom_noted: list(v.symptom_noted, 100), undated: v.undated as string[], truncated: v.truncated };
+  const eaten = (f: Record<string, unknown>): Food => {
+    if (!text(f.name, 64) || !day(f.first_on) || !day(f.last_on) || f.first_on > f.last_on || !count(f.times) || f.times < 1 || !count(f.decision)) invalid();
+    return { name: f.name, first_on: f.first_on, last_on: f.last_on, times: f.times, decision: f.decision };
+  };
+  const held = (f: Record<string, unknown>): HeldFood => {
+    if (!text(f.name, 64) || !day(f.since) || !count(f.decision) || f.decision < 1) invalid();
+    return { name: f.name, decision: f.decision, since: f.since };
+  };
+  return {
+    today: v.today, total: v.total as number, undated: v.undated as string[], truncated: v.truncated,
+    asked: each(v.asked, 100, f => { const s = f.symptom; if (!object(s) || !uuid(s.entry_id) || !day(s.on) || !(s.name === null || text(s.name, 64))) return invalid(); return { ...eaten(f), symptom: { entry_id: s.entry_id, on: s.on, name: s.name } }; }),
+    due: each(v.due, 100, f => ({ ...eaten(f), due: f.due === "next_lunch" || f.due === "lunch_after_next" ? f.due : invalid() })),
+    paused: each(v.paused, 100, held), excluded: each(v.excluded, 100, held),
+    longest_ago: each(v.longest_ago, 5, eaten), offered_once: each(v.offered_once, 100, eaten), symptom_noted: each(v.symptom_noted, 100, eaten),
+  };
 }
 function occurrenceInput(v: unknown): OccurrenceInput {
   if (!object(v) || !["exact", "date_only", "unknown"].includes(v.precision as string) || !(v.at === undefined || when(v.at)) || !(v.on === undefined || day(v.on))) invalid();
@@ -193,6 +215,13 @@ export async function loadFoods(journal: string, csrf: string, signal?: AbortSig
   if (status !== 200) throw new CareError(status, json);
   return parseFoods(json, journal);
 }
+/** One parent's decision about a food. "changed" means the food or its symptom moved on since it was shown. */
+export async function decideFood(journal: string, food: { name: string; decision: number; symptom?: { entry_id: string } }, action: FoodAction, csrf: string, signal?: AbortSignal): Promise<"saved" | "changed"> {
+  const { status, json } = await request("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
+  if (status === 200 || status === 201) return "saved";
+  if (status === 404 || (status === 409 && object(json) && json.code === "food_changed")) return "changed";
+  throw new CareError(status, json);
+}
 export async function loadVaccines(journal: string, csrf: string, signal?: AbortSignal): Promise<Vaccines> {
   const { status, json } = await request("/vaccines", { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
@@ -231,7 +260,7 @@ export async function entryHistory(journal: string, entry: string, csrf: string,
 export type Field = { name: string; label: string; kind: "number" | "choice" | "text" | "list"; options?: string[]; required?: boolean };
 const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind: "choice", options });
 export const correctable: Record<EntryType, Field[]> = {
-  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }],
+  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }, { name: "meal", label: "meal", kind: "choice", options: ["breakfast", "lunch", "snack", "dinner"] }],
   diaper: [kinds(["wet", "dirty", "both", "dry"])],
   sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
   hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],

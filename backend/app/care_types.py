@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -148,6 +149,7 @@ class Feeding(_Values):
     amount_ml: Amount | None = None
     duration_min: Minutes | None = None
     foods: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    meal: Literal["breakfast", "lunch", "snack", "dinner"] | None = None
 
 
 class Diaper(_Values):
@@ -203,8 +205,27 @@ class Symptom(_Values):
     details: Long | None = None
 
 
+def _only_emoji(value: str) -> str:
+    """Pictures only: a letter, digit or markup sign would make it a hidden note."""
+    if any(c.isalnum() or c.isspace() or c in "<>&_" for c in value) or not any(
+        unicodedata.category(c) == "So" for c in value
+    ):
+        raise ValueError("Only an emoji")
+    return value
+
+
+Emoji = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=16),
+    AfterValidator(_only_emoji),
+]
+
+
 class Mood(_Values):
+    """``day_emoji`` is the one emoji the parents put beside a date (spec 139); it says nothing about the mood."""
+
     mood: Literal["calm", "happy", "fussy", "crying", "tired", "other"] | None = None
+    day_emoji: Emoji | None = None
 
 
 class Growth(_Values):
@@ -516,6 +537,50 @@ class ImportChoice(BaseModel):
 class ImportConfirmRequest(ImportPreviewRequest):
     submission_key: SubmissionKey
     choices: list[ImportChoice] = Field(min_length=1, max_length=600)
+
+
+REVIEWED_BATCH = 200
+
+
+class ReviewedItem(ConfirmItem):
+    """One entry of a reviewed file (spec 136, slice B): already typed, dated and checked by a parent."""
+
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,32}$")]
+    line: int | None = Field(default=None, strict=True, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def dated(self):
+        if self.occurrence.precision == "unknown" or not self.occurrence.explicit:
+            raise ValueError("A reviewed entry states its own time or date")
+        return self
+
+
+class ReviewedPreviewRequest(JournalOnly):
+    source_sha256: LineRef
+    items: list[ReviewedItem] = Field(min_length=1, max_length=REVIEWED_BATCH)
+
+    @model_validator(mode="after")
+    def distinct(self):
+        if len({item.ref for item in self.items}) != len(self.items):
+            raise ValueError("Each entry has its own reference")
+        return self
+
+
+class ReviewedConfirmRequest(ReviewedPreviewRequest):
+    submission_key: SubmissionKey
+
+
+FOOD_ACTIONS = ("paused", "resumed", "excluded", "brought_back")
+
+
+class FoodDecisionRequest(JournalOnly):
+    """``expected_decision`` and ``symptom_id`` are what the parent saw: the food's latest decision (0: none) and the
+    symptom the question was about (null: no question)."""
+
+    food: Short
+    action: Literal["paused", "resumed", "excluded", "brought_back"]
+    expected_decision: int = Field(strict=True, ge=0, le=2**31 - 1)
+    symptom_id: uuid.UUID | None
 
 
 def canonical_json(value: object) -> bytes:
