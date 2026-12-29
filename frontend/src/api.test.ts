@@ -39,6 +39,11 @@ describe("identity client", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("private-secret", { status: 503 })));
     await expect(resumeSession()).rejects.toThrow("Unable to complete sign-in request");
   });
+  it.each([["40", "Too many wrong attempts. Try again in 40 seconds."], ["900", "Too many attempts. Try again later."], ["soon", "Too many attempts. Try again later."], [null, "Too many attempts. Try again later."]])("says how long to wait when the server says %s", async (wait, message) => {
+    const { signIn } = await import("./api");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 429, headers: wait ? { "Retry-After": wait } : {} })));
+    await expect(signIn("synthetic", "synthetic-password")).rejects.toThrow(message);
+  });
   it("rejects malformed session contracts", async () => {
     const { resumeSession } = await import("./api");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ user: { id: "x", display_name: "Synthetic", scopes: [7] }, csrf_token: "c".repeat(43) }))));

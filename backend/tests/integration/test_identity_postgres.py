@@ -66,3 +66,47 @@ def test_atomic_rate_budget_across_connections(auth_engine):
     assert sum(outcomes) == 5
     with auth_store.begin() as db:
         db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))
+
+
+def test_parallel_wrong_passwords_share_the_free_failures(auth_engine):
+    """Spec 126: a burst gets the four free failures and the fifth, then waits; it cannot read the counter early."""
+    store = sessionmaker(bind=auth_engine)
+    key = "synthetic-failures-" + uuid4().hex
+    now = identity.now_utc()
+
+    def guess(_):
+        with store.begin() as db:
+            return identity.reserve_failure(db, key, now)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            waits = list(pool.map(guess, range(16)))
+        assert sorted(waits) == [0] * 5 + [5] * 11
+        with store.begin() as db:
+            identity.forgive(db, key, all_failures=True)
+        assert guess(None) == 0
+    finally:
+        with store.begin() as db:
+            db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))
+
+
+def test_parallel_failures_stop_exactly_at_the_address_limit(auth_engine, monkeypatch):
+    """Spec 126: sixteen at once against a limit of six gives six counted, ten refused and a count of six."""
+    monkeypatch.setattr(identity, "PLACE_FAILURES", 6)
+    store = sessionmaker(bind=auth_engine)
+    key = "synthetic-place-" + uuid4().hex
+    now = identity.now_utc()
+
+    def fail(_):
+        with store.begin() as db:
+            return identity.reserve_place(db, key, now)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            waits = list(pool.map(fail, range(16)))
+        assert sorted(waits) == [0] * 6 + [900] * 10
+        with store() as db:
+            assert db.get(AuthRateWindow, identity.digest(key)).attempts == 6
+    finally:
+        with store.begin() as db:
+            db.execute(delete(AuthRateWindow).where(AuthRateWindow.key == identity.digest(key)))

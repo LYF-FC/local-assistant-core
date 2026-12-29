@@ -12,13 +12,16 @@ from sqlalchemy.orm import sessionmaker
 from test_routines import BASE, call, create
 
 from app import identity, reminder_worker, routine_worker, routines
+from app.config import settings
 from app.models import (
+    AuditEvent,
     AuthSession,
     ManualTask,
     ManualTaskRevision,
     Routine,
     RoutineOccurrence,
     RoutineRevision,
+    TaskReminder,
     User,
 )
 
@@ -268,3 +271,35 @@ def test_monthly_exception_plan_generates_once_under_restricted_role(
         assert [(r.local_date, r.outcome) for r in receipts] == [("2026-11-09", "created")]
         stored = db.get(Routine, UUID(row["id"]))
         assert stored.position == 1 and stored.data["values"]["month_days"] == [9, 31]
+
+
+def test_the_family_installation_generates_and_delivers_once(
+    scenario, runtime_engine, clock, monkeypatch
+):
+    """Spec 128: real PostgreSQL and the restricted account, recorded as the family environment."""
+    client, h, _, admin, uid = scenario
+    row = create(client, h, local_time="09:01").json()
+    monkeypatch.setattr(settings, "env", "family_alpha")
+    clock[0] = BASE + timedelta(minutes=2)
+    runtime = sessionmaker(bind=runtime_engine, expire_on_commit=False)
+    assert routine_worker.run_once(runtime)["generated"] == 1
+    assert routine_worker.run_once(runtime)["generated"] == 0
+    clock[0] += timedelta(seconds=2)
+    assert reminder_worker.run_once(runtime)["delivered"] == 1
+    assert reminder_worker.run_once(runtime)["delivered"] == 0
+    receipts = call(client, h, row, "occurrences").json()["occurrences"]["items"]
+    assert len(receipts) == 1
+    with admin() as db:
+        task = db.get(ManualTask, UUID(receipts[0]["task_id"]))
+        reminder = db.scalar(select(TaskReminder).where(TaskReminder.task_id == task.id))
+        assert task.owner_id == uid and reminder.state == "delivered"
+        for event_type, entity in (
+            ("routines.processed", row["id"]),
+            ("reminders.delivered", str(reminder.id)),
+        ):
+            recorded = db.scalars(
+                select(AuditEvent.environment).where(
+                    AuditEvent.event_type == event_type, AuditEvent.entity_id == entity
+                )
+            ).all()
+            assert recorded == ["family_alpha"]
