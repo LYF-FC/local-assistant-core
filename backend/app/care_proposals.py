@@ -229,7 +229,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 DIAPER_DRY = ("dry", "seche", "sec", "seca", "seco")
-DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mojado", "orina")
+DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mouillee", "mojado", "mojada", "orina")
 DIAPER_DIRTY = (
     "poop",
     "pooped",
@@ -238,6 +238,8 @@ DIAPER_DIRTY = (
     "selle",
     "selles",
     "dirty",
+    "sale",
+    "sucio",
     "sucia",
     "sucio",
     "popo",
@@ -433,7 +435,7 @@ DURATION_HINT = re.compile(
 )
 LEFTOVER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*")
 UNITLESS_TEMPERATURE = re.compile(
-    r"(?<![\w.,:/])(?P<n>\d{2,3}(?:[.,]\d{1,2})?)\s*°?(?![\w:/]|\s*[a-z]|[.,]\d)"
+    r"(?<![\w.,:/])(?P<n>\d{2,3}(?:[.,]\d{1,2})?)\s*(?:°|(?:degrees?|degres?|grados?)(?![a-z]))?(?![\w:/]|\s*[a-z]|[.,]\d)"
 )
 NEGATION = re.compile(
     r"\b(?:no|non|not|never|none|nothing|without|nunca|nada|ningun[oa]?|ni|sin|sans|jamais"
@@ -542,7 +544,7 @@ MEDICINE_AMOUNT = re.compile(
 )
 MINUTES = re.compile(r"(?<![\w.])(?P<n>\d{1,4})\s*(?:min|mins|minutes?|mn)\b", re.IGNORECASE)
 TEMPERATURE = re.compile(
-    r"(?<![\w.])(?P<n>\d{2}(?:[.,]\d)?)\s*(?:°\s*(?P<u1>[cf])?|(?P<u2>[cf])\b|degrees?\s*(?P<u3>[cf])?|degres?\s*(?P<u4>[cf])?)",
+    r"(?<![\w.])(?P<n>\d{2}(?:[.,]\d)?)\s*(?:°\s*(?P<u1>[cf])?|(?P<u2>[cf])\b|degrees?\s*(?P<u3>[cf])?|degr[eé]s?\s*(?P<u4>[cf])?)",
     re.IGNORECASE,
 )
 WEIGHT_KG = re.compile(r"(?<![\w.])(?P<n>\d{1,2}(?:[.,]\d{1,3})?)\s*kg\b", re.IGNORECASE)

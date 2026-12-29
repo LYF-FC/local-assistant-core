@@ -117,6 +117,21 @@ def test_spoken_millilitres_and_drinking_are_a_feeding(text):
 
 
 @pytest.mark.parametrize(
+    "text, kind",
+    [("couche mouillée", "wet"), ("couche sale", "dirty"), ("pañal mojado y sucio", "both")],
+)
+def test_a_nappy_described_in_words_has_its_kind(text, kind):
+    assert one(text)["values"] == {"kind": kind}
+
+
+@pytest.mark.parametrize("text", ["température 37,8 degrés", "temperature 37.8 degrees"])
+def test_spoken_degrees_are_celsius_after_one_look(text):
+    p = one(text)
+    assert p["values"] == {"value": "37.8", "unit": "C"}
+    assert "is read as °C" in p["question"]["prompt"]
+
+
+@pytest.mark.parametrize(
     "text, foods",
     [
         ("ate carrots, chicken and pasta at 12:15", ["carrots", "chicken", "pasta"]),
