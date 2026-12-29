@@ -259,6 +259,41 @@ test("the day is set in review and corrected afterwards, and a repeated medicine
   expect(await fitsTheScreen(page)).toBe(true);
 });
 
+test("a medicine is not saved without its name unless the parent says so, and an uncertain dose is not saved as given", async ({ page }) => {
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  // Nothing is saved in this test: every item is left out at the end.
+  await review(page, "Gave drops yesterday at 00:01");
+  const item = reviewing(page).getByRole("listitem").first();
+  const saveButton = journal(page).getByRole("button", { name: /^Save confirmed entries/ });
+  const name = item.getByLabel("Which medicine was it?", { exact: true });
+  await expect(name).toBeVisible();
+  await expect(saveButton).toBeDisabled();
+  await name.pressSequentially("vitamin D");
+  await expect(name).toHaveValue("vitamin D");
+  await expect(saveButton).toBeEnabled();
+  await name.fill("");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Save without the name", exact: true }).click();
+  await expect(item).toContainText("This entry will not say which medicine was given.");
+  await expect(saveButton).toBeEnabled();
+  expect(await fitsTheScreen(page)).toBe(true);
+
+  await review(page, "Il doit prendre du Doliprane 5 ml");
+  await expect(item).toContainText("Needs your choice");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Medicine", exact: true }).click();
+  await expect(name).toBeVisible();
+  await expect(saveButton).toBeDisabled();
+
+  await review(page, "Gave paracetamol 250 ml");
+  await expect(item).toContainText("Check the amount: “250 ml”. Is it right?");
+  await expect(item).toContainText("Paracetamol");
+  await expect(saveButton).toBeDisabled();
+  await item.getByRole("button", { name: "Leave out", exact: true }).click();
+  await expect(saveButton).toBeDisabled();
+});
+
 test("household, administrator and non-member accounts cannot reach the journal", async ({ page, browser }) => {
   test.setTimeout(120000);
   const csrf = await signIn(page, "browser-care-parent-a");

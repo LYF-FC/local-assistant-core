@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { parseProposals } from "./care-api";
 import type { Proposal } from "./care-api";
-import { answerWhen, chooseType, editWhen, ready, toItem } from "./care-review";
+import { answerWhen, chooseType, editWhen, needsName, ready, toItem } from "./care-review";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const AT = "2026-12-21T08:00:00Z";
@@ -13,9 +13,9 @@ const parse = (change: Record<string, unknown>): Proposal => parseProposals({ jo
 it("keeps a clearly read time when the type is chosen, and is ready at once", () => {
   const item = toItem(parse({ occurrence: { precision: "exact", at: AT }, question: typeQuestion, when_question: null }));
   expect(ready(item)).toBe(false);
-  const chosen = { ...item, ...chooseType(item, "medicine") };
+  const chosen = { ...item, ...chooseType(item, "feeding") };
   expect(chosen.occurrence).toEqual({ precision: "exact", at: AT });
-  expect(chosen.type).toBe("medicine");
+  expect(chosen.type).toBe("feeding");
   expect(ready(chosen)).toBe(true);
 });
 
@@ -33,12 +33,12 @@ it("answering the time before the type still waits for the type", () => {
   const item = toItem(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }));
   const answered = { ...item, ...answerWhen(item, { precision: "exact" }) };
   expect(ready(answered)).toBe(false);
-  expect(ready({ ...answered, ...chooseType(answered, "medicine") })).toBe(true);
+  expect(ready({ ...answered, ...chooseType(answered, "feeding") })).toBe(true);
 });
 
 it("treats a time typed by hand as the answer", () => {
   const item = toItem(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }));
-  const chosen = { ...item, ...chooseType(item, "medicine") };
+  const chosen = { ...item, ...chooseType(item, "feeding") };
   expect(ready(chosen)).toBe(false);
   const edited = { ...chosen, ...editWhen({ precision: "exact", at: AT }) };
   expect(edited.occurrence).toEqual({ precision: "exact", at: AT });
@@ -74,4 +74,28 @@ it("accepts a proposal without a time question and rejects a malformed one", () 
   expect(parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: whenQuestion }).when_question?.kind).toBe("choose_occurrence");
   expect(() => parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: typeQuestion })).toThrow("Invalid journal");
   expect(() => parse({ occurrence: { precision: "exact" }, question: typeQuestion, when_question: { kind: "choose_occurrence", prompt: "x", options: [{ label: "y", occurrence: { precision: "never" } }] } })).toThrow("Invalid journal");
+});
+
+it("a medicine waits for its name, or for the parent to say it is saved without one", () => {
+  const read = toItem(parse({ type: "medicine", status: "needs_decision", occurrence: { precision: "exact", at: AT }, question: null, values: { kind: "medicine", amount: "5", unit: "ml" } }));
+  expect(read.resolved).toBe(true);
+  expect(needsName(read)).toBe(true);
+  expect(ready(read)).toBe(false);
+  expect(ready({ ...read, values: { ...read.values, name: "   " } })).toBe(false);
+  expect(ready({ ...read, values: { ...read.values, name: "synthetic syrup" } })).toBe(true);
+  expect(ready({ ...read, unnamed: true })).toBe(true);
+});
+
+it("a medicine chosen as the type waits for its name too, and changing the type forgets an earlier answer", () => {
+  const item = toItem(parse({ occurrence: { precision: "exact", at: AT }, question: typeQuestion, when_question: null }));
+  const chosen = { ...item, ...chooseType(item, "medicine") };
+  expect(ready(chosen)).toBe(false);
+  expect(ready({ ...chosen, unnamed: true })).toBe(true);
+  expect(ready({ ...chosen, unnamed: true, ...chooseType(chosen, "medicine") })).toBe(false);
+  expect(needsName({ ...chosen, ...chooseType(chosen, "observation") })).toBe(false);
+});
+
+it("a medicine read with its name needs nothing more", () => {
+  const read = toItem(parse({ type: "medicine", status: "clear", occurrence: { precision: "exact", at: AT }, question: null, values: { kind: "medicine", name: "Doliprane" } }));
+  expect(ready(read)).toBe(true);
 });
