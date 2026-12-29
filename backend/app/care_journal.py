@@ -230,14 +230,15 @@ def repeat_medicine(existing: dict, incoming: dict) -> bool:
 REVIEWED = "reviewed_json"
 
 
-def from_reviewed_file(entry_id):
-    """Whether the entry itself was written by a reviewed-file import (spec 136, slice B)."""
+def from_reviewed_source(entry_id, source: str):
+    """Whether the entry itself was written by an import of this reviewed note (spec 136, slice B)."""
     first = aliased(CareEntryRevision)
     return exists().where(
         first.journal_id == CareEntry.journal_id,
         first.entry_id == entry_id,
         first.revision == 1,
         first.snapshot["provenance"]["format"].as_string() == REVIEWED,
+        first.snapshot["provenance"]["source_sha256"].as_string() == source,
     )
 
 
@@ -250,7 +251,7 @@ def find_candidate(
     values: dict | None = None,
     *,
     any_actor: bool = False,
-    skip_reviewed: bool = False,
+    reviewed_source: str | None = None,
 ):
     """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
@@ -258,12 +259,12 @@ def find_candidate(
     (date-only); and, for medicine only, either parent's exact entry within 4 hours when it is the
     same medicine or a name is missing. The closest in time comes first. It is only ever a question.
     A note import (open question Q11) also counts the importing parent's own entries in the first
-    window (``any_actor``). Entries of one reviewed file were already told apart by a parent, so such an
-    import does not ask about the ones it saved before (``skip_reviewed``).
+    window (``any_actor``). Entries of one reviewed note were already told apart by a parent, so its
+    import does not ask about the ones it saved before (``reviewed_source``). Another note is always checked.
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
-    if skip_reviewed:
-        base = base.where(~from_reviewed_file(CareEntry.entry_id))
+    if reviewed_source is not None:
+        base = base.where(~from_reviewed_source(CareEntry.entry_id, reviewed_source))
     others = [] if any_actor else [CareEntry.actor_id != user_id]
     if resolved.precision == "exact" and resolved.at is not None:
         window = timedelta(minutes=t.MERGE_WINDOW_MINUTES)
@@ -870,7 +871,7 @@ def apply_items(
     *,
     provenance: list[dict | None] | None = None,
     any_actor: bool = False,
-    skip_reviewed: bool = False,
+    reviewed_source: str | None = None,
     event: str = "care.entries_confirmed",
     extra: dict | None = None,
 ):
@@ -900,7 +901,7 @@ def apply_items(
             resolved,
             item.values,
             any_actor=any_actor,
-            skip_reviewed=skip_reviewed,
+            reviewed_source=reviewed_source,
         )
         problem, plan = judge(item, resolved, candidate)
         if problem:

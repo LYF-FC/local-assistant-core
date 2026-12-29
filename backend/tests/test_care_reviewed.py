@@ -94,6 +94,29 @@ def test_an_interrupted_import_carries_on_without_questions_about_itself(world):
     assert done.status_code == 201 and done.json()["imported"] == 2
 
 
+def test_another_note_with_the_same_references_is_checked_and_never_skipped(world):  # noqa: F811
+    """The same content under another source is a question, and a reused reference is a new entry."""
+    a, other = world.actor("parent-a"), {"source_sha256": "b" * 64}
+    assert send(a, world, "confirm").status_code == 201
+    seen = send(a, world, "preview", **other).json()
+    assert seen["counts"]["already_imported"] == seen["counts"]["changed"] == 0
+    assert seen["counts"]["possible_duplicate"] == 3
+    assert [q["ref"] for q in seen["questions"]] == [i["ref"] for i in FILE]
+    refused = send(a, world, "confirm", **other)
+    assert (refused.status_code, refused.json()["code"]) == (409, "decision_required")
+    assert count(world, CareEntry) == 3
+    # The same reference for something else, far from every saved entry, is saved.
+    moved = [{**FILE[0], "occurrence": {"precision": "exact", "at": "2026-04-01T07:00:00Z"}}]
+    assert send(a, world, "preview", moved, **other).json()["counts"]["new"] == 1
+    assert send(a, world, "confirm", moved, **other).json()["imported"] == 1
+    assert count(world, CareEntry) == 4
+    # An interrupted import of the second note carries on without questions about itself.
+    near = {**FILE[1], "occurrence": {"precision": "exact", "at": "2026-04-01T07:10:00Z"}}
+    both = send(a, world, "preview", [*moved, near], **other).json()
+    assert (both["counts"]["already_imported"], both["counts"]["new"]) == (1, 1)
+    assert send(a, world, "confirm", [*moved, near], **other).json()["imported"] == 1
+
+
 def test_a_corrected_or_cancelled_import_is_not_written_again(world):  # noqa: F811
     a = world.actor("parent-a")
     first, second, _ = send(a, world, "confirm").json()["entries"]

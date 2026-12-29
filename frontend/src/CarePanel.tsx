@@ -208,7 +208,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
         <button type="submit" disabled={busy || !text.trim()}>Review entries</button></div>
     </form>
-    <CareImport key={journalId} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
+    <CareImport key={`i-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
     {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
         {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>

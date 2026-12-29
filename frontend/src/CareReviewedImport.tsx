@@ -6,6 +6,8 @@ import type { Checked, ReviewedFile, ReviewedItem } from "./care-reviewed";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 const dayOf = (item: ReviewedItem, timezone: string) => item.occurrence.precision === "date_only" ? item.occurrence.on : new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(item.occurrence.at));
 
+const SHOWN = 100;
+
 /** A note that was already reviewed line by line (spec 136, slice B): totals, the few open questions, one Save. */
 export default function CareReviewedImport({ chosen, journalId, csrf, timezone, onDone, onFailure, onClose }: { chosen: File; journalId: string; csrf: string; timezone: string; onDone: (message: string) => Promise<void>; onFailure: (error: unknown) => void; onClose: () => void }) {
   const [file, setFile] = useState<ReviewedFile | null>(null);
@@ -64,7 +66,8 @@ export default function CareReviewedImport({ chosen, journalId, csrf, timezone, 
     <ul>{kinds(file.items).map(([name, n]) => <li key={name}>{name}: {n.toLocaleString("en-GB")}</li>)}</ul>
     {counts.changed > 0 && <p className="hint">{plural(counts.changed, "entry was", "entries were")} imported before and {counts.changed === 1 ? "is" : "are"} different in this file. The journal keeps what it has; correct them there if needed.</p>}
     {counts.future > 0 && <p className="hint">{plural(counts.future, "entry", "entries")} in the future left out.</p>}
-    {similar.map(q => { const item = byRef.get(q.ref); return item && q.candidate && <div key={q.ref} role="group" aria-label={`Possible duplicate ${q.ref}`}>
+    {similar.length > SHOWN && <p className="hint">{plural(similar.length - SHOWN, "more similar entry", "more similar entries")} left out. This note may already be in the journal under another file.</p>}
+    {similar.slice(0, SHOWN).map(q => { const item = byRef.get(q.ref); return item && q.candidate && <div key={q.ref} role="group" aria-label={`Possible duplicate ${q.ref}`}>
       <p>{dayOf(item, timezone)} {occurrenceLabel(item.occurrence, timezone)} · {item.type} {describeValues(item.values)}. Butler already has {occurrenceLabel(q.candidate.occurrence, timezone)} · {q.candidate.type} {describeValues(q.candidate.values)}.</p>
       <button type="button" aria-pressed={!different[q.ref]} disabled={saving} onClick={() => setDifferent(d => ({ ...d, [q.ref]: false }))}>Same event, leave it out</button>
       <button type="button" aria-pressed={!!different[q.ref]} disabled={saving} onClick={() => setDifferent(d => ({ ...d, [q.ref]: true }))}>Different event, import it</button></div>; })}

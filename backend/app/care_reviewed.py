@@ -2,7 +2,7 @@
 
 The phone reads the reviewed file and sends it in batches. Each entry is checked like a typed one and is
 written by the same apply step, so locking, receipts, duplicate questions, conflicts and audit are shared.
-An entry is known by its reference in the file: once saved it is never written again, and a later file that
+An entry is known by its note (the digest of the original) and its reference in it: once saved it is never written again, and a later file that
 says something else about it changes nothing (a parent corrects the entry in the journal). The file is not kept.
 """
 
@@ -32,12 +32,15 @@ def content(item: t.ReviewedItem) -> str:
     return hashlib.sha256(t.canonical_json(said)).hexdigest()
 
 
-def saved(db, journal_id) -> dict[str, str]:
-    """Reference to content digest for every entry a reviewed file ever wrote in this journal."""
+def saved(db, journal_id, source: str) -> dict[str, str]:
+    """Reference to content digest for every entry this reviewed note ever wrote in this journal.
+
+    A reference means something only within its own note: another note that reuses it is checked like any new one."""
     proofs = db.scalars(
         select(CareEntryRevision.snapshot["provenance"]).where(
             CareEntryRevision.journal_id == journal_id,
             CareEntryRevision.snapshot["provenance"]["format"].as_string() == REVIEWED,
+            CareEntryRevision.snapshot["provenance"]["source_sha256"].as_string() == source,
         )
     )
     return {str(p.get("ref")): str(p.get("content")) for p in proofs}
@@ -52,7 +55,7 @@ def preview(db, token, csrf, body: t.ReviewedPreviewRequest):
     journal = load_journal(db, body.journal_id)
     now = identity.now_utc()
     today = now.astimezone(ZoneInfo(journal.timezone)).date()
-    known = saved(db, journal.id)
+    known = saved(db, journal.id, body.source_sha256)
     counts = {"new": 0, "already_imported": 0, "changed": 0, "possible_duplicate": 0, "future": 0}
     questions = []
     for item in body.items:
@@ -72,7 +75,7 @@ def preview(db, token, csrf, body: t.ReviewedPreviewRequest):
             resolved,
             item.values,
             any_actor=True,
-            skip_reviewed=True,
+            reviewed_source=body.source_sha256,
         )
         counts["possible_duplicate" if found else "new"] += 1
         if found:
@@ -98,7 +101,7 @@ def confirm(db, token, csrf, body: t.ReviewedConfirmRequest):
     stored = replay(db, session, user, body.journal_id, body.submission_key, digest, now)
     if stored is not None:
         return stored
-    known = saved(db, body.journal_id)
+    known = saved(db, body.journal_id, body.source_sha256)
     fresh = [item for item in body.items if item.ref not in known]
     skipped = len(body.items) - len(fresh)
     if not fresh:
@@ -131,7 +134,7 @@ def confirm(db, token, csrf, body: t.ReviewedConfirmRequest):
             for item in fresh
         ],
         any_actor=True,
-        skip_reviewed=True,
+        reviewed_source=body.source_sha256,
         event="care.import_confirmed",
         extra={"already_imported": skipped},
     )

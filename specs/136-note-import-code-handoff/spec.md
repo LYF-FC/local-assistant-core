@@ -97,8 +97,8 @@ A parent reviewed the historical note line by line outside Butler. The result is
 - B2. The phone sends the entries in batches of at most 200. The original lines, the lines left out and the review remarks in the file are never sent. The file is not kept.
 - B3. The server checks each entry by the same rules as a typed one and saves it through the same step: parent access, journal lock, receipt, audit without contents. Only appointments and planned vaccines may lie ahead.
 - B4. The emoji beside a date (spec 139) becomes that day's journal entry. Vaccines keep their details (spec 138).
-- B5. An entry is known by its reference in the file. Once saved it is never written again, also after a correction or a cancellation. If a later file says something else, the journal keeps what it has and the screen counts the difference.
-- B6. An entry close to one that was not in the file is a question: leave it out (the default) or import it as a different event. Nothing is merged. Entries of the file are never questioned against each other: a parent already told them apart.
+- B5. An entry is known by its note (the digest of the original document) and its reference in it. Another note that reuses a reference is checked like a new one. Once saved it is never written again, also after a correction or a cancellation. If a later file says something else, the journal keeps what it has and the screen counts the difference.
+- B6. An entry close to one that was not in the file is a question: leave it out (the default) or import it as a different event. Nothing is merged. Entries of the same note are never questioned against each other, also after an interruption: a parent already told them apart. Entries of another note always are.
 - B7. Each batch is saved whole or not at all. After a stop or a lost connection the same file carries on where it stopped.
 - B8. The entry's history shows "imported from note, line N". The provenance keeps the reference and a digest, which no one sees in the application.
 - B9. An imported entry is history. It does not enter typical nights (spec 141) and starts no reminder.
