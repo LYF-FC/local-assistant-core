@@ -58,9 +58,9 @@ def test_a_check_writes_nothing_and_a_save_keeps_every_value(world):  # noqa: F8
     assert done.status_code == 201, done.text
     assert (done.json()["imported"], done.json()["already_imported"]) == (3, 0)
     day = a.post("/timeline", {"journal_id": world.ids["main"], "day": "2026-03-01"}).json()
-    assert [e["values"]["amount_ml"] for e in day["entries"]] in ([120, 30], [30, 120])
+    assert sorted(e["values"]["amount_ml"] for e in day["entries"]) == ["120", "30"]
     assert day["day_emoji"]["emoji"] == "\U0001f60a"
-    second = next(e for e in day["entries"] if e["values"]["amount_ml"] == 30)
+    second = next(e for e in day["entries"] if e["values"]["amount_ml"] == "30")
     assert second["note"] == "the rest of the bottle"
     history = a.post(f"/entries/{second['id']}/history", {"journal_id": world.ids["main"]}).json()
     assert history["revisions"][0]["provenance"] == {
