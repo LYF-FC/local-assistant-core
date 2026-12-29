@@ -160,3 +160,73 @@ def test_a_saved_text_keeps_the_parents_own_words():
     p = one("first steps in the midday sun")
     assert p["type"] == "milestone"
     assert p["values"]["text"] == "first steps in the midday sun"
+
+
+# In Paris the clocks went forward on 29 March 2026 (02:00 to 03:00) and back on 25 October 2026 (03:00 to 02:00).
+SPRING = datetime(2026, 3, 29, 10, 0, tzinfo=UTC)
+AUTUMN = datetime(2026, 10, 25, 11, 0, tzinfo=UTC)
+
+
+def told(text, now, zone=PARIS):
+    (p,) = proposals.propose(text, now, zone)
+    return p
+
+
+@pytest.mark.parametrize(
+    "now, text, minutes, start",
+    [
+        (SPRING, "slept from 20:30 to 7:00 yesterday", 570, "2026-03-28T19:30:00Z"),
+        (AUTUMN, "slept from 20:30 to 7:00 yesterday", 690, "2026-10-24T18:30:00Z"),
+        (SPRING, "nap from 1:45 to 3:15 today", 30, "2026-03-29T00:45:00Z"),
+        (AUTUMN, "nap from 1:45 to 3:15 today", 150, "2026-10-24T23:45:00Z"),
+        (AUTUMN, "biberon de 01:50 à 03:10 aujourd'hui", 140, "2026-10-24T23:50:00Z"),
+        (NOW, "slept from 20:30 to 7:00 yesterday", 630, "2026-12-21T19:30:00Z"),
+    ],
+)
+def test_a_range_over_a_clock_change_lasts_the_time_that_passed(now, text, minutes, start):
+    p = told(text, now)
+    assert p["occurrence"] == {"precision": "exact", "at": start}
+    assert (p["status"], p["values"]["duration_min"]) == ("clear", minutes)
+
+
+def test_a_zone_without_clock_changes_is_untouched():
+    p = told("slept from 20:30 to 7:00 yesterday", SPRING, ZoneInfo("UTC"))
+    assert p["values"]["duration_min"] == 630
+
+
+@pytest.mark.parametrize("now", [SPRING, AUTUMN])
+def test_an_end_in_the_changed_hour_is_asked_and_the_length_never_guessed(now):
+    p = told("slept from 20:30 to 2:30 yesterday", now)
+    assert "duration_min" not in p["values"] and p["status"] == "needs_decision"
+    assert "The clocks changed then" in p["question"]["prompt"]
+    assert [f["field"] for f in p["followups"]][-1] == "duration_min"
+    (keep,) = p["question"]["options"]
+    assert keep["label"] == "Save without the length" and keep["occurrence"] == p["occurrence"]
+
+
+def test_a_start_in_the_repeated_hour_is_asked_with_both_times():
+    p = told("slept from 2:30 to 7:00 today", AUTUMN)
+    assert "came twice" in p["question"]["prompt"] and "duration_min" not in p["values"]
+    assert [(o["label"], o["occurrence"]["at"]) for o in p["question"]["options"]] == [
+        ("The first 02:30", "2026-10-25T00:30:00Z"),
+        ("The second 02:30", "2026-10-25T01:30:00Z"),
+    ]
+
+
+def test_a_start_in_the_skipped_hour_is_asked():
+    p = told("slept from 2:30 to 7:00 today", SPRING)
+    assert "did not exist" in p["question"]["prompt"] and "duration_min" not in p["values"]
+    assert p["question"]["options"][0]["label"] == "03:30"
+
+
+def test_a_single_time_in_the_changed_hour_is_asked_too():
+    assert "came twice" in told("bottle 120 ml at 2:30", AUTUMN)["question"]["prompt"]
+    assert "did not exist" in told("bottle 120 ml at 2:30", SPRING)["question"]["prompt"]
+    assert told("bottle 120 ml at 3:30", AUTUMN)["question"] is None
+
+
+def test_the_day_before_keeps_its_own_length():
+    """Told at 21:00: the night began the day before, across the change."""
+    p = told("slept from 20:00 to 7:00", datetime(2026, 3, 29, 19, 0, tzinfo=UTC))
+    assert "end later than now" in p["question"]["prompt"]
+    assert p["values"]["duration_min"] == 600
