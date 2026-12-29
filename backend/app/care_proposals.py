@@ -327,7 +327,7 @@ RANGE = re.compile(
 WRITTEN_TEXT = {"milestone", "observation", "appointment"}
 # "Slept until 14h", "nap 13h": a time of day, not fourteen or thirteen hours of sleep.
 UNTIL_OR_SINCE = re.compile(
-    r"\b(?:until|till|to|from|since|before|after|depuis|avant|apres|hasta|desde|jusqu['’ ]?a)\s*$"
+    r"\b(?:at|a|las|vers|around|until|till|to|from|since|before|after|depuis|avant|apres|hasta|desde|jusqu['’ ]?a)\s*$"
 )
 LONGEST_WRITTEN_HOURS = 12
 LONGEST_RANGE = {"sleep": 16 * 60, "feeding": 3 * 60}
