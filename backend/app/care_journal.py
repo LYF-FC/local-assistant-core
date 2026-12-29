@@ -34,8 +34,6 @@ SCOPE = "parents_child"
 LIST_LIMIT = 200
 FOOD_LIMIT = 5000
 NIGHT_LIMIT = 1500
-# Entries written by a parent. Anything else, such as an import, never enters a typical night (spec 141).
-TYPED = {"typed_entry", "typed_merge", "typed_correction"}
 VOID = "typed_void"
 
 
@@ -727,6 +725,23 @@ def vaccines(db, token, csrf, body: t.JournalOnly):
     )
 
 
+def imported_among(db, journal_id, entry_ids: list[uuid.UUID]) -> set[str]:
+    """Entries that came from an imported note (spec 141, R13).
+
+    An import writes the same revision sources as a parent. Only the provenance of the first revision tells them
+    apart, and a later correction does not make the entry typed.
+    """
+    found = db.scalars(
+        select(CareEntryRevision.entry_id).where(
+            CareEntryRevision.journal_id == journal_id,
+            CareEntryRevision.entry_id.in_(entry_ids),
+            CareEntryRevision.revision == 1,
+            CareEntryRevision.snapshot["provenance"]["kind"].as_string().is_not(None),
+        )
+    )
+    return {str(i) for i in found}
+
+
 def nights(db, token, csrf, body: t.JournalOnly):
     """Spec 141: last night, nights to look at, and typical values over 7 and 28 days. Nothing is stored."""
     current = authority(db, token, csrf, body.journal_id)
@@ -755,6 +770,7 @@ def nights(db, token, csrf, body: t.JournalOnly):
     if len(rows) > NIGHT_LIMIT:
         return identity.Result(422, {"detail": "Too many sleep entries to work out the nights"})
     known = {str(head.entry_id): (head, rev) for head, rev in rows}
+    imported = imported_among(db, body.journal_id, [head.entry_id for head, _ in rows])
     entries = []
     for entry_id, (_, rev) in known.items():
         values = rev.snapshot.get("values", {})
@@ -766,7 +782,7 @@ def nights(db, token, csrf, body: t.JournalOnly):
                 values.get("part"),
                 values.get("duration_min"),
                 rev.occurred_on,
-                rev.source not in TYPED,
+                entry_id in imported,
             )
         )
     found, problems, onset = care_nights.build(entries, now)

@@ -5,7 +5,7 @@ import json
 from sqlalchemy import select
 from test_care_journal import PEOPLE, clock, confirm, count, void_body, world  # noqa: F401
 
-from app.models import AuditEvent, CareEntry
+from app.models import AuditEvent, CareEntry, CareEntryRevision
 
 # The clock of ``world`` starts on 22 December 2026 at 16:00 in Paris.
 ONSET = "2026-12-21T19:30:00Z"  # 20:30 in Paris
@@ -68,6 +68,25 @@ def test_a_correction_and_a_void_change_the_night_at_once(world):  # noqa: F811
     assert a.post(f"/entries/{wake['id']}/void", void_body(world, 2)).status_code == 200
     body = nights(a, world)
     assert body["nights"] == [] and [p["reason"] for p in body["to_check"]] == ["no_wake"]
+
+
+def test_an_imported_night_is_never_typical_even_after_a_correction(world):  # noqa: F811
+    """An import writes the source ``typed_entry`` too: only the first revision's provenance shows it."""
+    a = world.actor("parent-a")
+    ends = [sleep(ONSET, phase="started", part="night"), sleep(WAKE, phase="ended", part="night")]
+    wake = confirm(a, world, ends).json()["entries"][1]
+    assert nights(a, world)["trends"]["periods"][0]["nights"] == 1
+    with world.store.begin() as db:
+        for rev in db.scalars(select(CareEntryRevision)):
+            rev.snapshot = {**rev.snapshot, "provenance": {"kind": "note_import"}}
+    assert nights(a, world)["trends"]["periods"][0]["nights"] == 0
+    fix = {
+        "journal_id": world.ids["main"],
+        "expected_revision": 1,
+        "occurrence": {"precision": "exact", "at": "2026-12-22T06:30:00Z"},
+    }
+    assert a.post(f"/entries/{wake['id']}/correct", fix).status_code == 200
+    assert nights(a, world)["trends"]["periods"][0]["nights"] == 0
 
 
 def test_sleep_nobody_marked_makes_no_night(world):  # noqa: F811
