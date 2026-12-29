@@ -12,6 +12,8 @@ The parent taps the text box, dictates, reviews and saves, as with typing. Butle
 - R2. A time of day is never a length: "nap 13h", "until 14h", "dodo 02h30". It is asked. "2h30" stays a length.
 - R3. "Sieste de 1h30 à 14h" is a length at a time. "Sieste de 1h à 2h20" can be both, so it is asked.
 - R4. A sleep that would end later than now is asked; a night belongs to the day before after one tap.
+- R4a. A length is the time that really passed, also when the clocks change in between. A start or an end in the hour that is
+  repeated or skipped is asked, and its length is never guessed.
 - R5. "Noon", "midday", "midi" and "mediodía" are 12:00. "Midi et demi", "repas de midi" and midnight are asked.
 - R6. "120 millilitres", "drank", "a bu" and "bebió" are read as a feeding.
 - R7. "Carrots, chicken and pasta" is one meal. After a comma, only a list that ends in "and" with at most three words each
