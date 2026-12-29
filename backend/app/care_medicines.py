@@ -95,6 +95,8 @@ class Dose:
     kind: str | None = None
     plan: str | None = None
     slot: str | None = None
+    linked_at: datetime | None = None  # when a parent last saved the entry with its link
+    imported: bool = False  # from a note, not told to Butler
 
     @property
     def identity(self) -> str | None:
@@ -115,12 +117,33 @@ class Slot:
     versions: tuple[Version, ...] = ()
     current: bool = True
     doses: list[str] = field(default_factory=list)
+    due_version: Version = field(init=False)
 
-    def fits(self, dose: Dose) -> list[Version]:
-        """The versions of this reminder that name the same medicine as the dose."""
+    def __post_init__(self) -> None:
+        self.due_version = self.version
+
+    def named(self, dose: Dose) -> list[Version]:
+        """The versions of that day that name the same medicine as the dose, whenever they were written."""
         if dose.identity is None:
             return []
         return [v for v in self.versions if medicine_identity(v.content["name"]) == dose.identity]
+
+    def fits(self, dose: Dose) -> list[Version]:
+        """The versions that name the dose's medicine and were in force at a time that matters.
+
+        That is when the reminder was due, when the dose was given, or when a parent linked the two. A product the
+        plan took on later never answers for an earlier dose. A dose before the first version counts for that one.
+        Without an exact time, a dose nobody linked fits only if the plan named one medicine all day.
+        """
+        named = self.named(dose)
+        linked = dose.plan is not None
+        if dose.at is None and not linked:
+            return named if len(named) == len(self.versions) else []
+        times = [dose.at, (dose.linked_at or dose.saved_at) if linked else None]
+        in_force = [self.plan.before(t) or self.plan.versions[0] for t in times if t is not None]
+        if self.label != DAY and (dose.at is None or self.due_version.written_at <= dose.at):
+            in_force.append(self.due_version)
+        return [v for v in named if v in in_force]
 
     def answer(self, dose: Dose) -> None:
         self.doses.append(dose.entry_id)
@@ -165,11 +188,7 @@ def slots_of(plan: Plan, day: date, zone: ZoneInfo) -> list[Slot]:
     slots = []
     for label in sorted({label for version, _, _ in spans for label in labels_of(version, day)}):
         due = local(day, label, zone)
-        carrying = [
-            version
-            for version, start, end in spans
-            if label in labels_of(version, day) and (label == DAY or end is None or end > due)
-        ]
+        carrying = [version for version, _, _ in spans if label in labels_of(version, day)]
         if label == DAY:
             effective = carrying[-1]
         else:
@@ -196,14 +215,17 @@ def link_doses(slots: list[Slot], doses: Iterable[Dose], zone: ZoneInfo) -> list
 
     Another name of the same substance is asked too, never assumed to be the planned product.
     A dose with a link counts only while it still names the same medicine: a corrected name breaks the link.
+    So is a dose of a medicine the plan names only at another time of that day.
     """
     by_key = {(s.plan.plan_id, s.key): s for s in slots}
     unclear = []
     for dose in doses:
-        same = [s for s in slots if s.fits(dose)]
+        if dose.imported:
+            continue  # history: it answers no reminder and asks nothing
+        same = [s for s in slots if s.named(dose)]
         if dose.plan and dose.slot:
             linked = by_key.get((dose.plan, dose.slot))
-            if linked is not None and linked in same:
+            if linked is not None and linked.fits(dose):
                 linked.answer(dose)
             continue
         day = dose.on or (dose.at.astimezone(zone).date() if dose.at else None)
@@ -214,7 +236,7 @@ def link_doses(slots: list[Slot], doses: Iterable[Dose], zone: ZoneInfo) -> list
             or (s.label != DAY and dose.at is not None and abs(s.due_at - dose.at) <= NEAR)
         ]
         same_name = all(
-            spelling(dose.name) in {spelling(v.content["name"]) for v in s.versions} for s in near
+            spelling(dose.name) in {spelling(v.content["name"]) for v in s.fits(dose)} for s in near
         )
         if len(near) == 1 and same_name and len({s.plan.plan_id for s in same}) == 1:
             near[0].answer(dose)

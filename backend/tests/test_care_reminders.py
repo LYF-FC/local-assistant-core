@@ -14,7 +14,13 @@ from test_care_journal import (  # noqa: F401
     world,
 )
 
-from app.models import AuditEvent, CareEntry, CareMedicinePlan, CareReminderMark
+from app.models import (
+    AuditEvent,
+    CareEntry,
+    CareEntryRevision,
+    CareMedicinePlan,
+    CareReminderMark,
+)
 
 # The clock of ``world`` starts on 22 December 2026 at 16:00 in Paris.
 SYRUP = {
@@ -270,6 +276,49 @@ def test_a_change_of_product_or_amount_leaves_the_reminders_already_due_as_they_
     span = {"first": "2026-12-22", "last": "2026-12-22", "plan_id": plan_id}
     body = a.post("/doses", {"journal_id": world.ids["main"], **span}).json()
     assert [e["values"]["name"] for e in body["given"]] == ["synthetic-syrup"]
+
+
+def test_a_later_change_of_product_does_not_turn_an_earlier_dose_into_an_answer(world):  # noqa: F811
+    a = world.actor("parent-a")
+    plan_id = write(a, world, SYRUP).json()["plan_id"]
+    a, _ = later(world, hours=1, minutes=5)  # 17:05
+    link = {"plan": plan_id, "slot": "2026-12-22 17:00"}
+    entry = confirm(a, world, [given("synthetic-drops", **link)]).json()["entries"][0]
+    evening = ("2026-12-22", "17:00")
+    assert states(a, world)[evening] == "due"
+    world.clock.advance(minutes=5)
+    drops = {**SYRUP, "name": "synthetic-drops"}
+    assert write(a, world, drops, plan_id, 1).status_code == 201
+    assert states(a, world)[evening] == "due"
+    # Without a link it is asked, and the parent's answer after the change counts.
+    void = a.post(f"/entries/{entry['id']}/void", void_body(world, 1))
+    assert void.status_code == 200
+    typed = confirm(a, world, [given("synthetic-drops", "2026-12-22T16:05:00Z")])
+    (asked,) = seen(a, world)["unclear"]
+    assert asked["entry_id"] == typed.json()["entries"][0]["id"]
+    assert states(a, world)[evening] == "due"
+    answer = {"journal_id": world.ids["main"], "expected_revision": 1, "values": link}
+    assert a.post(f"/entries/{asked['entry_id']}/correct", answer).status_code == 200
+    assert states(a, world)[evening] == "given"
+
+
+def test_an_imported_dose_answers_no_reminder_but_still_delays_the_next_time(world):  # noqa: F811
+    a = world.actor("parent-a")
+    body = {**SYRUP, "instruction": CHECKED}
+    assert write(a, world, body, instruction_checked=True).status_code == 201
+    a, _ = later(world, hours=1, minutes=5)
+    entry = confirm(a, world, [given(at="2026-12-22T16:00:00Z")]).json()["entries"][0]
+    assert states(a, world)[("2026-12-22", "17:00")] == "given"
+    with world.store.begin() as db:
+        for rev in db.scalars(select(CareEntryRevision)):
+            rev.snapshot = {**rev.snapshot, "provenance": {"kind": "note_import"}}
+    for step in ("imported", "corrected"):
+        shown = seen(a, world)
+        assert (shown["reminders"][0]["status"], shown["unclear"]) == ("due", []), step
+        assert shown["plans"][0]["next"]["at"] == "2026-12-22T22:00:00Z"
+        fix = {"journal_id": world.ids["main"], "expected_revision": 1, "note": "synthetic note"}
+        if step == "imported":
+            assert a.post(f"/entries/{entry['id']}/correct", fix).status_code == 200
 
 
 def test_an_open_reminder_that_was_due_before_the_change_keeps_its_own_amount(world):  # noqa: F811

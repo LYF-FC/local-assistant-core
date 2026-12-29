@@ -27,6 +27,9 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
 - R8. A dose typed or dictated without a link answers a reminder only when there is one possible answer: the same name, one
   plan, one reminder within 90 minutes, or a once-a-day plan on that day. Anything else is asked: which reminder, or none.
   Another name of the same substance is always asked.
+- R8a. After a change of product, a dose answers a reminder only if the plan named that product when the reminder was due, when
+  the dose was given, or when a parent linked the two. A product the plan took on later never answers for an earlier dose;
+  such a dose is asked.
 - R9. A reminder nobody answered is "not recorded", never "missed". Correcting or voiding a dose changes the list at once.
 - R10. A reminder keeps the plan as it was when it was due: its name, amount, "Given" state, dose review and history do not
   follow a later change, and the screen says that the plan has changed since. A time that had passed when a version was
@@ -74,5 +77,6 @@ family data is used.
 
 - Only visible in Butler: no phone notification (spec 132). No stock, opening dates, leaflet reading or interactions.
 - Every day or when needed; no "every other day" or "once a week" yet.
-- Imported history must not answer a reminder. The importer (spec 136) has to keep that rule.
+- An imported dose answers no reminder, also after a correction. It still counts for the next possible time, which it can only
+  delay.
 - Other substances given in between are not compared. Butler does not know which medicines go together.

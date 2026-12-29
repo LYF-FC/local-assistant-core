@@ -61,7 +61,7 @@ def load_marks(db, journal_id, first, last) -> dict[tuple, CareReminderMark]:
     return found
 
 
-def dose_of(head, rev) -> rules.Dose:
+def dose_of(head, rev, imported: frozenset = frozenset()) -> rules.Dose:
     values = rev.snapshot.get("values", {})
     return rules.Dose(
         str(head.entry_id),
@@ -72,6 +72,22 @@ def dose_of(head, rev) -> rules.Dose:
         values.get("kind"),
         values.get("plan"),
         values.get("slot"),
+        identity.aware(rev.revised_at),
+        head.entry_id in imported,
+    )
+
+
+def from_notes(db, journal_id, rows) -> frozenset:
+    """The entries an import wrote: their first revision carries its provenance, also after a correction."""
+    return frozenset(
+        db.scalars(
+            select(CareEntryRevision.entry_id).where(
+                CareEntryRevision.journal_id == journal_id,
+                CareEntryRevision.entry_id.in_([head.entry_id for head, _ in rows]),
+                CareEntryRevision.revision == 1,
+                CareEntryRevision.snapshot[("provenance", "kind")].as_string().is_not(None),
+            )
+        )
     )
 
 
@@ -150,7 +166,8 @@ def overview(db, token, csrf, body: t.JournalOnly):
     today = now.astimezone(zone).date()
     plans = load_plans(db, body.journal_id)
     rows = recent_doses(db, body.journal_id, now, today)
-    doses = [dose_of(head, rev) for head, rev in rows.values()]
+    imported = from_notes(db, body.journal_id, rows.values())
+    doses = [dose_of(head, rev, imported) for head, rev in rows.values()]
     slots = day_slots(plans, today, zone)
     unclear = rules.link_doses(slots, doses, zone)
     vaccines = planned_vaccines(db, body.journal_id, zone, today)
@@ -381,7 +398,8 @@ def mark(db, token, csrf, body: t.ReminderMarkRequest):
             return identity.Result(404, {"detail": "Not found"})
         slots = day_slots(plans, today, zone)
         rows = recent_doses(db, body.journal_id, now, today)
-        rules.link_doses(slots, [dose_of(h, r) for h, r in rows.values()], zone)
+        imported = from_notes(db, body.journal_id, rows.values())
+        rules.link_doses(slots, [dose_of(h, r, imported) for h, r in rows.values()], zone)
         slot = next(
             (
                 s

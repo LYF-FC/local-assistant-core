@@ -151,6 +151,61 @@ def test_a_dose_given_before_the_product_changed_still_answers_its_reminder():
     assert linked([p], late)[0] == {}
 
 
+NEW = "Synthetic drops"
+
+
+def test_a_product_the_plan_took_on_later_never_answers_for_an_earlier_dose():
+    """Changed at 12:00. A dose of the new product at 08:05 was no answer then and is none now."""
+    link = {"plan": "p", "slot": "2026-12-22 08:00"}
+    p, early = edited(content(NEW)), paris(TODAY, "08:05")
+    before = dose("d", early, NEW, **link, linked_at=early)
+    assert linked([plan()], before) == linked([p], before) == ({}, [])
+    # Nobody linked it: a parent is asked, and an answer given after the change counts.
+    assert linked([p], dose("d", early, NEW)) == ({}, [("d", 2)])
+    answered = dose("d", early, NEW, **link, linked_at=paris(TODAY, "13:00"))
+    assert linked([p], answered)[0] == {"2026-12-22 08:00": ["d"]}
+    after = dose("d", paris(TODAY, "12:30"), NEW, **link, linked_at=paris(TODAY, "12:31"))
+    assert linked([p], after)[0] == {"2026-12-22 08:00": ["d"]}
+
+
+def test_the_earlier_product_answers_only_what_was_due_or_given_before_the_change():
+    p = edited(content(NEW))
+    late = dose("d", paris(TODAY, "12:30"), linked_at=paris(TODAY, "12:31"))
+    morning = m.Dose(**{**vars(late), "plan": "p", "slot": "2026-12-22 08:00"})
+    evening = m.Dose(**{**vars(late), "plan": "p", "slot": "2026-12-22 20:00"})
+    assert linked([p], morning)[0] == {"2026-12-22 08:00": ["d"]}  # it named this one
+    assert linked([p], evening) == ({}, [])
+    # Given ten minutes early, and the plan changed before the reminder was due.
+    soon = edited(content(NEW), "19:55")
+    early = dose("e", paris(TODAY, "19:50"))
+    slots = m.slots_of(soon, TODAY, PARIS)
+    m.link_doses(slots, [early], PARIS)
+    assert [(s.label, s.version.revision, s.doses) for s in slots] == [
+        ("08:00", 1, []),
+        ("20:00", 1, ["e"]),
+    ]
+
+
+def test_a_daily_reminder_asks_about_a_dose_of_the_other_product():
+    old, new = (content(name, when="daily", kind="vitamin") for name in ("Vitamin D", "Vitamin K"))
+    p = edited(new, old=old)
+    asked = ({}, [("d", 1)])
+    assert linked([p], dose("d", paris(TODAY, "08:00"), "Vitamin K")) == asked
+    assert linked([p], dose("d", paris(TODAY, "13:00"), "Vitamin D")) == asked
+    assert (
+        linked([p], dose("d", None, "Vitamin K", TODAY)) == asked
+    )  # no time: which product was it?
+    assert linked([p], dose("d", paris(TODAY, "13:00"), "Vitamin K"))[1] == []
+
+
+def test_a_dose_given_before_the_plan_was_written_counts_for_its_day():
+    written = paris(TODAY, "12:00")
+    p = plan(versions=[(content("Vitamin D", when="daily", kind="vitamin"), True, written)])
+    assert linked([p], dose("d", paris(TODAY, "08:00"), "Vitamin D"))[0] == {
+        "2026-12-22 day": ["d"]
+    }
+
+
 def test_a_daily_reminder_keeps_the_dose_of_the_earlier_product():
     vitamin = content("Vitamin D", when="daily", kind="vitamin")
     p = edited(content("Vitamin K", when="daily", kind="vitamin"), old=vitamin)
