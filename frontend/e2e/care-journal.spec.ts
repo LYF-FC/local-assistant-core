@@ -411,3 +411,34 @@ test("the food history follows what was saved and corrected, on a phone screen (
   await expect(summary.getByRole("img", { name: /^feeding at \d\d:\d\d/ })).toBeVisible();
   expect(await fitsTheScreen(page)).toBe(true);
 });
+
+test("a planned vaccine is written down, then marked as given with its lot, on a phone screen (spec 138)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  const record = journal(page).getByRole("region", { name: "Vaccines", exact: true });
+  await record.getByRole("button", { name: "Show vaccines", exact: true }).click();
+  await expect(record).toContainText("None written down.");
+  await record.getByLabel("Status", { exact: true }).selectOption("planned");
+  await record.getByLabel("Vaccine date", { exact: true }).fill("2090-01-10");
+  await record.getByLabel("Vaccine name", { exact: true }).fill("Synthetic vaccine");
+  await record.getByLabel("Doctor", { exact: true }).fill("Dr Synthetic");
+  await record.getByLabel("Doctor's phone", { exact: true }).fill("+33 1 00 00 00 00");
+  await record.getByRole("button", { name: "Add to review", exact: true }).click();
+  await expect(record).toContainText("It is not saved yet.");
+  await save(page, "Save confirmed entries (1)");
+  const planned = record.getByRole("button", { name: /2090-01-10.*Synthetic vaccine/ });
+  await expect(planned).toContainText("+33 1 00 00 00 00");
+  await planned.click();
+  const entry = page.getByRole("article", { name: "Selected entry", exact: true });
+  await entry.getByLabel("status", { exact: true }).selectOption("given");
+  await entry.getByLabel("lot number", { exact: true }).fill("SYN-001");
+  // The day has not come: the server refuses, and nothing changes.
+  await entry.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(journal(page).getByRole("alert")).toBeVisible();
+  await entry.getByLabel("Date", { exact: true }).fill("2026-01-10");
+  await entry.getByRole("button", { name: "Save correction", exact: true }).click();
+  await expect(record.getByRole("button", { name: /2026-01-10.*lot SYN-001/ })).toBeVisible();
+  await expect(record).toContainText("None written down.");
+  expect(await fitsTheScreen(page)).toBe(true);
+});

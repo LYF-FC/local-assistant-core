@@ -140,7 +140,7 @@ Statuses come from the [register](FEATURE_REGISTER.md). Review recommendations l
 | CARE-02 | Diversification and allergens | Planned / not evidenced | [Keep](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. Spec 134 branch engineering lists foods eaten with dates, from the journal; no reaction tracking, pause or nutrition rule. |
 | CARE-03 | Meal composition | Planned / not evidenced | [Consolidate](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |
 | CARE-04 | Growth and development | Planned / not evidenced | [Validate](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |
-| CARE-05 | Medicines and vaccines | Planned / not evidenced | [Keep](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |
+| CARE-05 | Medicines and vaccines | Planned / not evidenced | [Keep](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. Spec 138 branch engineering adds a parent-entered record of vaccines given and planned; no reminder, schedule or advice. |
 | CARE-06 | Adult health imports | Planned / not evidenced | [Generalize](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |
 | CARE-07 | Personal training | Planned / not evidenced | [Generalize](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |
 | CARE-08 | Shared exercise routines | Planned / not evidenced | [Consolidate](FEATURE_REVIEW.md#care) | No claim of full delivery; verify exact code and acceptance before promotion. |

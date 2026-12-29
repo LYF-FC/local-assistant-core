@@ -4,6 +4,7 @@ import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadFoods, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
 import type { ConfirmItem, Decision, Entry, EntryType, Food, Foods, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
+import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
 
@@ -249,6 +250,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={proposal => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)])} />
     <FoodHistory key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
@@ -274,7 +276,7 @@ function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, 
   const shown = (
     <>
       <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
-      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values) || "no details"}</li>)}</ul></section>}
+      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values, true) || "no details"}</li>)}</ul></section>}
     </>
   );
   if (entry.voided) return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · voided</h3>

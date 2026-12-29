@@ -397,6 +397,9 @@ def last_happened(db, journal_id, zone: ZoneInfo, now: datetime) -> dict:
     found = {}
     for kind in sorted(kinds):
         base = pairs(journal_id).where(CareEntry.entry_type == kind)
+        if kind == "vaccine":  # a planned one has not happened, even once its day has passed
+            status = CareEntryRevision.snapshot[("values", "status")].as_string()
+            base = base.where(or_(status.is_(None), status != "planned"))
         rows = db.execute(
             base.where(
                 CareEntryRevision.occurrence_precision == "exact",
@@ -564,6 +567,47 @@ def foods(db, token, csrf, body: t.JournalOnly):
     )
 
 
+def vaccines(db, token, csrf, body: t.JournalOnly):
+    """Spec 138: every live vaccine entry, given ones newest first and planned ones soonest first. No advice."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    rows, cut = cap(
+        db,
+        pairs(body.journal_id)
+        .where(CareEntry.entry_type == "vaccine")
+        .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id),
+    )
+
+    def when(pair):
+        rev = pair[1]
+        dated = rev.occurred_at is not None or rev.occurred_on is not None
+        return dated, rank_of(rev, zone) if dated else now, str(pair[0].entry_id)
+
+    planned, given = [], []
+    for row in rows:
+        pair = (row[0], row[1])
+        values = pair[1].snapshot.get("values", {})
+        (planned if t.is_planned("vaccine", values) else given).append(pair)
+    given.sort(key=when, reverse=True)  # undated ones last
+    planned.sort(key=lambda pair: (not when(pair)[0], *when(pair)[1:]))
+    session.last_seen_at = now
+    audit(db, user, "care.vaccines_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": now.astimezone(zone).date().isoformat(),
+            "given": entry_views(db, body.journal_id, given),
+            "planned": entry_views(db, body.journal_id, planned),
+            "truncated": cut,
+        },
+    )
+
+
 def draft(db, token, csrf, body: t.DraftRequest):
     current = authority(db, token, csrf, body.journal_id)
     if isinstance(current, identity.Result):
@@ -651,7 +695,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     plans, problems, merging = [], [], set()
     for index, item in enumerate(body.items):
         resolved = t.resolve_occurrence(item.occurrence, now)
-        if t.future_problem(item.type, resolved, now, today):
+        if t.future_problem(item.type, resolved, now, today, item.values):
             return identity.Result(
                 422,
                 {
@@ -882,8 +926,11 @@ def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
     occurrence = resolved_from(rev)
     if body.occurrence is not None:
         occurrence = t.resolve_occurrence(body.occurrence, now, correction=True)
+    if body.occurrence is not None or head.entry_type == "vaccine":
+        # A planned vaccine marked as given must also get a day that has come (spec 138).
         zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
-        if t.future_problem(head.entry_type, occurrence, now, now.astimezone(zone).date()):
+        today = now.astimezone(zone).date()
+        if t.future_problem(head.entry_type, occurrence, now, today, values):
             return identity.Result(
                 422, {"detail": "That time is in the future", "code": "occurrence_in_future"}
             )
