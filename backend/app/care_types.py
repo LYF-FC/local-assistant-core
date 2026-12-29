@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -202,8 +203,27 @@ class Symptom(_Values):
     details: Long | None = None
 
 
+def _only_emoji(value: str) -> str:
+    """Pictures only: a letter, digit or markup sign would make it a hidden note."""
+    if any(c.isalnum() or c.isspace() or c in "<>&_" for c in value) or not any(
+        unicodedata.category(c) == "So" for c in value
+    ):
+        raise ValueError("Only an emoji")
+    return value
+
+
+Emoji = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=16),
+    AfterValidator(_only_emoji),
+]
+
+
 class Mood(_Values):
+    """``day_emoji`` is the one emoji the parents put beside a date (spec 139); it says nothing about the mood."""
+
     mood: Literal["calm", "happy", "fussy", "crying", "tired", "other"] | None = None
+    day_emoji: Emoji | None = None
 
 
 class Growth(_Values):
