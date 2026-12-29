@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 LONGEST_AGO = 5
-PICTURE = {"So", "Sk", "Cf"}  # emoji, their skin tones and joiners
+# Emoji, their skin tones and joiners. "Cn": emoji newer than the Unicode tables of this Python, such as 🫜.
+PICTURE = {"So", "Sk", "Cf", "Cn"}
 SHOWN = 100
 # Words before a food that do not change which food it is: "some carrot", "un peu de carotte", "de la pera".
 LEAD = re.compile(

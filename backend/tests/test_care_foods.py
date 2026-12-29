@@ -21,6 +21,7 @@ def names(foods):
         ("carotte", "Carottes", "des carottes", "un peu de carotte"),
         ("plátano", "platano", "un poco de plátano", "Plátanos"),
         ("carotte", "carottes 🥕", "🥕 carotte"),
+        ("navet", "navets \U0001fadc"),
         ("oeuf", "l'oeuf", "l’oeuf", "d'oeuf"),
     ],
 )
