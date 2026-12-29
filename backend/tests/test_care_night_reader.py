@@ -153,3 +153,32 @@ def test_this_night_said_in_the_evening_is_not_taken_for_the_night_before():
     p = one("endormi cette nuit à 20h30", EVENING)
     assert at(p) == "22 20:30"
     assert at(one("endormi cette nuit à 20h30")) == "21 20:30"
+
+
+# In Paris the clocks went forward on 29 March 2026 and back on 25 October 2026.
+SPRING = datetime(2026, 3, 29, 8, 0, tzinfo=UTC)
+AUTUMN = datetime(2026, 10, 25, 8, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "now, text, minutes",
+    [
+        (SPRING, "slept last night from 20:30 to 7:00", 570),
+        (AUTUMN, "slept last night from 20:30 to 7:00", 690),
+        (SPRING, "réveillé à 1h50 et rendormi à 3h10", 20),
+        (AUTUMN, "awake from 1:45 to 3:15", 150),
+    ],
+)
+def test_a_night_and_a_waking_over_a_clock_change_last_the_time_that_passed(now, text, minutes):
+    p = one(text, now)
+    assert (p["status"], p["values"]["duration_min"]) == ("clear", minutes)
+
+
+@pytest.mark.parametrize(
+    "now, text",
+    [(AUTUMN, "awake from 2:00 to 2:40"), (SPRING, "awake from 1:30 to 2:15")],
+)
+def test_a_waking_in_the_changed_hour_is_asked_and_stays_a_waking(now, text):
+    p = one(text, now)
+    assert p["values"] == {"part": "waking"} and p["status"] == "needs_decision"
+    assert "The clocks changed then" in p["question"]["prompt"]

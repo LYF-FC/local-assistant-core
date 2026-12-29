@@ -44,6 +44,7 @@ class Night:
     entry_ids: list[str]
     imported: bool = False
     wakings: list[str] = field(default_factory=list)
+    repeats: list[str] = field(default_factory=list)  # the same wakings, told again
     awake: int | None = 0  # minutes, or None when a waking is unclear
 
     @property
@@ -68,13 +69,40 @@ def fits(start: datetime, end: datetime) -> bool:
     return SHORTEST <= end - start <= LONGEST
 
 
+def told_once(entries: list[Sleep]) -> tuple[list[Sleep], dict[str, tuple[str, ...]]]:
+    """Both parents may tell the same thing. Entries of one kind that agree within five minutes, at the start and at the
+    end, are one fact. Returns one entry for each fact, a typed one before an imported one, and the others by its id.
+
+    Each entry is compared with the first of its group, so times that drift apart never join.
+    """
+    groups: list[list[Sleep]] = []
+    for e in sorted(entries, key=lambda e: (e.at, e.entry_id)):
+        for group in groups:
+            first = group[0]
+            alike = (first.phase in {"started", "ended"} and first.phase == e.phase) or (
+                first.end is not None
+                and e.end is not None
+                and first.phase not in {"started", "ended"}
+                and e.phase not in {"started", "ended"}
+                and abs(first.end - e.end) <= SAME
+            )
+            if first.part == e.part and alike and e.at - first.at <= SAME:
+                group.append(e)
+                break
+        else:
+            groups.append([e])
+    kept, repeats = [], {}
+    for group in groups:
+        chosen = next((e for e in group if not e.imported), group[0])
+        kept.append(chosen)
+        repeats[chosen.entry_id] = tuple(e.entry_id for e in group if e is not chosen)
+    return sorted(kept, key=lambda e: (e.at, e.entry_id)), repeats
+
+
 def build(entries: Iterable[Sleep], now: datetime):
     """Return ``(nights, problems, onset)``: ``onset`` is the start of a night that has not ended yet."""
     entries = list(entries)
-    marked = sorted(
-        (e for e in entries if e.part == "night" and e.at is not None),
-        key=lambda e: (e.at, e.entry_id),
-    )
+    marked, repeats = told_once([e for e in entries if e.part == "night" and e.at is not None])
     wholes = [e for e in marked if e.phase in {"slept", None} and e.minutes]
     ends = [e for e in marked if e.phase in {"started", "ended"}]
     problems = [
@@ -134,13 +162,20 @@ def build(entries: Iterable[Sleep], now: datetime):
         if a < b and second.start < first.end
         for i in (a, b)
     }
-    # A loose onset or wake inside a night contradicts it as well.
-    left = [(p.at, p.entry_ids) for p in problems if p.reason != "no_length"]
+    # A loose onset or wake inside a night contradicts it as well, and so does one that would give the same night
+    # another start or another end: "20:30 to 6:40" and "up for the day at 7:00".
+    left = [(p.at, p.reason, p.entry_ids) for p in problems if p.reason != "no_length"]
     if onset is not None:
-        left.append((onset.at, (onset.entry_id,)))
+        left.append((onset.at, "no_wake", (onset.entry_id,)))
+
+    def against_it(night: Night, at: datetime, reason: str) -> bool:
+        first = night.end - LONGEST if reason == "no_wake" else night.start
+        last = night.start + LONGEST if reason == "no_start" else night.end
+        return first <= at <= last
+
     against: dict[int, tuple[str, ...]] = {}
     for index, night in enumerate(candidates):
-        ids = tuple(i for at, found in left if night.start <= at <= night.end for i in found)
+        ids = tuple(i for at, reason, found in left if against_it(night, at, reason) for i in found)
         if ids:
             clashing.add(index)
             against[index] = ids
@@ -151,6 +186,13 @@ def build(entries: Iterable[Sleep], now: datetime):
         ids = (*night.entry_ids, *against.get(index, ()))
         problems.append(Problem("overlap", night.end, ids))
     nights = [n for i, n in enumerate(candidates) if i not in clashing]
+
+    def all_of(ids: Iterable[str]) -> tuple[str, ...]:
+        return tuple(i for known in ids for i in (known, *repeats.get(known, ())))
+
+    for night in nights:
+        night.entry_ids = list(all_of(night.entry_ids))
+    problems = [Problem(p.reason, p.at, all_of(p.entry_ids)) for p in problems]
     return nights, sorted(problems, key=lambda p: (p.at, p.entry_ids)), onset
 
 
@@ -158,6 +200,8 @@ def add_wakings(nights: list[Night], entries: Iterable[Sleep], zone: ZoneInfo) -
     """Add the time awake to each night. A waking without a length, outside the night, or over another one makes it
     unclear, and so does a "woke up" or "fell asleep" inside the night that nobody named."""
     entries = list(entries)
+    timed, repeats = told_once([e for e in entries if e.part == "waking" and e.at is not None])
+    entries = [e for e in entries if e.part != "waking" or e.at is None] + timed
     for night in nights:
         inside: list[Sleep] = []
         unclear = False
@@ -174,6 +218,7 @@ def add_wakings(nights: list[Night], entries: Iterable[Sleep], zone: ZoneInfo) -
                 continue
             if e.part == "waking":
                 night.wakings.append(e.entry_id)
+                night.repeats.extend(repeats[e.entry_id])
                 if e.end is None or e.at < night.start or e.end > night.end:
                     unclear = True
                 else:

@@ -799,7 +799,7 @@ def nights(db, token, csrf, body: t.JournalOnly):
             "span_min": night.minutes,
             "awake_min": night.awake,
             "wakings": len(night.wakings),
-            "entry_ids": [*night.entry_ids, *night.wakings],
+            "entry_ids": [*night.entry_ids, *night.wakings, *night.repeats],
         }
 
     shown = [view(n) for n in sorted(found, key=lambda n: n.end, reverse=True)]

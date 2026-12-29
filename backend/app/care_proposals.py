@@ -384,6 +384,8 @@ BARE_HOUR = re.compile(
     r"(?<![\w:.,/-])(?<!- )(?:1[3-9]|2[0-3]|0\d)\s?h\s?(?:[0-5]\d)?(?!\w|\s*-)", re.IGNORECASE
 )
 ONE_CLOCK = re.compile(r"(?<![\w:.,/])" + _CLOCK.format("a"))
+# What ``from_to`` writes for the start and the length of a range.
+RANGE_START = re.compile(r"at (?P<h>\d{2}):(?P<m>\d{2}) \d{1,4} min\b")
 LONGEST_RANGE = {"sleep": 16 * 60, "feeding": 3 * 60}
 CONJUNCTION = re.compile(r"\s+(?:and|et|y|with|avec|con|&)\s+|,", re.IGNORECASE)
 SPLITTERS = re.compile(
@@ -812,6 +814,41 @@ def from_to(work: str, entry_type: str, *, length_words: bool = True) -> tuple[s
     return work[: match.start()] + written + work[match.end() :], length
 
 
+def readings(day: date, clock: tuple[int, int], zone: ZoneInfo) -> list[datetime]:
+    """The instants a local time can mean: one, two in the hour that is repeated in autumn, none in the one skipped."""
+    wall = datetime.combine(day, time(*clock))
+    found = []
+    for fold_ in (0, 1):
+        at = wall.replace(tzinfo=zone, fold=fold_).astimezone(UTC)
+        if at not in found and at.astimezone(zone).replace(tzinfo=None) == wall:
+            found.append(at)
+    return found
+
+
+def elapsed(starts: list[dict], work: str, length: int, zone: ZoneInfo) -> int | None:
+    """Real minutes between the two local times of a range, or None when a clock change leaves them open.
+
+    ``length`` is the difference on the clock face. Every start the parent can still choose has to give the same answer.
+    """
+    written = RANGE_START.search(work)
+    found: set[int | None] = set()
+    for occurrence in starts:
+        if "at" not in occurrence or written is None:
+            continue
+        at = datetime.fromisoformat(occurrence["at"])
+        local = at.astimezone(zone).replace(tzinfo=None)
+        end = local + timedelta(minutes=length)
+        ends = readings(end.date(), (end.hour, end.minute), zone)
+        skipped = (
+            local.hour * 60 + local.minute - int(written["h"]) * 60 - int(written["m"])
+        ) % 720
+        single = not skipped and len(ends) == 1
+        found.add(round((ends[0] - at).total_seconds() / 60) if single else None)
+    if not found:
+        return length
+    return found.pop() if len(found) == 1 else None
+
+
 def ends_later(occurrence: dict, length: int, now: datetime, zone: ZoneInfo) -> dict | None:
     """ "Slept from 20:00 to 7:00", said at 21:00: it cannot have ended, so the day is asked."""
     if "at" not in occurrence:
@@ -1137,6 +1174,22 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             return occurrence, question, blanked, []
     if not occurrence_is_valid(occurrence):
         return exact, None, blanked, understood
+    if clock is not None and "at" in occurrence:
+        day = datetime.fromisoformat(occurrence["at"]).astimezone(zone).date()
+        meant = readings(day, clock, zone)
+        if len(meant) == 2:
+            shown_clock = f"{clock[0]:02d}:{clock[1]:02d}"
+            options = [
+                (f"The first {shown_clock}", {"precision": "exact", "at": iso_utc(meant[0])}),
+                (f"The second {shown_clock}", {"precision": "exact", "at": iso_utc(meant[1])}),
+            ]
+            prompt = "The clocks went back then, so that time came twice. Which one?"
+            return exact, choose_when(prompt, options), blanked, []
+        if not meant:
+            later = datetime.fromisoformat(occurrence["at"]).astimezone(zone)
+            options = [(f"{later:%H:%M}", occurrence), *NOW_OR_NO_TIME]
+            prompt = "The clocks went forward then, so that time did not exist. When was it?"
+            return exact, choose_when(prompt, options), blanked, []
     return occurrence, None, blanked, []
 
 
@@ -1568,8 +1621,15 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
             work, length = from_to(heard, entry_type)
         work = work if len(fold(work)) == len(work) else fold(work)
         occurrence, question, blanked, unclear_time = read_when(work, now, zone, entry_type)
-        if length and question is None:
-            question = ends_later(occurrence, length, now, zone)
+        minutes = length
+        if length:
+            asked_starts = [o["occurrence"] for o in question["options"]] if question else []
+            minutes = elapsed(asked_starts or [occurrence], work, length, zone)
+            if question is None:
+                question = ends_later(occurrence, minutes or length, now, zone)
+                if question is not None:
+                    asked_starts = [o["occurrence"] for o in question["options"]]
+                    minutes = elapsed(asked_starts, work, length, zone)
         used: dict = {}
         values = values_for(entry_type, blanked, fold(blanked), used)
         if part:
@@ -1578,6 +1638,11 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 values.pop("phase", None)
             elif part == "night":
                 values["phase"] = phase
+        clock_change = length is not None and minutes is None and "duration_min" in values
+        if clock_change:
+            del values["duration_min"]
+        elif length is not None and "duration_min" in values:
+            values["duration_min"] = minutes
         if value_problem(entry_type, values):
             # A half-understood value is dropped rather than guessed; it is then shown as unused.
             values = {k: v for k, v in values.items() if not value_problem(entry_type, {k: v})}
@@ -1585,7 +1650,7 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 values = {}
         leftover = blanked
         for key, (start, end) in used.items():
-            if key in values:
+            if key in values or (key == "duration_min" and clock_change):
                 leftover = leftover[:start] + " " * (end - start) + leftover[end:]
         sentence, extra_followups = None, []
         if entry_type == "temperature" and "value" not in values:
@@ -1596,7 +1661,19 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
             sentence = f"{sentence} {check}" if sentence else check
         hint_words, numbers = unclear_parts(entry_type, leftover)
         keep_label, length_followups = None, []
-        if entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
+        ask_length = {
+            "field": "duration_min",
+            "kind": "number",
+            "label": "How long, in minutes? (optional)",
+        }
+        if clock_change:
+            change = "The clocks changed then. Enter the length after, or save without it."
+            sentence = f"{sentence} {change}" if sentence else change
+            keep_label = "Save without the length"
+            length_followups = [ask_length]
+        elif (
+            entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded)
+        ):
             # The length was written but not read: ask for the length, never for the time.
             length = [
                 w for w in hint_words if DURATION_HINT.search(fold(w)) and not time_of_day(w, heard)
@@ -1613,13 +1690,7 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 else:
                     sentence = f"{length_sentence} leave it out."
                     keep_label = None
-                length_followups = [
-                    {
-                        "field": "duration_min",
-                        "kind": "number",
-                        "label": "How long, in minutes? (optional)",
-                    }
-                ]
+                length_followups = [ask_length]
         question = ask_question(
             question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
         )

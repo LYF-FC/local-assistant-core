@@ -126,6 +126,42 @@ def test_a_whole_night_that_contradicts_an_end_or_another_night_is_not_counted()
     assert nights == [] and ("overlap", ["a", "w"]) in problems
 
 
+def test_the_same_fact_told_twice_within_five_minutes_counts_once():
+    found = night(start("2026-12-21T20:34", "x"), *LAST, wake("2026-12-22T07:05", "y"))
+    assert found.minutes == 630 and sorted(found.entry_ids) == ["a", "b", "x", "y"]
+    found = night(whole("2026-12-21T20:30", 630), whole("2026-12-21T20:33", 630, "v"), *LAST)
+    assert found.minutes == 630 and sorted(found.entry_ids) == ["a", "b", "v", "w"]
+
+
+@pytest.mark.parametrize(
+    "extra, reason",
+    [
+        ([start("2026-12-21T20:36", "x")], "two_starts"),
+        ([wake("2026-12-22T07:06", "x")], "two_wakes"),
+        # Each is close to the next, but the last is not the first any more.
+        ([start("2026-12-21T20:34", "x"), start("2026-12-21T20:38", "y")], "two_starts"),
+        ([whole("2026-12-21T20:30", 610, "x")], "overlap"),  # same start, another end
+    ],
+)
+def test_entries_that_really_differ_stay_a_question(extra, reason):
+    nights, problems, _ = built(*LAST, *extra)
+    assert nights == [] and reason in {p[0] for p in problems}
+    named = {i for _, ids in problems for i in ids}
+    assert named == {"a", "b", *(e.entry_id for e in extra)}
+
+
+def test_two_whole_nights_that_end_apart_are_a_question():
+    nights, problems, _ = built(whole("2026-12-21T20:30", 630), whole("2026-12-21T20:30", 640, "v"))
+    assert nights == [] and [p[0] for p in problems] == ["overlap", "overlap"]
+
+
+def test_a_typed_entry_speaks_for_an_imported_one_that_says_the_same():
+    found = night(start("2026-12-21T20:28", "old", imported=True), *LAST)
+    assert found.imported is False and clock(found.start) == "20:30"
+    alone = night(start("2026-12-21T20:30", imported=True), wake("2026-12-22T07:00"))
+    assert alone.imported is True
+
+
 # --- wakings ----------------------------------------------------------------------------------
 
 
@@ -148,6 +184,13 @@ def test_wakings_inside_the_night_are_added_up():
 def test_an_unclear_waking_leaves_the_length_and_no_sleep_time(extra):
     found = night(*LAST, *extra)
     assert found.minutes == 630 and found.awake is None
+
+
+def test_a_waking_told_by_both_parents_counts_once():
+    found = night(*LAST, waking("2026-12-22T02:00", 40), waking("2026-12-22T02:03", 40, "m"))
+    assert (found.awake, found.wakings, found.repeats) == (40, ["k"], ["m"])
+    longer = night(*LAST, waking("2026-12-22T02:00", 40), waking("2026-12-22T02:00", 50, "m"))
+    assert longer.awake is None and longer.wakings == ["k", "m"]
 
 
 def test_a_waking_of_another_night_and_a_nap_change_nothing():

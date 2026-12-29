@@ -54,6 +54,24 @@ def test_one_parent_logs_the_evening_and_the_other_the_morning(world):  # noqa: 
     assert confirm(a, world, [last]).json()["code"] == "decision_required"
 
 
+def test_a_start_told_by_both_parents_is_one_night(world):  # noqa: F811
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    ends = [sleep(ONSET, phase="started", part="night"), sleep(WAKE, phase="ended", part="night")]
+    kept = confirm(a, world, ends).json()["entries"][0]
+    world.clock.advance(minutes=1)
+    again = sleep("2026-12-21T19:33:00Z", phase="started", part="night")
+    again["duplicate_decision"] = {
+        "decision": "different",
+        "candidate_id": kept["id"],
+        "candidate_revision": 1,
+    }
+    assert confirm(b, world, [again]).status_code == 201
+    body = nights(a, world)
+    (found,) = body["nights"]
+    assert found["span_min"] == 630 and len(found["entry_ids"]) == len(body["entries"]) == 3
+    assert body["to_check"] == []
+
+
 def test_a_correction_and_a_void_change_the_night_at_once(world):  # noqa: F811
     a = world.actor("parent-a")
     ends = [sleep(ONSET, phase="started", part="night"), sleep(WAKE, phase="ended", part="night")]

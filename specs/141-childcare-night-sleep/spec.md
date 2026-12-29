@@ -28,8 +28,8 @@ A parent tells Butler about the night in a sentence, typed or dictated, as for m
 - **R6** A night runs from "asleep for the night" to the next "up for the day", and carries the date of the day it ends.
 - **R7** It shows start, end, **overnight span**, midpoint and logged wakings. The span is never called time slept. If a waking has no usable length, only the span is shown. With no waking logged, the screen says so.
 - **R8** A pair is accepted from 3 to 16 hours. This is a check on the entries, not a medical range. Missing ends, doubled ends, out-of-range pairs and overlapping entries are listed under "not counted yet" with a way to open each one. They stay in the journal unchanged.
-- **R9** Two entries within five minutes of each other that state the same fact are one fact.
-- **R10** Times are instants. Lengths are real elapsed time when the clock changes; typical times use the journal's own clock and cross midnight correctly.
+- **R9** Entries that state the same fact within five minutes, at the start and at the end, count once: two starts, two ends, two whole nights or two wakings. Each is compared with the earliest one. All stay in the journal; if one was typed and another imported, the typed one counts. Entries further apart stay a question (R8).
+- **R10** Times are instants. Lengths are real elapsed time when the clock changes, also in a sentence with two times (spec 137, R4a); typical times use the journal's own clock and cross midnight correctly.
 
 ## Typical values
 
