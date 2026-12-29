@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { correctEntry, describeValues, occurrenceLabel, shiftDay } from "./care-api";
 import type { Entry, Proposal } from "./care-api";
-import { amountText, courseText, doseProposal, emptyPlan, instructionText, loadDoses, loadReminders, markReminder, nextText, planForm, savePlan, slotText, toContent, whenText } from "./care-reminders";
+import { amountText, changedSince, courseText, doseProposal, emptyPlan, instructionText, loadDoses, loadReminders, markReminder, nextText, planForm, savePlan, slotText, toContent, whenText } from "./care-reminders";
 import type { Doses, Plan, PlanForm, Reminder, Reminders, Source } from "./care-reminders";
 
 type Shared = { journalId: string; csrf: string; timezone: string; onError: (err: unknown) => void; onReview: (proposal: Proposal) => void; onOpen: (entry: Entry) => void };
@@ -31,11 +31,11 @@ export default function CareReminders({ readAt, onChanged, ...shared }: Shared &
   if (!data) return <section aria-label="Reminders" className="care-reminders"><h3>Reminders</h3><p>Loading…</p></section>;
   const planOf = (id: string) => data.plans.find(p => p.plan_id === id);
   const entry = (id: string) => data.entries.find(e => e.id === id);
-  const review = (plan: Plan, slot: { day: string; slot: string } | null) => { onReview(doseProposal(plan, slot, data.now, timezone)); setMessage("Added to “Review before saving”. It is not saved yet."); };
+  const review = (plan: Plan, slot: Reminder | null) => { onReview(doseProposal(plan, slot, data.now, timezone)); setMessage("Added to “Review before saving”. It is not saved yet."); };
   const line = (r: Reminder) => {
     const plan = planOf(r.plan_id), early = r.day < data.today, label = `${r.name}, ${early ? "yesterday " : ""}${r.slot === "day" ? "any time" : r.slot}`;
     const target = { subject: "plan" as const, subject_id: r.plan_id, day: r.day, slot: r.slot, revision: r.revision };
-    return <li key={`${r.plan_id} ${r.day} ${r.slot}`}><strong>{early ? `Yesterday${r.slot === "day" ? "" : ` ${r.slot}`}` : slotText(r.slot)}</strong> {r.name}{plan && amountText(plan.content) && ` · ${amountText(plan.content)}`}
+    return <li key={`${r.plan_id} ${r.day} ${r.slot}`}><strong>{early ? `Yesterday${r.slot === "day" ? "" : ` ${r.slot}`}` : slotText(r.slot)}</strong> {r.name}{amountText(r) && ` · ${amountText(r)}`}{plan && changedSince(plan, r) && <span className="hint"> · the plan has changed since</span>}
       {r.status === "given" && r.entry_ids.map(id => { const e = entry(id); return e && <button key={id} type="button" className="care-entry" onClick={() => onOpen(e)}>Given · {occurrenceLabel(e.occurrence, timezone)} · {e.actor?.display_name ?? "A parent"}</button>; })}
       {r.status === "cleared" && <> · cleared by {r.cleared_by?.display_name ?? "a parent"}, no dose recorded <button type="button" disabled={busy} aria-label={`Show again: ${label}`} onClick={() => void run(() => markReminder(journalId, target, "restored", csrf), "Shown again for both parents.")}>Show again</button></>}
       {r.status === "later" && <span className="hint"> · later today</span>}{r.status === "not_recorded" && <span className="hint"> · not recorded</span>}
@@ -69,17 +69,17 @@ function Plans({ data, busy, run, journalId, csrf, timezone, onError, onOpen }: 
     {i && <p className="hint">Instruction from the {i.source === "other" ? "parents" : i.source}: {instructionText(i)}. Checked by {p.checked?.by?.display_name ?? "a parent"} on {p.checked?.on}.</p>}
     {p.newer_weight && <p role="note">The journal has a newer weight: {Number(p.newer_weight.weight_g) / 1000} kg on {p.newer_weight.on}. Check whether the instruction still fits.</p>}
     <button type="button" disabled={busy} aria-label={`Change: ${p.content.name}`} onClick={() => setEditing({ plan: p, id: p.plan_id })}>Change</button>
-    {p.active ? <button type="button" disabled={busy} aria-label={`Stop: ${p.content.name}`} onClick={() => void run(() => savePlan(journalId, { ...p, active: false }, csrf), "Stopped for both parents. Its history stays.")}>Stop</button> : <button type="button" disabled={busy} aria-label={`Start again: ${p.content.name}`} onClick={() => void run(() => savePlan(journalId, { ...p, active: true }, csrf), "Started again for both parents.")}>Start again</button>}</li>; };
+    {p.active ? <button type="button" disabled={busy} aria-label={`Stop: ${p.content.name}`} onClick={() => void run(() => savePlan(journalId, { ...p, active: false }, false, csrf), "Stopped for both parents. Its history stays.")}>Stop</button> : <button type="button" disabled={busy} aria-label={`Start again: ${p.content.name}`} onClick={() => void run(() => savePlan(journalId, { ...p, active: true }, false, csrf), "Started again for both parents.")}>Start again</button>}</li>; };
   return <div className="care-plans"><h4>Medicine plans</h4>
     {current.length ? <ul>{current.map(view)}</ul> : <p>No plan yet.</p>}
     {past.length > 0 && <><h4>Finished or stopped</h4><ul>{past.map(view)}</ul></>}
-    {editing ? <PlanEditor key={editing.id} plan={editing.plan} today={data.today} busy={busy} onClose={() => setEditing(null)} onSave={async content => { if (await run(() => savePlan(journalId, { plan_id: editing.id, revision: editing.plan?.revision ?? 0, active: true, content }, csrf), "Plan saved for both parents.")) setEditing(null); }} />
+    {editing ? <PlanEditor key={editing.id} plan={editing.plan} today={data.today} busy={busy} onClose={() => setEditing(null)} onSave={async (content, checked) => { if (await run(() => savePlan(journalId, { plan_id: editing.id, revision: editing.plan?.revision ?? 0, active: true, content }, checked, csrf), "Plan saved for both parents.")) setEditing(null); }} />
       : <button type="button" onClick={() => setEditing({ plan: null, id: crypto.randomUUID() })}>Add a plan</button>}
     <History data={data} journalId={journalId} csrf={csrf} timezone={timezone} onError={onError} onOpen={onOpen} />
   </div>;
 }
 
-function PlanEditor({ plan, today, busy, onSave, onClose }: { plan: Plan | null; today: string; busy: boolean; onSave: (content: Plan["content"]) => Promise<void>; onClose: () => void }) {
+function PlanEditor({ plan, today, busy, onSave, onClose }: { plan: Plan | null; today: string; busy: boolean; onSave: (content: Plan["content"], checked: boolean) => Promise<void>; onClose: () => void }) {
   const [form, setForm] = useState<PlanForm>(() => plan ? planForm(plan.content) : emptyPlan(today));
   const [problem, setProblem] = useState("");
   const set = (change: Partial<PlanForm>) => { setForm({ ...form, ...change }); setProblem(""); };
@@ -87,7 +87,7 @@ function PlanEditor({ plan, today, busy, onSave, onClose }: { plan: Plan | null;
     event.preventDefault();
     const result = toContent(form, plan?.content);
     if ("problem" in result) { setProblem(result.problem); return; }
-    void onSave(result.content);
+    void onSave(result.content, form.source !== "" && form.checked);
   }
   const result = toContent({ ...form, checked: true }, plan?.content);
   const days = "content" in result && result.content.ends_on ? Math.round((Date.parse(result.content.ends_on) - Date.parse(result.content.starts_on)) / 86400000) + 1 : 0;

@@ -11,8 +11,9 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
   medicines in one name are refused.
 - R2. Either parent of the journal writes, changes, stops or starts it again, for both. Every version stays.
 - R3. An instruction is optional and separate: its source, the shortest time between two doses, the most in 24 hours, the
-  weight it is for, and words. The parent ticks that it was checked. A new schedule is no new check; a changed instruction or
-  name is. Butler proposes none of these numbers.
+  weight it is for, and words. The parent ticks that it was checked, and the server refuses a new
+  or changed instruction, name, kind, amount or unit without that statement. A new schedule is no new check. Butler proposes
+  none of these numbers.
 - R4. The screen shows the first and last reminder, how many there are, the days left, "last day" and "finished", by the
   journal's own midnight. A plan never extends itself.
 
@@ -27,7 +28,9 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
   plan, one reminder within 90 minutes, or a once-a-day plan on that day. Anything else is asked: which reminder, or none.
   Another name of the same substance is always asked.
 - R9. A reminder nobody answered is "not recorded", never "missed". Correcting or voiding a dose changes the list at once.
-- R10. A change made today does not rewrite yesterday. Times that had passed when a plan was first written are not reminders.
+- R10. A reminder keeps the plan as it was when it was due: its name, amount, "Given" state, dose review and history do not
+  follow a later change, and the screen says that the plan has changed since. A time that had passed when a version was
+  written is no reminder. A reminder that a change took away is shown only if it had been given or cleared.
 
 ## Next possible time
 
@@ -56,8 +59,10 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
 | `care_reminder_marks` | one "cleared" or "restored": plan or vaccine, day, time, parent, when | SELECT, INSERT |
 
 Nothing is updated or deleted, and nothing due is stored. A dose is an ordinary medicine entry with an optional link to its
-plan and reminder, in its snapshot. Downgrade is refused while a row exists. The export holds both tables. A full erase of a
-journal, which does not exist yet for any childcare table, must include them, before `care_journal_members`.
+plan and reminder, in its snapshot. Downgrade is refused while a row exists. The export holds both tables. The database restore test
+restores rows of both and checks what they mean. A full erase of a
+journal, which does not exist yet for any childcare table, must include them, before `care_journal_members`. It is required before
+family data is used.
 
 ## Differences from A2's design
 

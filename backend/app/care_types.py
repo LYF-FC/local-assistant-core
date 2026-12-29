@@ -600,12 +600,15 @@ class PlanContent(BaseModel):
 
 
 class PlanRequest(JournalOnly):
-    """A new plan or its next version. The page makes the id, so that sending it twice makes one plan."""
+    """A new plan or its next version. The page makes the id, so that sending it twice makes one plan.
+
+    ``instruction_checked`` is the parent's own statement, asked again for a new or changed instruction or product."""
 
     plan_id: uuid.UUID
     expected_revision: int = Field(strict=True, ge=0, le=100_000)
     active: bool = Field(strict=True)
     content: PlanContent
+    instruction_checked: bool = Field(default=False, strict=True)
 
 
 class PlanHistoryRequest(JournalOnly):

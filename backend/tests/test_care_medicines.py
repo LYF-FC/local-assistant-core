@@ -39,7 +39,7 @@ def dose(entry_id="d", at=None, name="Synthetic syrup", on=None, saved=NOW, **ex
 
 
 def linked(plans, *doses, days=(YESTERDAY, TODAY)):
-    slots = [s for day in days for p in plans for s in m.slots_of(p, day, TODAY, PARIS)]
+    slots = [s for day in days for p in plans for s in m.slots_of(p, day, PARIS)]
     unclear = m.link_doses(slots, doses, PARIS)
     return {s.key: s.doses for s in slots if s.doses}, [(d.entry_id, len(c)) for d, c in unclear]
 
@@ -91,35 +91,90 @@ def test_a_dose_links_to_a_plan_and_a_reminder_or_to_neither():
 
 def test_reminders_run_from_the_first_to_the_last_day_and_never_beyond():
     p = plan(content(ends_on="2026-12-22"))
-    assert [s.label for s in m.slots_of(p, TODAY, TODAY, PARIS)] == ["08:00", "20:00"]
-    assert m.slots_of(p, TODAY + timedelta(days=1), TODAY + timedelta(days=1), PARIS) == []
+    assert [s.label for s in m.slots_of(p, TODAY, PARIS)] == ["08:00", "20:00"]
+    assert m.slots_of(p, TODAY + timedelta(days=1), PARIS) == []
     ahead = plan(content(starts_on="2026-12-23"))
-    assert m.slots_of(ahead, TODAY, TODAY, PARIS) == []
-    assert m.slots_of(plan(content(when="needed")), TODAY, TODAY, PARIS) == []
+    assert m.slots_of(ahead, TODAY, PARIS) == []
+    assert m.slots_of(plan(content(when="needed")), TODAY, PARIS) == []
 
 
 def test_times_that_had_passed_when_the_plan_was_written_are_not_due():
     written = paris(TODAY, "12:00")
     p = plan(versions=[(content(starts_on="2026-12-22"), True, written)])
-    assert [s.label for s in m.slots_of(p, TODAY, TODAY, PARIS)] == ["20:00"]
+    assert [s.label for s in m.slots_of(p, TODAY, PARIS)] == ["20:00"]
     daily = plan(versions=[(content(when="daily"), True, written)])
-    assert [s.label for s in m.slots_of(daily, TODAY, TODAY, PARIS)] == ["day"]
+    assert [s.label for s in m.slots_of(daily, TODAY, PARIS)] == ["day"]
 
 
 def test_a_change_made_today_does_not_rewrite_yesterday_and_a_stopped_plan_reminds_of_nothing():
     changed = paris(TODAY, "09:00")
     p = plan(versions=[(content(), True, WRITTEN), (content(times=("12:00",)), True, changed)])
-    assert [s.label for s in m.slots_of(p, YESTERDAY, TODAY, PARIS)] == ["08:00", "20:00"]
-    assert [s.label for s in m.slots_of(p, TODAY, TODAY, PARIS)] == ["12:00"]
+    assert [s.label for s in m.slots_of(p, YESTERDAY, PARIS)] == ["08:00", "20:00"]
+    # The reminder of 08:00 had been due before the change. It is kept only to show a dose that answered it.
+    assert [(s.label, s.current) for s in m.slots_of(p, TODAY, PARIS)] == [
+        ("08:00", False),
+        ("12:00", True),
+    ]
     stopped = plan(versions=[(content(), True, WRITTEN), (content(), False, changed)])
-    assert m.slots_of(stopped, TODAY, TODAY, PARIS) == []
-    assert len(m.slots_of(stopped, YESTERDAY, TODAY, PARIS)) == 2
+    assert [(s.label, s.current) for s in m.slots_of(stopped, TODAY, PARIS)] == [("08:00", False)]
+    assert len(m.slots_of(stopped, YESTERDAY, PARIS)) == 2
+
+
+def edited(new, clock="12:00", old=None):
+    """A plan changed today at ``clock``."""
+    old = old or content(amount="5", unit="ml")
+    return plan(versions=[(old, True, WRITTEN), (new, True, paris(TODAY, clock))])
+
+
+@pytest.mark.parametrize(
+    "change", [{"amount": "7", "unit": "ml"}, {"name": "Synthetic drops", "amount": "5"}]
+)
+def test_after_a_change_of_product_or_amount_a_due_reminder_keeps_what_the_plan_said_then(change):
+    p = edited(content(**{"unit": "ml", **change}))
+    morning, evening = m.slots_of(p, TODAY, PARIS)
+    assert (morning.version.revision, evening.version.revision) == (1, 2)
+    assert morning.current and evening.current
+    assert all(s.version.revision == 1 for s in m.slots_of(p, YESTERDAY, PARIS))
+
+
+def test_a_dose_given_before_the_product_changed_still_answers_its_reminder():
+    p = edited(content("Synthetic drops"))
+    link = {"plan": "p", "slot": "2026-12-22 08:00"}
+    assert linked([p], dose("d", paris(TODAY, "08:05")))[0] == {"2026-12-22 08:00": ["d"]}
+    assert linked([p], dose("d", paris(TODAY, "11:00"), **link))[0] == {"2026-12-22 08:00": ["d"]}
+    # The new product answers the same reminder when a parent says so, and then names it.
+    slots = m.slots_of(p, TODAY, PARIS)
+    m.link_doses(slots, [dose("n", paris(TODAY, "12:30"), "Synthetic drops", **link)], PARIS)
+    assert slots[0].doses == ["n"] and slots[0].version.revision == 2
+    # The old product is no answer to a reminder that never named it.
+    late = dose("o", paris(TODAY, "20:00"), plan="p", slot="2026-12-22 20:00")
+    assert linked([p], late)[0] == {}
+
+
+def test_a_daily_reminder_keeps_the_dose_of_the_earlier_product():
+    vitamin = content("Vitamin D", when="daily", kind="vitamin")
+    p = edited(content("Vitamin K", when="daily", kind="vitamin"), old=vitamin)
+    slots = m.slots_of(p, TODAY, PARIS)
+    assert [s.version.revision for s in slots] == [2]
+    m.link_doses(slots, [dose("d", paris(TODAY, "08:00"), "Vitamine D")], PARIS)
+    assert slots[0].doses == ["d"] and slots[0].version.revision == 1
+
+
+def test_a_moved_reminder_shows_the_dose_that_was_given_at_the_old_time():
+    p = edited(content(times=("09:00",)), "08:30")
+    given = dose("d", paris(TODAY, "08:05"), plan="p", slot="2026-12-22 08:00")
+    assert linked([p], given) == ({"2026-12-22 08:00": ["d"]}, [])
+
+
+def test_a_time_added_after_it_had_passed_is_no_reminder():
+    p = edited(content(times=("08:00", "10:00", "20:00")))
+    assert [s.label for s in m.slots_of(p, TODAY, PARIS)] == ["08:00", "20:00"]
 
 
 @pytest.mark.parametrize("day, utc_hour", [("2026-03-28", 7), ("2026-03-29", 6)])
 def test_the_hour_is_the_familys_on_both_sides_of_the_clock_change(day, utc_hour):
     p = plan(versions=[(content(starts_on="2026-01-01"), True, datetime(2026, 1, 1, tzinfo=UTC))])
-    slot = m.slots_of(p, date.fromisoformat(day), date.fromisoformat(day), PARIS)[0]
+    slot = m.slots_of(p, date.fromisoformat(day), PARIS)[0]
     assert slot.due_at.astimezone(UTC).hour == utc_hour
 
 
@@ -272,6 +327,30 @@ def test_a_check_belongs_to_the_parent_who_entered_the_instruction_not_to_a_new_
     p = plan(versions=[(first, True, WRITTEN), (other, True, WRITTEN + day)])
     assert p.checked().revision == 2
     assert plan().checked() is None
+
+
+@pytest.mark.parametrize(
+    "change, needed",
+    [
+        ({"times": ["09:00"]}, False),
+        ({"ends_on": "2026-12-30"}, False),
+        ({"when": "needed"}, False),
+        ({"name": "Efferalgan"}, True),
+        ({"amount": "3"}, True),
+        ({"unit": "mg"}, True),
+        ({"kind": "vitamin"}, True),
+        ({"instruction": {**SIX_HOURS, "max_per_day": 3}}, True),
+        ({"instruction": None}, False),
+    ],
+)
+def test_a_new_or_changed_instruction_or_product_has_to_be_checked(change, needed):
+    before = content("Doliprane", amount="2.5", unit="ml", instruction=SIX_HOURS)
+    raw = {k: v for k, v in {**before, **change}.items() if v is not None}
+    if raw["when"] != "times":
+        raw.pop("times")
+    after = PlanContent.model_validate(raw).canonical()
+    assert m.needs_check(before, after) is needed
+    assert m.needs_check(None, before) and not m.needs_check(None, content())
 
 
 # --- the course -------------------------------------------------------------------------------

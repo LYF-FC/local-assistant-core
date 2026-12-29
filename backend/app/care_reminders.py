@@ -135,7 +135,7 @@ def day_slots(plans, today, zone):
         slot
         for day in (today - timedelta(days=1), today)
         for plan in plans.values()
-        for slot in rules.slots_of(plan, day, today, zone)
+        for slot in rules.slots_of(plan, day, zone)
     ]
 
 
@@ -198,8 +198,11 @@ def overview(db, token, csrf, body: t.JournalOnly):
             }
         )
     reminders = []
-    for slot in sorted(slots, key=lambda s: (s.due_at, s.plan.now.content["name"], s.plan.plan_id)):
+    for slot in sorted(slots, key=lambda s: (s.due_at, s.version.content["name"], s.plan.plan_id)):
         by = cleared("plan", slot.plan.plan_id, slot.day, slot.label)
+        if not (slot.current or slot.doses or by):
+            continue  # a later change took it away before anybody answered it
+        content = slot.version.content
         if slot.doses:
             status = "given"
         elif by:
@@ -212,7 +215,7 @@ def overview(db, token, csrf, body: t.JournalOnly):
             {
                 "plan_id": slot.plan.plan_id,
                 "revision": slot.plan.now.revision,
-                "name": slot.version.content["name"],
+                **{k: content[k] for k in ("kind", "name", "amount", "unit") if k in content},
                 "day": slot.day.isoformat(),
                 "slot": slot.label,
                 "status": status,
@@ -295,6 +298,15 @@ def save_plan(db, token, csrf, body: t.PlanRequest):
         return conflict("too_many_plans", "The journal holds the most plans it can.")
     if plan and (plan.now.active, plan.now.content) == (body.active, content):
         return identity.Result(422, {"detail": "Nothing changed", "code": "no_change"})
+    must_check = rules.needs_check(plan.now.content if plan else None, content)
+    if must_check and not body.instruction_checked:
+        return identity.Result(
+            422,
+            {
+                "detail": "Say that you checked the instruction for this product",
+                "code": "instruction_not_checked",
+            },
+        )
     db.add(
         CareMedicinePlan(
             journal_id=body.journal_id,
@@ -315,6 +327,7 @@ def save_plan(db, token, csrf, body: t.PlanRequest):
         plan_id=str(body.plan_id),
         revision=revision + 1,
         state="active" if body.active else "stopped",
+        instruction_checked=must_check,
     )
     return identity.Result(
         201, {"plan_id": str(body.plan_id), "revision": revision + 1, "replayed": False}
@@ -378,6 +391,8 @@ def mark(db, token, csrf, body: t.ReminderMarkRequest):
             None,
         )
         if plan.now.revision != body.expected_revision or slot is None:
+            return changed
+        if body.action == "cleared" and not (slot.current or slot.doses):
             return changed
         if slot.doses and body.action == "cleared":
             return conflict("already_given", "A dose was already recorded for this reminder.")
@@ -463,12 +478,14 @@ def doses(db, token, csrf, body: t.DoseHistoryRequest):
         )
         .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id)
     ).all()
+    # A plan that changed product keeps the doses of the earlier one.
+    named = {t.medicine_identity(v.content["name"]) for v in plan.versions} if plan else set()
     found = [
         (head, rev)
         for head, rev in rows
         if plan is None
         or rev.snapshot.get("values", {}).get("plan") == plan.plan_id
-        or t.medicine_identity(rev.snapshot.get("values", {}).get("name")) == plan.identity
+        or t.medicine_identity(rev.snapshot.get("values", {}).get("name")) in named
     ]
     found.sort(key=lambda p: (care.rank_of(p[1], zone), str(p[0].entry_id)), reverse=True)
     marks = [
@@ -483,6 +500,13 @@ def doses(db, token, csrf, body: t.DoseHistoryRequest):
     session.last_seen_at = identity.now_utc()
     care.audit(db, user, "care.doses_read", body.journal_id)
     limit = care.LIST_LIMIT
+
+    def name_then(m) -> str:
+        """The medicine as the plan named it for that reminder."""
+        of = plans[str(m.subject_id)]
+        slot = next((s for s in rules.slots_of(of, m.day, zone) if s.label == m.slot), None)
+        return (slot.version if slot else of.now).content["name"]
+
     return identity.Result(
         200,
         {
@@ -492,7 +516,7 @@ def doses(db, token, csrf, body: t.DoseHistoryRequest):
             "given": care.entry_views(db, body.journal_id, found[:limit]),
             "cleared": [
                 {
-                    "name": plans[str(m.subject_id)].now.content["name"],
+                    "name": name_then(m),
                     "day": m.day.isoformat(),
                     "slot": m.slot,
                     "by": people.get(m.parent_id),

@@ -51,20 +51,36 @@ class Plan:
         found = [v for v in self.versions if v.written_at <= instant]
         return found[-1] if found else None
 
+    def spans(self) -> list[tuple[Version, datetime, datetime | None]]:
+        """Each version with the time it was in force, from when it was written until the next one was."""
+        ends = [*(v.written_at for v in self.versions[1:]), None]
+        return [
+            (v, v.written_at, end)
+            for v, end in zip(self.versions, ends, strict=True)
+            if end is None or end > v.written_at
+        ]
+
     def checked(self) -> Version | None:
-        """The version in which a parent entered the instruction as it is now. A new schedule is no new check."""
-        instruction = self.now.content.get("instruction")
-        if instruction is None:
+        """The version in which a parent checked the instruction as it is now. A new schedule is no new check."""
+        if self.now.content.get("instruction") is None:
             return None
         found = self.now
-        for version in reversed(self.versions):
-            if (
-                version.content.get("instruction") != instruction
-                or version.content["name"] != self.now.content["name"]
-            ):
+        for version in reversed(self.versions[:-1]):
+            if needs_check(version.content, found.content):
                 break
             found = version
         return found
+
+
+# What an instruction is about. When and how long a plan runs is not part of it.
+PRODUCT = ("kind", "name", "amount", "unit", "instruction")
+
+
+def needs_check(before: dict | None, after: dict) -> bool:
+    """Whether a parent has to say that the instruction was checked: it is new, or it or its product changed."""
+    if after.get("instruction") is None:
+        return False
+    return before is None or any(before.get(key) != after.get(key) for key in PRODUCT)
 
 
 @dataclass(frozen=True)
@@ -87,12 +103,29 @@ class Dose:
 
 @dataclass
 class Slot:
+    """One reminder. ``version`` is the plan as it was when the reminder was due, or as it was for the dose that
+    answered it. ``versions`` are all that carried it that day. A reminder that a later change took away is not
+    ``current``: it is shown only if it was answered."""
+
     plan: Plan
     version: Version
     day: date
     label: str  # "HH:MM", or "day" for once a day at any time
     due_at: datetime
+    versions: tuple[Version, ...] = ()
+    current: bool = True
     doses: list[str] = field(default_factory=list)
+
+    def fits(self, dose: Dose) -> list[Version]:
+        """The versions of this reminder that name the same medicine as the dose."""
+        if dose.identity is None:
+            return []
+        return [v for v in self.versions if medicine_identity(v.content["name"]) == dose.identity]
+
+    def answer(self, dose: Dose) -> None:
+        self.doses.append(dose.entry_id)
+        if self.version not in (fitting := self.fits(dose)):
+            self.version = fitting[-1]
 
     @property
     def key(self) -> str:
@@ -111,19 +144,41 @@ def runs_on(content: dict, day: date) -> bool:
     )
 
 
-def slots_of(plan: Plan, day: date, today: date, zone: ZoneInfo) -> list[Slot]:
-    """The reminders of one day. Times that had passed before the plan was first written are not among them."""
-    version = plan.now
-    if day < today:
-        version = plan.before(local(day + timedelta(days=1), DAY, zone))
-    if version is None or not version.active or not runs_on(version.content, day):
+def labels_of(version: Version, day: date) -> list[str]:
+    content = version.content
+    if not version.active or not runs_on(content, day):
         return []
-    labels = {"times": version.content.get("times", []), "daily": [DAY]}.get(
-        version.content["when"], []
-    )
-    slots = [Slot(plan, version, day, label, local(day, label, zone)) for label in labels]
-    written = plan.versions[0].written_at
-    return [s for s in slots if s.label == DAY or s.due_at >= written]
+    return {"times": content.get("times", []), "daily": [DAY]}.get(content["when"], [])
+
+
+def slots_of(plan: Plan, day: date, zone: ZoneInfo) -> list[Slot]:
+    """The reminders of one day, each with the version in force when it was due.
+
+    A time that had passed when a version was written is no reminder of that version. After a change of product or
+    amount, a reminder that was already due keeps what the plan said then.
+    """
+    begins, ends = local(day, DAY, zone), local(day + timedelta(days=1), DAY, zone)
+    spans = [s for s in plan.spans() if s[1] < ends and (s[2] is None or s[2] > begins)]
+    if not spans:
+        return []
+    last = labels_of(spans[-1][0], day)
+    slots = []
+    for label in sorted({label for version, _, _ in spans for label in labels_of(version, day)}):
+        due = local(day, label, zone)
+        carrying = [
+            version
+            for version, start, end in spans
+            if label in labels_of(version, day) and (label == DAY or end is None or end > due)
+        ]
+        if label == DAY:
+            effective = carrying[-1]
+        else:
+            in_force = plan.before(due)
+            if in_force is None or in_force not in carrying:
+                continue
+            effective = in_force
+        slots.append(Slot(plan, effective, day, label, due, tuple(carrying), label in last))
+    return slots
 
 
 def spelling(name: str | None) -> str | None:
@@ -145,11 +200,11 @@ def link_doses(slots: list[Slot], doses: Iterable[Dose], zone: ZoneInfo) -> list
     by_key = {(s.plan.plan_id, s.key): s for s in slots}
     unclear = []
     for dose in doses:
-        same = [s for s in slots if dose.identity is not None and s.plan.identity == dose.identity]
+        same = [s for s in slots if s.fits(dose)]
         if dose.plan and dose.slot:
             linked = by_key.get((dose.plan, dose.slot))
             if linked is not None and linked in same:
-                linked.doses.append(dose.entry_id)
+                linked.answer(dose)
             continue
         day = dose.on or (dose.at.astimezone(zone).date() if dose.at else None)
         near = [
@@ -158,9 +213,11 @@ def link_doses(slots: list[Slot], doses: Iterable[Dose], zone: ZoneInfo) -> list
             if (s.label == DAY and s.day == day)
             or (s.label != DAY and dose.at is not None and abs(s.due_at - dose.at) <= NEAR)
         ]
-        same_name = all(spelling(s.plan.now.content["name"]) == spelling(dose.name) for s in near)
+        same_name = all(
+            spelling(dose.name) in {spelling(v.content["name"]) for v in s.versions} for s in near
+        )
         if len(near) == 1 and same_name and len({s.plan.plan_id for s in same}) == 1:
-            near[0].doses.append(dose.entry_id)
+            near[0].answer(dose)
         elif day is not None and (choices := [s for s in same if s.day == day]):
             unclear.append((dose, choices))
     return unclear

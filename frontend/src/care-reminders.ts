@@ -9,7 +9,9 @@ export type PlanContent = { kind: "medicine" | "vitamin"; name: string; amount?:
 export type Course = { state: "ahead" | "running" | "finished" | "stopped"; days_left?: number | null; total?: number; reminders?: string[] };
 export type Next = { state: "no_dose" } | { state: "unclear"; entry_ids: string[] } | { state: "waiting" | "over"; at: string; last_at: string; last_name: string };
 export type Plan = { plan_id: string; revision: number; active: boolean; content: PlanContent; written_by: Person | null; written_at: string; checked: { by: Person | null; on: string } | null; course: Course; next: Next | null; newer_weight: { weight_g: string; on: string } | null };
-export type Reminder = { plan_id: string; revision: number; name: string; day: string; slot: string; status: "given" | "cleared" | "not_recorded" | "due" | "later"; entry_ids: string[]; cleared_by: Person | null };
+export type Product = Pick<PlanContent, "kind" | "name" | "amount" | "unit">;
+/** The product and amount are those of the plan when the reminder was due, not of a later change. */
+export type Reminder = Product & { plan_id: string; revision: number; day: string; slot: string; status: "given" | "cleared" | "not_recorded" | "due" | "later"; entry_ids: string[]; cleared_by: Person | null };
 export type DueVaccine = { entry_id: string; revision: number; day: string; status: "due" | "cleared"; cleared_by: Person | null };
 export type Unclear = { entry_id: string; choices: { plan_id: string; name: string; slot: string }[] };
 export type Reminders = { today: string; now: string; plans: Plan[]; reminders: Reminder[]; vaccines: DueVaccine[]; unclear: Unclear[]; entries: Entry[] };
@@ -66,8 +68,8 @@ export function parseReminders(v: unknown, journal: string): Reminders {
       return { plan_id: p.plan_id, revision: p.revision, active: p.active, content: content(p.content), written_by: person(p.written_by), written_at: p.written_at, checked: checked === null ? null : { by: person((checked as Raw).by), on: (checked as Raw).on as string }, course: course as Course, next: possible, newer_weight: weight as Plan["newer_weight"] };
     }),
     reminders: list(v.reminders, 1600, r => {
-      if (!uuid(r.plan_id) || !count(r.revision) || !text(r.name, 64) || !isDay(r.day) || !isSlot(r.slot)) return invalid();
-      return { plan_id: r.plan_id, revision: r.revision, name: r.name, day: r.day, slot: r.slot, status: one(r.status, ["given", "cleared", "not_recorded", "due", "later"]), entry_ids: mentioned(r.entry_ids), cleared_by: person(r.cleared_by) };
+      if (!uuid(r.plan_id) || !count(r.revision) || !text(r.name, 64) || !isDay(r.day) || !isSlot(r.slot) || !(r.amount === undefined || text(r.amount, 16)) || !(r.unit === undefined || text(r.unit, 32)) || (r.amount === undefined) !== (r.unit === undefined)) return invalid();
+      return { plan_id: r.plan_id, revision: r.revision, kind: one(r.kind, ["medicine", "vitamin"]), name: r.name, ...(r.amount === undefined ? {} : { amount: r.amount as string, unit: r.unit as string }), day: r.day, slot: r.slot, status: one(r.status, ["given", "cleared", "not_recorded", "due", "later"]), entry_ids: mentioned(r.entry_ids), cleared_by: person(r.cleared_by) };
     }),
     vaccines: list(v.vaccines, 200, d => {
       if (!uuid(d.entry_id) || !known.has(d.entry_id) || !count(d.revision) || !isDay(d.day)) return invalid();
@@ -110,8 +112,8 @@ async function change(path: string, body: object, csrf: string): Promise<"saved"
   if (status === 409 || status === 404) return "changed";
   throw new CareError(status, json);
 }
-export const savePlan = (journal: string, plan: { plan_id: string; revision: number; active: boolean; content: PlanContent }, csrf: string) =>
-  change("/plans", { journal_id: journal, plan_id: plan.plan_id, expected_revision: plan.revision, active: plan.active, content: plan.content }, csrf);
+export const savePlan = (journal: string, plan: { plan_id: string; revision: number; active: boolean; content: PlanContent }, checked: boolean, csrf: string) =>
+  change("/plans", { journal_id: journal, plan_id: plan.plan_id, expected_revision: plan.revision, active: plan.active, content: plan.content, instruction_checked: checked }, csrf);
 export const markReminder = (journal: string, target: { subject: "plan" | "vaccine"; subject_id: string; day: string; slot: string; revision: number }, action: "cleared" | "restored", csrf: string) =>
   change("/reminders/mark", { journal_id: journal, subject: target.subject, subject_id: target.subject_id, day: target.day, slot: target.slot, action, expected_revision: target.revision }, csrf);
 
@@ -140,7 +142,8 @@ export function toContent(form: PlanForm, before?: PlanContent): { content: Plan
     if (form.weight.trim() && !(Number(decimal(form.weight)) > 0)) return { problem: "The weight is a number in kg." };
     if (!form.hours.trim() && !form.most.trim() && !form.text.trim()) return { problem: "Write what the instruction says." };
     instruction = { source: form.source, ...(form.hours.trim() ? { min_interval_min: Math.round(hours * 60) } : {}), ...(form.most.trim() ? { max_per_day: most } : {}), ...(form.weight.trim() ? { weight_kg: String(Number(decimal(form.weight))) } : {}), ...(form.text.trim() ? { text: form.text.trim() } : {}) };
-    const same = before !== undefined && before.name === name && JSON.stringify(sorted(before.instruction)) === JSON.stringify(sorted(instruction));
+    // The server asks the same: a new schedule is no new check, another product, amount or instruction is.
+    const same = before !== undefined && before.kind === form.kind && before.name === name && (before.amount ?? "") === (amount ? String(Number(amount)) : "") && (before.unit ?? "") === unit && JSON.stringify(sorted(before.instruction)) === JSON.stringify(sorted(instruction));
     if (!same && !form.checked) return { problem: "Tick that you checked the instruction." };
   }
   return { content: { kind: form.kind, name, ...(amount ? { amount: String(Number(amount)), unit } : {}), when: form.when, ...(form.when === "times" ? { times } : {}), starts_on: form.starts_on, ...(form.ends_on ? { ends_on: form.ends_on } : {}), ...(instruction ? { instruction } : {}) } };
@@ -148,12 +151,14 @@ export function toContent(form: PlanForm, before?: PlanContent): { content: Plan
 const sorted = (o: object | undefined) => o && Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
 
 const units: Record<string, string> = { ml: "ml", mg: "mg", g: "g", drop: "drops", drops: "drops", goutte: "drops", gouttes: "drops", tablet: "tablets", tablets: "tablets", "comprimé": "tablets", "comprimés": "tablets", sachet: "sachets", sachets: "sachets" };
-export const amountText = (c: PlanContent) => c.amount ? `${c.amount} ${c.unit}` : "";
+export const amountText = (c: Product) => c.amount ? `${c.amount} ${c.unit}` : "";
+/** Whether the plan names another product or amount now than when this reminder was due. */
+export const changedSince = (plan: Plan, r: Product) => plan.content.name !== r.name || amountText(plan.content) !== amountText(r);
 let added = 0;
 /** A planned dose as one item of the usual review. The plan's amount is shown there and can be changed; a unit the journal
  * does not know stays in the note, as written. When the reminder is more than half an hour old, the time is asked. */
-export function doseProposal(plan: Plan, slot: { day: string; slot: string } | null, now: string, timezone: string): Proposal {
-  const c = plan.content, unit = units[(c.unit ?? "").toLowerCase()];
+export function doseProposal(plan: Plan, slot: Product & { day: string; slot: string } | null, now: string, timezone: string): Proposal {
+  const c: Product = slot ?? plan.content, unit = units[(c.unit ?? "").toLowerCase()];
   const values: Values = { kind: c.kind, name: c.name, ...(c.amount && unit ? { amount: Number(c.amount), unit } : {}), plan: plan.plan_id, slot: slot ? `${slot.day} ${slot.slot}` : "extra" };
   const planned = slot && slot.slot !== "day" ? zonedInstant(slot.day, slot.slot, timezone) : null;
   const late = planned !== null && Date.parse(now) - Date.parse(planned) > 30 * 60000;

@@ -37,13 +37,14 @@ def later(world, **delta):  # noqa: F811
     return Actor("parent-a"), Actor("parent-b")
 
 
-def write(actor, world, content, plan_id=None, expected=0, active=True):  # noqa: F811
+def write(actor, world, content, plan_id=None, expected=0, active=True, **extra):  # noqa: F811
     body = {
         "journal_id": world.ids["main"],
         "plan_id": plan_id or str(uuid.uuid4()),
         "expected_revision": expected,
         "active": active,
         "content": content,
+        **extra,
     }
     return actor.post("/plans", body)
 
@@ -184,7 +185,7 @@ def test_the_next_possible_time_follows_both_parents_and_every_correction(world)
         "starts_on": "2026-12-22",
         "instruction": CHECKED,
     }
-    write(a, world, needed)
+    assert write(a, world, needed, instruction_checked=True).status_code == 201
 
     def next_time():
         return seen(a, world)["plans"][0]["next"]
@@ -209,6 +210,89 @@ def test_the_next_possible_time_follows_both_parents_and_every_correction(world)
     unnamed = {"type": "medicine", "occurrence": {"precision": "unknown"}, "values": {}}
     saved = confirm(b, world, [unnamed]).json()["entries"][0]
     assert next_time() == {"state": "unclear", "entry_ids": [saved["id"]]}
+
+
+def test_an_instruction_is_refused_until_a_parent_says_it_was_checked(world):  # noqa: F811
+    """Not only the page asks: without the parent's statement the server saves nothing and shows no time."""
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    body = {**SYRUP, "name": "Doliprane", "instruction": CHECKED}
+    plan_id = str(uuid.uuid4())
+    for extra in ({}, {"instruction_checked": False}):
+        refused = write(a, world, body, plan_id, **extra)
+        assert (refused.status_code, refused.json()["code"]) == (422, "instruction_not_checked")
+    assert write(a, world, body, plan_id, instruction_checked="yes").status_code == 422
+    assert count(world, CareMedicinePlan) == 0 and seen(a, world)["plans"] == []
+    assert write(a, world, body, plan_id, instruction_checked=True).status_code == 201
+
+    revision = 1
+    for change in (
+        {"name": "Efferalgan"},
+        {"amount": "5"},
+        {"unit": "mg"},
+        {"instruction": {**CHECKED, "min_interval_min": 240}},
+    ):
+        refused = write(b, world, {**body, **change}, plan_id, revision)
+        assert (refused.status_code, refused.json()["code"]) == (422, "instruction_not_checked")
+    (plan,) = seen(b, world)["plans"]
+    assert plan["revision"] == 1 and plan["checked"]["by"]["display_name"] == "Synthetic parent-a"
+
+    # A new schedule, a stop and a new start keep the check that was made.
+    moved = {**body, "times": ["18:00"]}
+    assert write(b, world, moved, plan_id, 1).status_code == 201
+    assert write(b, world, moved, plan_id, 2, active=False).status_code == 201
+    assert write(b, world, moved, plan_id, 3).status_code == 201
+    assert seen(a, world)["plans"][0]["checked"]["by"]["display_name"] == "Synthetic parent-a"
+    changed = {**moved, "amount": "5"}
+    assert write(b, world, changed, plan_id, 4, instruction_checked=True).status_code == 201
+    assert seen(a, world)["plans"][0]["checked"]["by"]["display_name"] == "Synthetic parent-b"
+    # Without an instruction there is nothing to check.
+    plain = {k: v for k, v in changed.items() if k != "instruction"}
+    assert write(b, world, plain, plan_id, 5).status_code == 201
+    assert seen(a, world)["plans"][0]["checked"] is None
+
+
+def test_a_change_of_product_or_amount_leaves_the_reminders_already_due_as_they_were(world):  # noqa: F811
+    a, b = world.actor("parent-a"), world.actor("parent-b")
+    plan_id = write(a, world, SYRUP).json()["plan_id"]
+    a, b = later(world, hours=1, minutes=10)  # 17:10
+    confirm(a, world, [given(plan=plan_id, slot="2026-12-22 17:00", amount="2.5", unit="ml")])
+    changed = {**SYRUP, "name": "synthetic-drops", "amount": "4", "unit": "drops"}
+    assert write(b, world, changed, plan_id, 1).status_code == 201
+    first, second = seen(a, world)["reminders"]
+    assert (first["status"], first["name"], first["amount"], first["unit"]) == (
+        "given",
+        "synthetic-syrup",
+        "2.5",
+        "mL",
+    )
+    assert (second["name"], second["amount"], second["unit"]) == ("synthetic-drops", "4", "drops")
+    # The dose history of the plan keeps the doses of the product it named before.
+    span = {"first": "2026-12-22", "last": "2026-12-22", "plan_id": plan_id}
+    body = a.post("/doses", {"journal_id": world.ids["main"], **span}).json()
+    assert [e["values"]["name"] for e in body["given"]] == ["synthetic-syrup"]
+
+
+def test_an_open_reminder_that_was_due_before_the_change_keeps_its_own_amount(world):  # noqa: F811
+    a = world.actor("parent-a")
+    plan_id = write(a, world, SYRUP).json()["plan_id"]
+    a, _ = later(world, hours=1, minutes=10)
+    assert write(a, world, {**SYRUP, "amount": "5"}, plan_id, 1).status_code == 201
+    first, second = seen(a, world)["reminders"]
+    assert (first["status"], first["amount"], first["revision"]) == ("due", "2.5", 2)
+    assert second["amount"] == "5"
+    mark(a, world, plan_id, "2026-12-22", "17:00", expected=2)
+    # Moved away and still cleared: it is shown as cleared, under the name it had.
+    moved = {**SYRUP, "name": "synthetic-drops", "times": ["23:30"]}
+    assert write(a, world, moved, plan_id, 2).status_code == 201
+    first = seen(a, world)["reminders"][0]
+    assert (first["slot"], first["status"], first["name"]) == (
+        "17:00",
+        "cleared",
+        "synthetic-syrup",
+    )
+    span = {"first": "2026-12-22", "last": "2026-12-22", "plan_id": plan_id}
+    body = a.post("/doses", {"journal_id": world.ids["main"], **span}).json()
+    assert [c["name"] for c in body["cleared"]] == ["synthetic-syrup"]
 
 
 def test_a_late_reminder_is_answered_after_midnight_and_otherwise_stays_not_recorded(world):  # noqa: F811

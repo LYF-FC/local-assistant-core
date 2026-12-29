@@ -100,6 +100,8 @@ SQL
 (cd backend && uv run --locked python ../scripts/calendar-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/calendar-provider-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/routine-restore-fixtures.py seed)
+# Spec 140: both medicine tables hold rows, so the restore proves more than their existence.
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/invoice-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/filing-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/email-intake-restore-fixtures.py seed)
@@ -340,6 +342,7 @@ done
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-provider-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/routine-restore-fixtures.py check)
+(cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/invoice-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/filing-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/email-intake-restore-fixtures.py check)
