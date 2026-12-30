@@ -15,15 +15,17 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, exists, or_, select, text
+from sqlalchemy.orm import aliased
 
-from app import care_proposals, identity
+from app import care_foods, care_nights, care_proposals, identity
 from app import care_types as t
 from app.models import (
     AuthSession,
     CareConfirmationReceipt,
     CareEntry,
     CareEntryRevision,
+    CareFoodDecision,
     CareJournal,
     CareJournalMember,
     User,
@@ -31,6 +33,8 @@ from app.models import (
 
 SCOPE = "parents_child"
 LIST_LIMIT = 200
+FOOD_LIMIT = 5000
+NIGHT_LIMIT = 1500
 VOID = "typed_void"
 
 
@@ -185,6 +189,17 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
     ]
 
 
+def public_provenance(value) -> dict | None:
+    """The part of an import provenance record a parent sees: where in the note, never the line key."""
+    if not isinstance(value, dict) or value.get("kind") != "note_import":
+        return None
+    return {
+        "kind": "note_import",
+        "paragraph": value.get("paragraph"),
+        "reading": value.get("reading"),
+    }
+
+
 def load_pair(db, journal_id, entry_id, *, voided: bool = False):
     query = pairs(journal_id, voided=voided).where(CareEntry.entry_id == entry_id)
     row = db.execute(query).first()
@@ -195,60 +210,85 @@ def one_view(db, journal_id, pair) -> dict:
     return entry_views(db, journal_id, [pair])[0]
 
 
-def snapshot_of(entry_type: str, values: dict, note) -> dict:
+def snapshot_of(entry_type: str, values: dict, note, provenance: dict | None = None) -> dict:
     snapshot = {"type": entry_type, "values": values}
     if note is not None:
         snapshot["note"] = note
+    if provenance is not None:
+        snapshot["provenance"] = provenance
     return snapshot
 
 
 # --- duplicates -------------------------------------------------------------------------------
 
 
-def medicine_name(values: dict) -> str | None:
-    name = values.get("name")
-    return name.strip().casefold() if isinstance(name, str) and name.strip() else None
-
-
 def repeat_medicine(existing: dict, incoming: dict) -> bool:
-    """Same name, or either name missing: the parent cannot be told apart from a double entry."""
-    before, now = medicine_name(existing), medicine_name(incoming)
+    """Same medicine under any known name, or a name missing: it cannot be told apart from a double entry."""
+    before, now = (t.medicine_identity(values.get("name")) for values in (existing, incoming))
     return before is None or now is None or before == now
 
 
+REVIEWED = "reviewed_json"
+
+
+def from_reviewed_source(entry_id, source: str):
+    """Whether the entry itself was written by an import of this reviewed note (spec 136, slice B)."""
+    first = aliased(CareEntryRevision)
+    return exists().where(
+        first.journal_id == CareEntry.journal_id,
+        first.entry_id == entry_id,
+        first.revision == 1,
+        first.snapshot["provenance"]["format"].as_string() == REVIEWED,
+        first.snapshot["provenance"]["source_sha256"].as_string() == source,
+    )
+
+
 def find_candidate(
-    db, journal_id, user_id, entry_type: str, resolved: t.Resolved, values: dict | None = None
+    db,
+    journal_id,
+    user_id,
+    entry_type: str,
+    resolved: t.Resolved,
+    values: dict | None = None,
+    *,
+    any_actor: bool = False,
+    reviewed_source: str | None = None,
 ):
-    """Best likely duplicate to ask about (open question Q1, owner decision C9).
+    """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
     The other parent's entry of the same type within 30 minutes (exact) or on the same date
-    (date-only); and, for medicine only, the same parent's own earlier exact entry within 4 hours
-    when the medicine name matches or either name is missing. The closest in time comes first.
+    (date-only); and, for medicine only, either parent's exact entry within 4 hours when it is the
+    same medicine or a name is missing. The closest in time comes first. It is only ever a question.
+    A note import (open question Q11) also counts the importing parent's own entries in the first
+    window (``any_actor``). Entries of one reviewed note were already told apart by a parent, so its
+    import does not ask about the ones it saved before (``reviewed_source``). Another note is always checked.
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
+    if reviewed_source is not None:
+        base = base.where(~from_reviewed_source(CareEntry.entry_id, reviewed_source))
+    others = [] if any_actor else [CareEntry.actor_id != user_id]
     if resolved.precision == "exact" and resolved.at is not None:
         window = timedelta(minutes=t.MERGE_WINDOW_MINUTES)
         exact = CareEntryRevision.occurrence_precision == "exact"
         rows = db.execute(
             base.where(
-                CareEntry.actor_id != user_id,
+                *others,
                 exact,
                 CareEntryRevision.occurred_at >= resolved.at - window,
                 CareEntryRevision.occurred_at <= resolved.at + window,
             ).limit(50)
         ).all()
         if entry_type == "medicine":
-            own = timedelta(hours=t.SAME_PARENT_MEDICINE_WINDOW_HOURS)
-            mine = db.execute(
+            window = timedelta(hours=t.MEDICINE_WINDOW_HOURS)
+            given = db.execute(
                 base.where(
-                    CareEntry.actor_id == user_id,
                     exact,
-                    CareEntryRevision.occurred_at >= resolved.at - own,
-                    CareEntryRevision.occurred_at <= resolved.at + own,
-                ).limit(50)
+                    CareEntryRevision.occurred_at >= resolved.at - window,
+                    CareEntryRevision.occurred_at <= resolved.at + window,
+                )
             ).all()
             rows += [
-                r for r in mine if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
+                r for r in given if repeat_medicine(r[1].snapshot.get("values", {}), values or {})
             ]
         if not rows:
             return None
@@ -258,7 +298,7 @@ def find_candidate(
     elif resolved.precision == "date_only":
         rows = db.execute(
             base.where(
-                CareEntry.actor_id != user_id,
+                *others,
                 CareEntryRevision.occurrence_precision == "date_only",
                 CareEntryRevision.occurred_on == resolved.on,
             )
@@ -402,6 +442,9 @@ def last_happened(db, journal_id, zone: ZoneInfo, now: datetime) -> dict:
     found = {}
     for kind in sorted(kinds):
         base = pairs(journal_id).where(CareEntry.entry_type == kind)
+        if kind == "vaccine":  # a planned one has not happened, even once its day has passed
+            status = CareEntryRevision.snapshot[("values", "status")].as_string()
+            base = base.where(or_(status.is_(None), status != "planned"))
         rows = db.execute(
             base.where(
                 CareEntryRevision.occurrence_precision == "exact",
@@ -422,6 +465,19 @@ def last_happened(db, journal_id, zone: ZoneInfo, now: datetime) -> dict:
             best = max(rows, key=lambda r: (rank_of(r[1], zone), str(r[0].entry_id)))
             found[kind] = (best[0], best[1])
     return found
+
+
+def day_emoji(dated) -> dict | None:
+    """The day's one emoji (spec 139). If two were saved at the same moment, the one written last counts."""
+    found = [p for p in dated if p[1].snapshot.get("values", {}).get("day_emoji")]
+    if not found:
+        return None
+    head, rev = max(found, key=lambda p: (identity.aware(p[1].revised_at), str(p[0].entry_id)))
+    return {
+        "emoji": rev.snapshot["values"]["day_emoji"],
+        "entry_id": str(head.entry_id),
+        "revision": rev.revision,
+    }
 
 
 def cap(db, query):
@@ -502,6 +558,7 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
         {
             "journal": {"id": str(journal.id), "timezone": journal.timezone},
             "day": day.isoformat(),
+            "day_emoji": day_emoji(dated),
             "today": today.isoformat(),
             "now": iso(now),
             "entries": entry_views(db, journal.id, exact),
@@ -518,6 +575,292 @@ def timeline(db, token, csrf, body: t.TimelineRequest):
                 "uncertain": cut_unknown,
                 "voided": cut_gone,
             },
+        },
+    )
+
+
+def food_facts(db, journal_id, zone: ZoneInfo):
+    """What the food rules need, from live entries and the decisions: ``(meals, symptoms, choices, cut_meals, cut_symptoms)``."""
+
+    def rows(kind):
+        """The newest entries of a type up to the limit, oldest first, and whether older ones were left out."""
+        found = db.execute(
+            pairs(journal_id)
+            .where(CareEntry.entry_type == kind)
+            .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id.desc())
+            .limit(FOOD_LIMIT + 1)
+        ).all()
+        dated = [
+            (
+                head,
+                identity.aware(rev.occurred_at).astimezone(zone).date()
+                if rev.occurred_at
+                else rev.occurred_on,
+                rev.snapshot.get("values", {}),
+            )
+            for head, rev in reversed(found[:FOOD_LIMIT])
+        ]
+        return dated, len(found) > FOOD_LIMIT
+
+    fed, cut_meals = rows("feeding")
+    noted, cut_symptoms = rows("symptom")
+    meals = [
+        care_foods.Meal(day, values.get("foods", []), values.get("meal") == "lunch")
+        for _, day, values in fed
+    ]
+    symptoms = [
+        care_foods.Symptom(
+            day, identity.aware(head.confirmed_at), str(head.entry_id), values.get("name")
+        )
+        for head, day, values in noted
+        if day
+    ]
+    choices = {}
+    for row in db.scalars(
+        select(CareFoodDecision)
+        .where(CareFoodDecision.journal_id == journal_id)
+        .order_by(CareFoodDecision.number)
+    ):
+        choices[care_foods.food_identity(row.food_name)] = care_foods.Choice(
+            row.food_name, row.action, row.number, identity.aware(row.decided_at)
+        )
+    return meals, symptoms, choices, cut_meals, cut_symptoms
+
+
+def foods(db, token, csrf, body: t.JournalOnly):
+    """Spec 134: which foods were eaten and when, and the follow-ups. Nothing is stored or recommended."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    meals, symptoms, choices, cut_meals, cut_symptoms = food_facts(db, body.journal_id, zone)
+    result = care_foods.overview(meals, symptoms, choices, complete=not cut_meals)
+    for held in (*result["paused"], *result["excluded"]):
+        held["since"] = held.pop("decided_at").astimezone(zone).date().isoformat()
+    session.last_seen_at = now
+    audit(db, user, "care.foods_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": now.astimezone(zone).date().isoformat(),
+            **result,
+            "truncated": cut_meals or cut_symptoms,
+        },
+    )
+
+
+def decide_food(db, token, csrf, body: t.FoodDecisionRequest):
+    """Spec 134 slice B: either parent pauses, resumes, leaves out or brings back a food. Appends one row.
+
+    The parent must have seen the current state: a decision or a symptom that arrived since is answered with 409.
+    Sending the same decision again changes nothing.
+    """
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    now = identity.now_utc()
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    meals, symptoms, choices, cut_meals, _ = food_facts(db, body.journal_id, zone)
+    key = care_foods.food_identity(body.food)
+    eaten = care_foods.gather(meals)
+    states = care_foods.standing(eaten, symptoms, choices, complete=not cut_meals)
+    if key not in states:
+        return identity.Result(404, {"detail": "Food not found"})
+    state, reaction = states[key]
+    before = choices.get(key)
+    session.last_seen_at = now
+    if (before.number if before else 0) != body.expected_decision:
+        latest = db.get(CareFoodDecision, (body.journal_id, before.number)) if before else None
+        earlier = [
+            row.number
+            for row in db.scalars(
+                select(CareFoodDecision).where(CareFoodDecision.journal_id == body.journal_id)
+            )
+            if care_foods.food_identity(row.food_name) == key and row is not latest
+        ]
+        if (
+            latest is not None
+            and (latest.parent_id, latest.action) == (user.id, body.action)
+            and latest.symptom_entry_id == body.symptom_id
+            and max(earlier, default=0) == body.expected_decision
+        ):
+            audit(db, user, "care.food_decision_replayed", body.journal_id, number=latest.number)
+            return identity.Result(
+                200, {"decision": latest.number, "action": latest.action, "replayed": True}
+            )
+        return identity.Result(
+            409, {"detail": "This food changed. Look at it again.", "code": "food_changed"}
+        )
+    if (reaction.entry_id if reaction else None) != (
+        str(body.symptom_id) if body.symptom_id else None
+    ) or body.action not in care_foods.NEXT[state]:
+        return identity.Result(
+            409, {"detail": "This food changed. Look at it again.", "code": "food_changed"}
+        )
+    number = max((c.number for c in choices.values()), default=0) + 1
+    db.add(
+        CareFoodDecision(
+            journal_id=body.journal_id,
+            number=number,
+            food_name=eaten[key].name if key in eaten else before.name,
+            action=body.action,
+            parent_id=user.id,
+            decided_at=now,
+            symptom_entry_id=body.symptom_id,
+        )
+    )
+    db.flush()
+    # The food is not named here: the number leads to it in the journal.
+    audit(
+        db,
+        user,
+        "care.food_decided",
+        body.journal_id,
+        entities=[body.symptom_id] if body.symptom_id else [],
+        action=body.action,
+        number=number,
+    )
+    return identity.Result(201, {"decision": number, "action": body.action, "replayed": False})
+
+
+def vaccines(db, token, csrf, body: t.JournalOnly):
+    """Spec 138: every live vaccine entry, given ones newest first and planned ones soonest first. No advice."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    rows, cut = cap(
+        db,
+        pairs(body.journal_id)
+        .where(CareEntry.entry_type == "vaccine")
+        .order_by(CareEntry.confirmed_at.desc(), CareEntry.entry_id),
+    )
+
+    def when(pair):
+        rev = pair[1]
+        dated = rev.occurred_at is not None or rev.occurred_on is not None
+        return dated, rank_of(rev, zone) if dated else now, str(pair[0].entry_id)
+
+    planned, given = [], []
+    for row in rows:
+        pair = (row[0], row[1])
+        values = pair[1].snapshot.get("values", {})
+        (planned if t.is_planned("vaccine", values) else given).append(pair)
+    given.sort(key=when, reverse=True)  # undated ones last
+    planned.sort(key=lambda pair: (not when(pair)[0], *when(pair)[1:]))
+    session.last_seen_at = now
+    audit(db, user, "care.vaccines_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": now.astimezone(zone).date().isoformat(),
+            "given": entry_views(db, body.journal_id, given),
+            "planned": entry_views(db, body.journal_id, planned),
+            "truncated": cut,
+        },
+    )
+
+
+def imported_among(db, journal_id, entry_ids: list[uuid.UUID]) -> set[str]:
+    """Entries that came from an imported note (spec 141, R13).
+
+    An import writes the same revision sources as a parent. Only the provenance of the first revision tells them
+    apart, and a later correction does not make the entry typed.
+    """
+    found = db.scalars(
+        select(CareEntryRevision.entry_id).where(
+            CareEntryRevision.journal_id == journal_id,
+            CareEntryRevision.entry_id.in_(entry_ids),
+            CareEntryRevision.revision == 1,
+            CareEntryRevision.snapshot["provenance"]["kind"].as_string().is_not(None),
+        )
+    )
+    return {str(i) for i in found}
+
+
+def nights(db, token, csrf, body: t.JournalOnly):
+    """Spec 141: last night, nights to look at, and typical values over 7 and 28 days. Nothing is stored."""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
+    now = identity.now_utc()
+    today = now.astimezone(zone).date()
+    start, end = care_nights.window(today, zone)
+    rows = db.execute(
+        pairs(body.journal_id)
+        .where(
+            CareEntry.entry_type == "sleep",
+            or_(
+                and_(CareEntryRevision.occurred_at >= start, CareEntryRevision.occurred_at < end),
+                and_(
+                    CareEntryRevision.occurred_on >= today - timedelta(days=28),
+                    CareEntryRevision.occurred_on <= today,
+                ),
+            ),
+        )
+        .order_by(CareEntryRevision.occurred_at.desc(), CareEntry.entry_id)
+        .limit(NIGHT_LIMIT + 1)
+    ).all()
+    if len(rows) > NIGHT_LIMIT:
+        return identity.Result(422, {"detail": "Too many sleep entries to work out the nights"})
+    known = {str(head.entry_id): (head, rev) for head, rev in rows}
+    imported = imported_among(db, body.journal_id, [head.entry_id for head, _ in rows])
+    entries = []
+    for entry_id, (_, rev) in known.items():
+        values = rev.snapshot.get("values", {})
+        entries.append(
+            care_nights.Sleep(
+                entry_id,
+                identity.aware(rev.occurred_at) if rev.occurred_at else None,
+                values.get("phase"),
+                values.get("part"),
+                values.get("duration_min"),
+                rev.occurred_on,
+                entry_id in imported,
+            )
+        )
+    found, problems, onset = care_nights.build(entries, now)
+    care_nights.add_wakings(found, entries, zone)
+    # The first evening of the window may belong to a night that began before it: no question is raised there.
+    problems = [p for p in problems if p.at >= now - timedelta(days=7)]
+
+    def view(night) -> dict:
+        return {
+            "wake_date": night.end.astimezone(zone).date().isoformat(),
+            "start": iso(night.start),
+            "end": iso(night.end),
+            "midpoint": iso(night.middle),
+            "span_min": night.minutes,
+            "awake_min": night.awake,
+            "wakings": len(night.wakings),
+            "entry_ids": [*night.entry_ids, *night.wakings, *night.repeats],
+        }
+
+    shown = [view(n) for n in sorted(found, key=lambda n: n.end, reverse=True)]
+    mentioned = {i for n in shown for i in n["entry_ids"]} | {
+        i for p in problems for i in p.entry_ids
+    }
+    session.last_seen_at = now
+    audit(db, user, "care.nights_read", body.journal_id)
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(body.journal_id),
+            "today": today.isoformat(),
+            "asleep_since": iso(onset.at) if onset else None,
+            "nights": shown,
+            "to_check": [{"reason": p.reason, "entry_ids": list(p.entry_ids)} for p in problems],
+            "trends": care_nights.trends(care_nights.typed_nights(entries, now), today, zone),
+            "entries": entry_views(db, body.journal_id, [known[i] for i in sorted(mentioned)]),
         },
     )
 
@@ -575,6 +918,30 @@ def receipt_payload(db, receipt: CareConfirmationReceipt, *, replayed: bool) -> 
     }
 
 
+def replay(db, session, user, journal_id, key: str, digest: str, now):
+    """The stored receipt for a retry, a 409 when the key was used for another payload, else ``None``."""
+    receipt = db.get(CareConfirmationReceipt, (journal_id, user.id, key), populate_existing=True)
+    if receipt is None:
+        return None
+    if not hmac.compare_digest(receipt.payload_digest, digest):
+        return identity.Result(
+            409,
+            {
+                "detail": "This submission key was already used for a different request",
+                "code": "submission_key_payload_changed",
+            },
+        )
+    session.last_seen_at = now
+    audit(
+        db,
+        user,
+        "care.confirm_replayed",
+        journal_id,
+        entities=[uuid.UUID(e) for e in receipt.entry_ids],
+    )
+    return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+
+
 def confirm(db, token, csrf, body: t.ConfirmRequest):
     current = authority(db, token, csrf, body.journal_id, write=True)
     if isinstance(current, identity.Result):
@@ -582,34 +949,40 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     user, session = current
     now = identity.now_utc()
     digest = t.payload_digest(body.journal_id, [item.canonical() for item in body.items])
-    receipt = db.get(
-        CareConfirmationReceipt,
-        (body.journal_id, user.id, body.submission_key),
-        populate_existing=True,
+    stored = replay(db, session, user, body.journal_id, body.submission_key, digest, now)
+    if stored is not None:
+        return stored
+    return apply_items(
+        db, user, session, body.journal_id, body.submission_key, digest, body.items, now
     )
-    if receipt is not None:
-        if not hmac.compare_digest(receipt.payload_digest, digest):
-            return identity.Result(
-                409,
-                {
-                    "detail": "This submission key was already used for a different request",
-                    "code": "submission_key_payload_changed",
-                },
-            )
-        session.last_seen_at = now
-        audit(
-            db,
-            user,
-            "care.confirm_replayed",
-            body.journal_id,
-            entities=[uuid.UUID(e) for e in receipt.entry_ids],
-        )
-        return identity.Result(200, receipt_payload(db, receipt, replayed=True))
-    today = now.astimezone(ZoneInfo(load_journal(db, body.journal_id).timezone)).date()
+
+
+def apply_items(
+    db,
+    user,
+    session,
+    journal_id,
+    key: str,
+    digest: str,
+    items: list[t.ConfirmItem],
+    now,
+    *,
+    provenance: list[dict | None] | None = None,
+    any_actor: bool = False,
+    reviewed_source: str | None = None,
+    event: str = "care.entries_confirmed",
+    extra: dict | None = None,
+):
+    """Judge every item against committed entries and write all of them, a receipt and one audit row.
+
+    Call with the journal lock held and access already proved. ``provenance`` lines up with ``items``.
+    """
+    provenance = provenance or [None] * len(items)
+    today = now.astimezone(ZoneInfo(load_journal(db, journal_id).timezone)).date()
     plans, problems, merging = [], [], set()
-    for index, item in enumerate(body.items):
+    for index, item in enumerate(items):
         resolved = t.resolve_occurrence(item.occurrence, now)
-        if t.future_problem(item.type, resolved, now, today):
+        if t.future_problem(item.type, resolved, now, today, item.values):
             return identity.Result(
                 422,
                 {
@@ -618,10 +991,19 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     "index": index,
                 },
             )
-        candidate = find_candidate(db, body.journal_id, user.id, item.type, resolved, item.values)
+        candidate = find_candidate(
+            db,
+            journal_id,
+            user.id,
+            item.type,
+            resolved,
+            item.values,
+            any_actor=any_actor,
+            reviewed_source=reviewed_source,
+        )
         problem, plan = judge(item, resolved, candidate)
         if problem:
-            problems.append(problem_view(db, body.journal_id, index, item, problem))
+            problems.append(problem_view(db, journal_id, index, item, problem))
             continue
         if plan["kind"] == "merge":
             target = plan["candidate"][0].entry_id
@@ -634,7 +1016,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     },
                 )
             merging.add(target)
-        plans.append((item, resolved, plan))
+        plans.append((item, resolved, plan, provenance[index]))
     if problems:
         shown = [
             uuid.UUID(p["candidate"]["id"]) for p in problems if p.get("candidate") is not None
@@ -644,7 +1026,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             db,
             user,
             "care.confirm_review_read",
-            body.journal_id,
+            journal_id,
             entities=shown,
             codes=sorted({p["code"] for p in problems}),
         )
@@ -657,12 +1039,12 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             },
         )
     entry_ids, merged_ids = [], []
-    for item, resolved, plan in plans:
+    for item, resolved, plan, proof in plans:
         if plan["kind"] == "new":
             entry_id = uuid.uuid4()
             db.add(
                 CareEntry(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     entry_type=item.type,
                     occurrence_precision=resolved.precision,
@@ -676,7 +1058,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             db.flush()
             db.add(
                 CareEntryRevision(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     revision=1,
                     actor_id=user.id,
@@ -686,7 +1068,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     occurred_at=resolved.at,
                     occurred_on=resolved.on,
                     occurrence_source=resolved.source,
-                    snapshot=snapshot_of(item.type, item.values, item.note),
+                    snapshot=snapshot_of(item.type, item.values, item.note, proof),
                 )
             )
         else:
@@ -696,7 +1078,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
             entry_id = head.entry_id
             db.add(
                 CareEntryRevision(
-                    journal_id=body.journal_id,
+                    journal_id=journal_id,
                     entry_id=entry_id,
                     revision=rev.revision + 1,
                     actor_id=user.id,
@@ -706,7 +1088,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
                     occurred_at=kept.at,
                     occurred_on=kept.on,
                     occurrence_source=kept.source,
-                    snapshot=snapshot_of(head.entry_type, values, note),
+                    snapshot=snapshot_of(head.entry_type, values, note, proof),
                 )
             )
             db.flush()
@@ -715,9 +1097,9 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
         db.flush()
         entry_ids.append(entry_id)
     receipt = CareConfirmationReceipt(
-        journal_id=body.journal_id,
+        journal_id=journal_id,
         parent_id=user.id,
-        submission_key=body.submission_key,
+        submission_key=key,
         payload_digest=digest,
         entry_ids=[str(e) for e in entry_ids],
         confirmed_at=now,
@@ -728,10 +1110,11 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     audit(
         db,
         user,
-        "care.entries_confirmed",
-        body.journal_id,
+        event,
+        journal_id,
         entities=entry_ids,
         merged=len(merged_ids),
+        **(extra or {}),
     )
     return identity.Result(201, receipt_payload(db, receipt, replayed=False))
 
@@ -782,6 +1165,7 @@ def history(db, token, csrf, entry_id: uuid.UUID, body: t.JournalOnly):
                     "occurrence": occurrence_view(r),
                     "values": r.snapshot.get("values", {}),
                     "note": r.snapshot.get("note"),
+                    "provenance": public_provenance(r.snapshot.get("provenance")),
                     "voided": r.source == VOID,
                     "void_reason": r.snapshot.get("void_reason"),
                 }
@@ -840,8 +1224,11 @@ def correct(db, token, csrf, entry_id: uuid.UUID, body: t.CorrectRequest):
     occurrence = resolved_from(rev)
     if body.occurrence is not None:
         occurrence = t.resolve_occurrence(body.occurrence, now, correction=True)
+    if body.occurrence is not None or head.entry_type == "vaccine":
+        # A planned vaccine marked as given must also get a day that has come (spec 138).
         zone = ZoneInfo(load_journal(db, body.journal_id).timezone)
-        if t.future_problem(head.entry_type, occurrence, now, now.astimezone(zone).date()):
+        today = now.astimezone(zone).date()
+        if t.future_problem(head.entry_type, occurrence, now, today, values):
             return identity.Result(
                 422, {"detail": "That time is in the future", "code": "occurrence_in_future"}
             )
@@ -930,7 +1317,8 @@ def export_bytes(document: dict) -> bytes:
 
 def export_journal(db, token, csrf, body: t.JournalOnly):
     """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
-    its full revision history, and the confirmation receipts. Draft text is never stored, so it cannot be
+    its full revision history, the confirmation receipts, the food decisions, the medicine plans and the cleared
+    reminders. Draft text is never stored, so it cannot be
     in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
     and the audit row is committed before the file is released. The file carries no export time."""
     current = authority(db, token, csrf, body.journal_id, write=True)
@@ -963,12 +1351,23 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
             )
         )
     )
+    decisions = list(
+        db.scalars(
+            select(CareFoodDecision)
+            .where(CareFoodDecision.journal_id == journal.id)
+            .order_by(CareFoodDecision.number)
+        )
+    )
     people = names(
         db,
         {h.actor_id for h in heads}
         | {r.actor_id for revs in revisions.values() for r in revs}
-        | {r.parent_id for r in receipts},
+        | {r.parent_id for r in receipts}
+        | {d.parent_id for d in decisions},
     )
+    from app import care_reminders  # it builds on this module
+
+    plans, marks = care_reminders.export_rows(db, journal.id)
     document = {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -990,6 +1389,7 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
                         "occurrence": occurrence_view(r),
                         "values": r.snapshot.get("values", {}),
                         "note": r.snapshot.get("note"),
+                        "provenance": public_provenance(r.snapshot.get("provenance")),
                         "voided": r.source == VOID,
                         "void_reason": r.snapshot.get("void_reason"),
                     }
@@ -1007,6 +1407,19 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
             }
             for r in receipts
         ],
+        "food_decisions": [
+            {
+                "number": d.number,
+                "food": d.food_name,
+                "action": d.action,
+                "parent": people.get(d.parent_id),
+                "decided_at": iso(d.decided_at),
+                "symptom_entry_id": str(d.symptom_entry_id) if d.symptom_entry_id else None,
+            }
+            for d in decisions
+        ],
+        "medicine_plans": plans,
+        "reminder_marks": marks,
     }
     session.last_seen_at = identity.now_utc()
     # Counts and a digest of the file, never entry ids, values or notes.
@@ -1018,6 +1431,9 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
         entry_count=len(heads),
         revision_count=sum(len(v) for v in revisions.values()),
         receipt_count=len(receipts),
+        food_decision_count=len(decisions),
+        plan_version_count=len(plans),
+        reminder_mark_count=len(marks),
         export_sha256=hashlib.sha256(export_bytes(document)).hexdigest(),
     )
     return identity.Result(200, document)

@@ -7,9 +7,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
+from app import care_import, care_reviewed, identity
 from app import care_journal as care
+from app import care_reminders as reminders
 from app import care_types as t
-from app import identity
 from app.auth_routes import get_db, run
 
 router = APIRouter(prefix="/api/v1/care", tags=["childcare journal"])
@@ -35,6 +36,57 @@ def journals(request: Request, db: Annotated[Session, Depends(get_db)]):
 @router.post("/timeline")
 def timeline(body: t.TimelineRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.timeline(db, token, csrf, body))
+
+
+@router.post("/foods")
+def foods(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.foods(db, token, csrf, body))
+
+
+@router.post("/foods/decide")
+def decide_food(
+    body: t.FoodDecisionRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care.decide_food(db, token, csrf, body))
+
+
+@router.post("/vaccines")
+def vaccines(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.vaccines(db, token, csrf, body))
+
+
+@router.post("/nights")
+def nights(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.nights(db, token, csrf, body))
+
+
+@router.post("/reminders")
+def read_reminders(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.overview(db, token, csrf, body))
+
+
+@router.post("/reminders/mark")
+def mark_reminder(
+    body: t.ReminderMarkRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: reminders.mark(db, token, csrf, body))
+
+
+@router.post("/plans")
+def save_plan(body: t.PlanRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.save_plan(db, token, csrf, body))
+
+
+@router.post("/plans/history")
+def plan_history(
+    body: t.PlanHistoryRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: reminders.plan_history(db, token, csrf, body))
+
+
+@router.post("/doses")
+def doses(body: t.DoseHistoryRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: reminders.doses(db, token, csrf, body))
 
 
 @router.post("/draft")
@@ -87,6 +139,34 @@ def void(
     db: Annotated[Session, Depends(get_db)],
 ):
     return execute(db, request, lambda token, csrf: care.void(db, token, csrf, entry_id, body))
+
+
+@router.post("/import/preview")
+def import_preview(
+    body: t.ImportPreviewRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_import.preview(db, token, csrf, body))
+
+
+@router.post("/import/confirm")
+def import_confirm(
+    body: t.ImportConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_import.confirm(db, token, csrf, body))
+
+
+@router.post("/import/reviewed/preview")
+def reviewed_preview(
+    body: t.ReviewedPreviewRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_reviewed.preview(db, token, csrf, body))
+
+
+@router.post("/import/reviewed/confirm")
+def reviewed_confirm(
+    body: t.ReviewedConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+):
+    return execute(db, request, lambda token, csrf: care_reviewed.confirm(db, token, csrf, body))
 
 
 @router.post("/export")

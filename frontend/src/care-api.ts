@@ -9,8 +9,16 @@ export type OccurrenceInput = { precision: "exact" | "date_only" | "unknown"; at
 export type Values = Record<string, string | number | string[]>;
 export type Entry = { id: string; journal_id: string; type: EntryType; revision: number; occurrence: Occurrence; values: Values; note: string | null; entered_at: string; updated_at: string; actor: Person | null; contributors: Person[]; voided: boolean; void_reason: string | null };
 export type Journal = { id: string; timezone: string };
+export type Food = { name: string; first_on: string; last_on: string; times: number; decision: number };
+export type AskedFood = Food & { symptom: { entry_id: string; on: string; name: string | null } };
+export type DueFood = Food & { due: "next_lunch" | "lunch_after_next" };
+export type HeldFood = { name: string; decision: number; since: string };
+export type FoodAction = "paused" | "resumed" | "excluded" | "brought_back";
+export type Foods = { today: string; total: number; asked: AskedFood[]; due: DueFood[]; paused: HeldFood[]; excluded: HeldFood[]; longest_ago: Food[]; offered_once: Food[]; symptom_noted: Food[]; undated: string[]; truncated: boolean };
+export type Vaccines = { today: string; given: Entry[]; planned: Entry[]; truncated: boolean };
 export type Truncated = { entries: boolean; date_only: boolean; uncertain: boolean; voided: boolean };
-export type Timeline = { journal: Journal; day: string; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
+export type DayEmoji = { emoji: string; entry_id: string; revision: number };
+export type Timeline = { journal: Journal; day: string; day_emoji: DayEmoji | null; today: string; now: string; entries: Entry[]; date_only: Entry[]; uncertain: Entry[]; voided: Entry[]; latest: Entry | null; latest_by_type: Partial<Record<EntryType, Entry>>; truncated: Truncated };
 export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
@@ -23,7 +31,7 @@ export type ReviewItem = { index: number; ref: string | null; code: ReviewCode; 
 export type ReviewCode = "decision_required" | "stale_decision" | "conflicts_require_review";
 export type Saved = { kind: "saved"; replayed: boolean; entries: Entry[]; receipt: { submission_key: string; confirmed_at: string; entry_ids: string[] } };
 export type Review = { kind: "review"; code: ReviewCode; items: ReviewItem[] };
-export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null };
+export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -78,7 +86,38 @@ export function parseTimeline(v: unknown, journal: string): Timeline {
     latestByType[kind as EntryType] = last;
   }
   const cut = v.truncated as Truncated;
-  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+  const mark = v.day_emoji === undefined || v.day_emoji === null ? null : v.day_emoji;
+  if (mark !== null && (!object(mark) || !text(mark.emoji, 16) || !uuid(mark.entry_id) || !Number.isSafeInteger(mark.revision))) invalid();
+  return { journal: { id: journal, timezone: v.journal.timezone }, day: v.day, day_emoji: mark as DayEmoji | null, today: v.today, now: v.now, entries: entries(v.entries, journal), date_only: entries(v.date_only, journal), uncertain: entries(v.uncertain, journal), voided: v.voided === undefined ? [] : entries(v.voided, journal), latest, latest_by_type: latestByType, truncated: { entries: cut.entries, date_only: cut.date_only, uncertain: cut.uncertain, voided: cut.voided } };
+}
+export function parseVaccines(v: unknown, journal: string): Vaccines {
+  if (!object(v) || v.journal_id !== journal || !day(v.today) || typeof v.truncated !== "boolean") invalid();
+  const given = entries(v.given, journal), planned = entries(v.planned, journal);
+  if (given.some(e => e.type !== "vaccine" || e.values.status === "planned") || planned.some(e => e.type !== "vaccine" || e.values.status !== "planned")) invalid();
+  return { today: v.today, given, planned, truncated: v.truncated };
+}
+export function parseFoods(v: unknown, journal: string): Foods {
+  if (!object(v) || v.journal_id !== journal || !day(v.today) || !Number.isSafeInteger(v.total) || (v.total as number) < 0 || typeof v.truncated !== "boolean" || !Array.isArray(v.undated) || v.undated.length > 100 || !v.undated.every(n => text(n, 64))) invalid();
+  const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+  const each = <T>(raw: unknown, max: number, read: (f: Record<string, unknown>) => T): T[] => {
+    if (!Array.isArray(raw) || raw.length > max) invalid();
+    return raw.map(f => object(f) ? read(f) : invalid());
+  };
+  const eaten = (f: Record<string, unknown>): Food => {
+    if (!text(f.name, 64) || !day(f.first_on) || !day(f.last_on) || f.first_on > f.last_on || !count(f.times) || f.times < 1 || !count(f.decision)) invalid();
+    return { name: f.name, first_on: f.first_on, last_on: f.last_on, times: f.times, decision: f.decision };
+  };
+  const held = (f: Record<string, unknown>): HeldFood => {
+    if (!text(f.name, 64) || !day(f.since) || !count(f.decision) || f.decision < 1) invalid();
+    return { name: f.name, decision: f.decision, since: f.since };
+  };
+  return {
+    today: v.today, total: v.total as number, undated: v.undated as string[], truncated: v.truncated,
+    asked: each(v.asked, 100, f => { const s = f.symptom; if (!object(s) || !uuid(s.entry_id) || !day(s.on) || !(s.name === null || text(s.name, 64))) return invalid(); return { ...eaten(f), symptom: { entry_id: s.entry_id, on: s.on, name: s.name } }; }),
+    due: each(v.due, 100, f => ({ ...eaten(f), due: f.due === "next_lunch" || f.due === "lunch_after_next" ? f.due : invalid() })),
+    paused: each(v.paused, 100, held), excluded: each(v.excluded, 100, held),
+    longest_ago: each(v.longest_ago, 5, eaten), offered_once: each(v.offered_once, 100, eaten), symptom_noted: each(v.symptom_noted, 100, eaten),
+  };
 }
 function occurrenceInput(v: unknown): OccurrenceInput {
   if (!object(v) || !["exact", "date_only", "unknown"].includes(v.precision as string) || !(v.at === undefined || when(v.at)) || !(v.on === undefined || day(v.on))) invalid();
@@ -137,7 +176,9 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
   if (!object(v) || v.entry_id !== entry || !Array.isArray(v.revisions) || v.revisions.length < 1 || v.revisions.length > 200) invalid();
   return v.revisions.map((r, i) => {
     if (!object(r) || r.revision !== i + 1 || !text(r.source, 24) || !when(r.revised_at) || !(r.note === null || text(r.note, 500))) invalid();
-    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null };
+    const proof = r.provenance === null || r.provenance === undefined ? null : r.provenance;
+    if (proof !== null && (!object(proof) || proof.kind !== "note_import" || !(proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))) invalid();
+    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
   });
 }
 
@@ -169,6 +210,23 @@ export async function loadTimeline(journal: string, dayValue: string | null, csr
   if (status !== 200) throw new CareError(status, json);
   return parseTimeline(json, journal);
 }
+export async function loadFoods(journal: string, csrf: string, signal?: AbortSignal): Promise<Foods> {
+  const { status, json } = await request("/foods", { journal_id: journal }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseFoods(json, journal);
+}
+/** One parent's decision about a food. "changed" means the food or its symptom moved on since it was shown. */
+export async function decideFood(journal: string, food: { name: string; decision: number; symptom?: { entry_id: string } }, action: FoodAction, csrf: string, signal?: AbortSignal): Promise<"saved" | "changed"> {
+  const { status, json } = await request("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
+  if (status === 200 || status === 201) return "saved";
+  if (status === 404 || (status === 409 && object(json) && json.code === "food_changed")) return "changed";
+  throw new CareError(status, json);
+}
+export async function loadVaccines(journal: string, csrf: string, signal?: AbortSignal): Promise<Vaccines> {
+  const { status, json } = await request("/vaccines", { journal_id: journal }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseVaccines(json, journal);
+}
 export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal): Promise<Proposal[]> {
   const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
@@ -198,13 +256,13 @@ export async function entryHistory(journal: string, entry: string, csrf: string,
   return parseHistory(json, entry);
 }
 
-/** The scalar values a parent may set, change or clear on each type (lists such as foods are not edited here). */
-export type Field = { name: string; label: string; kind: "number" | "choice" | "text"; options?: string[]; required?: boolean };
+/** The values a parent may set, change or clear on each type. A list is typed with commas (spec 134). */
+export type Field = { name: string; label: string; kind: "number" | "choice" | "text" | "list"; options?: string[]; required?: boolean };
 const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind: "choice", options });
 export const correctable: Record<EntryType, Field[]> = {
-  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }],
+  feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }, { name: "meal", label: "meal", kind: "choice", options: ["breakfast", "lunch", "snack", "dinner"] }],
   diaper: [kinds(["wet", "dirty", "both", "dry"])],
-  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
+  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "part", label: "night, nap or waking", kind: "choice", options: ["night", "nap", "waking"] }],
   hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],
   medicine: [kinds(["vitamin", "medicine"]), { name: "name", label: "name", kind: "text" }, { name: "amount", label: "amount", kind: "number" }, { name: "unit", label: "unit", kind: "choice", options: ["ml", "mg", "g", "drops", "tablets", "sachets"] }],
   observation: [{ name: "text", label: "text", kind: "text", required: true }],
@@ -213,7 +271,7 @@ export const correctable: Record<EntryType, Field[]> = {
   mood: [{ name: "mood", label: "mood", kind: "choice", options: ["calm", "happy", "fussy", "crying", "tired", "other"] }],
   growth: [{ name: "weight_g", label: "weight g", kind: "number" }, { name: "length_cm", label: "length cm", kind: "number" }, { name: "head_cm", label: "head cm", kind: "number" }],
   milestone: [{ name: "text", label: "text", kind: "text", required: true }],
-  vaccine: [{ name: "name", label: "name", kind: "text" }],
+  vaccine: [{ name: "name", label: "name", kind: "text" }, { name: "status", label: "status", kind: "choice", options: ["given", "planned"] }, { name: "doctor", label: "doctor", kind: "text" }, { name: "address", label: "address", kind: "text" }, { name: "phone", label: "phone", kind: "text" }, { name: "lot", label: "lot number", kind: "text" }],
   appointment: [{ name: "title", label: "title", kind: "text" }, { name: "details", label: "details", kind: "text" }],
 };
 /** Turn the form's raw text per field into the correction request fields: what to set and what to clear. */
@@ -221,6 +279,13 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
   const values: Values = {};
   const clear: string[] = [];
   for (const field of correctable[type]) {
+    if (field.kind === "list") {
+      const items = (form[field.name] ?? "").split(",").map(item => item.trim()).filter(Boolean);
+      const was = before[field.name];
+      if (Array.isArray(was) ? items.join("\n") === was.join("\n") : !items.length) continue;
+      if (items.length) values[field.name] = items; else clear.push(field.name);
+      continue;
+    }
     const raw = (form[field.name] ?? "").trim();
     const was = field.name in before ? String(before[field.name]) : "";
     if (raw === was) continue;
@@ -231,8 +296,9 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
 }
 
 const labels: Record<string, string> = { amount_ml: "ml", duration_min: "min", weight_g: "g", length_cm: "cm", head_cm: "cm head" };
-export function describeValues(entryValues: Values): string {
-  return Object.entries(entryValues).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "text" || key === "title" || key === "name" ? String(value) : String(value))).join(" · ");
+/** A doctor's address and phone stay out of the one-line form; the vaccine list and an entry's history show them. */
+export function describeValues(entryValues: Values, full = false): string {
+  return Object.entries(entryValues).filter(([key, value]) => key !== "plan" && key !== "slot" && (full || !(key === "address" || key === "phone" || (key === "status" && value === "given")))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
 }
 export function clockLabel(instant: string, timezone: string): string {
   return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(instant));
@@ -276,4 +342,68 @@ export function submissionKey(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --- note import (Spec 121): a synthetic .docx chosen by the parent, previewed, then confirmed ----------------
+// One bound, three places: the server reads at most 512 KiB (care_docx.MAX_FILE_BYTES), the reverse proxy gives
+// only the two import routes a 1 MiB request body (infra/core/Caddyfile; every other route keeps 64 KB), and the
+// file travels as base64 (about 683 KiB) in the preview and again, with the choices, in the confirmation.
+export const MAX_NOTE_BYTES = 512 * 1024;
+export const MAX_REQUEST_CHARS = 1_000_000;
+export type ImportState = "new" | "already_imported" | "possible_duplicate" | "review";
+export type ImportRequirement = "reading" | "as_observation" | "allow_repeat";
+export type ImportItem = { ref: string; paragraph: number; text: string; state: ImportState; review: string | null; blocked: boolean; requires: ImportRequirement[]; type: EntryType | null; values: Values; date: string | null; readings: { dmy: string; mdy: string } | null; time: string | null; possible_duplicate: Entry | null };
+export type ImportCounts = { new: number; already_imported: number; possible_duplicate: number; review: number; not_in_file: number };
+export type ImportPreview = { counts: ImportCounts; items: ImportItem[] };
+export type ImportChoice = { ref: string; reading?: "dmy" | "mdy"; as_observation?: boolean; allow_repeat?: boolean; duplicate_decision?: Decision };
+export type ImportDone = { kind: "saved"; replayed: boolean; imported: number; already_imported: number; entries: Entry[] };
+const importStates: ImportState[] = ["new", "already_imported", "possible_duplicate", "review"];
+const requirements: ImportRequirement[] = ["reading", "as_observation", "allow_repeat"];
+const importMessages: Record<string, string> = { not_docx: "That is not a readable Word (.docx) file.", too_large: "That file is too large for this installation (512 KB at most). Remove images or split the note.", unsafe_document: "That file was refused for safety.", no_text: "That file has no lines to import.", too_many_lines: "That note has too many lines for one import.", invalid_choice: "A chosen line cannot be imported as requested. Preview the file again." };
+
+export async function readNote(file: Blob): Promise<string> {
+  if (file.size < 1 || file.size > MAX_NOTE_BYTES) throw new CareError(422, { code: file.size < 1 ? "no_text" : "too_large" });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+export function importMessage(error: unknown): string | null {
+  if (error instanceof CareError && error.status === 413) return importMessages.too_large;
+  if (error instanceof CareError && error.status === 422 && object(error.body) && typeof error.body.code === "string") return importMessages[error.body.code] ?? null;
+  return null;
+}
+function importItem(v: unknown, journal: string): ImportItem {
+  if (!object(v) || !/^[0-9a-f]{64}$/.test(String(v.ref)) || !Number.isSafeInteger(v.paragraph) || !text(v.text, 500) || !importStates.includes(v.state as ImportState) || typeof v.blocked !== "boolean" || !Array.isArray(v.requires) || !v.requires.every(r => requirements.includes(r as ImportRequirement)) || !(v.review === null || text(v.review, 32)) || !(v.type === null || entryTypes.includes(v.type as EntryType)) || !(v.date === null || day(v.date)) || !(v.time === null || /^\d{2}:\d{2}$/.test(String(v.time)))) invalid();
+  const readings = v.readings === null ? null : object(v.readings) && day(v.readings.dmy) && day(v.readings.mdy) ? { dmy: v.readings.dmy as string, mdy: v.readings.mdy as string } : invalid();
+  const duplicate = v.possible_duplicate === null || v.possible_duplicate === undefined ? null : parseEntry(v.possible_duplicate);
+  if (duplicate && duplicate.journal_id !== journal) invalid();
+  return { ref: v.ref as string, paragraph: v.paragraph as number, text: v.text, state: v.state as ImportState, review: v.review as string | null, blocked: v.blocked, requires: v.requires as ImportRequirement[], type: v.type as EntryType | null, values: values(v.values), date: v.date as string | null, readings, time: v.time as string | null, possible_duplicate: duplicate };
+}
+export function parseImportPreview(v: unknown, journal: string): ImportPreview {
+  if (!object(v) || v.journal_id !== journal || v.original_kept !== false || !object(v.counts) || !Array.isArray(v.items) || v.items.length > 600) invalid();
+  const counts = v.counts;
+  for (const key of ["new", "already_imported", "possible_duplicate", "review", "not_in_file"]) if (!Number.isSafeInteger(counts[key]) || (counts[key] as number) < 0) invalid();
+  const items = v.items.map(i => importItem(i, journal));
+  if (new Set(items.map(i => i.ref)).size !== items.length) invalid();
+  return { counts: counts as unknown as ImportCounts, items };
+}
+export function parseImportDone(v: unknown, journal: string): ImportDone {
+  if (!object(v) || typeof v.replayed !== "boolean" || !Array.isArray(v.entries)) invalid();
+  const list = entries(v.entries, journal);
+  const imported = v.imported === undefined ? list.length : v.imported;
+  const skipped = v.already_imported === undefined ? 0 : v.already_imported;
+  if (!Number.isSafeInteger(imported) || (imported as number) < 0 || !Number.isSafeInteger(skipped) || (skipped as number) < 0 || ((imported as number) > 0 && (imported as number) !== list.length && !v.replayed)) invalid();
+  return { kind: "saved", replayed: v.replayed, imported: imported as number, already_imported: skipped as number, entries: list };
+}
+export async function previewImport(journal: string, content: string, csrf: string, signal?: AbortSignal): Promise<ImportPreview> {
+  const { status, json } = await request("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseImportPreview(json, journal);
+}
+export async function confirmImport(journal: string, key: string, content: string, choices: ImportChoice[], csrf: string, signal?: AbortSignal): Promise<ImportDone | Review> {
+  const { status, json } = await request("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
+  if (status === 201 || status === 200) return parseImportDone(json, journal);
+  if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, choices.length);
+  throw new CareError(status, json);
 }

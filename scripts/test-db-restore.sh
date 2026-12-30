@@ -100,6 +100,8 @@ SQL
 (cd backend && uv run --locked python ../scripts/calendar-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/calendar-provider-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/routine-restore-fixtures.py seed)
+# Spec 140: both medicine tables hold rows, so the restore proves more than their existence.
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/invoice-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/filing-restore-fixtures.py seed)
 (cd backend && uv run --locked python ../scripts/email-intake-restore-fixtures.py seed)
@@ -300,7 +302,7 @@ docker exec "$CONTAINER_ID" createdb -U postgres butler_test_restore
 docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_restore --exit-on-error < "$DUMP"
 RESULT=$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT value FROM recovery_sentinel WHERE id=1")
 [[ "$RESULT" == synthetic-recovery-ok ]]
-[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0058_oidc_pairing ]]
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test_restore -Atc "SELECT version_num FROM alembic_version")" == 0064_care_medicine_plans ]]
 # Drill evidence for the declared fields on this synthetic dump only (spec 074 section 11.3). The
 # installation id was read from the same database that is restored here, so the match is circular
 # and shows tooling consistency, not provenance; `verify` itself never reads the dump.
@@ -340,6 +342,7 @@ done
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-provider-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/routine-restore-fixtures.py check)
+(cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/invoice-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/filing-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/email-intake-restore-fixtures.py check)

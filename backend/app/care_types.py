@@ -10,16 +10,19 @@ fields omitted (never ``null``). ``null`` appears only for the ``at``/``on`` of 
 import hashlib
 import json
 import re
+import unicodedata
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     ValidationError,
     model_validator,
@@ -27,7 +30,9 @@ from pydantic import (
 
 LOCK_NAMESPACE = 1508311
 MERGE_WINDOW_MINUTES = 30
-SAME_PARENT_MEDICINE_WINDOW_HOURS = 4  # owner decision of 24 December 2026 (C9)
+MEDICINE_WINDOW_HOURS = (
+    4  # owner decisions: same parent (C9, 24 December 2026), both parents (28 December 2026)
+)
 FUTURE_TOLERANCE_MINUTES = 5
 EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST = datetime(2100, 12, 31, 23, 59, tzinfo=UTC)
@@ -74,11 +79,67 @@ def lock_key(journal_id: uuid.UUID) -> int:
     return int.from_bytes(hashlib.sha256(journal_id.bytes).digest()[:4], "big", signed=True)
 
 
+# Spec 129: names that mean the same medicine, so that a second entry under another name still asks "same entry or
+# separate dose?". It decides only whether to ask; it never says anything about amounts or intervals.
+SAME_MEDICINE = {
+    **dict.fromkeys(
+        (
+            "paracetamol",
+            "acetaminophen",
+            "doliprane",
+            "efferalgan",
+            "dafalgan",
+            "calpol",
+            "tylenol",
+            "panadol",
+            "apiretal",
+        ),
+        "paracetamol",
+    ),
+    **dict.fromkeys(
+        (
+            "ibuprofen",
+            "ibuprofene",
+            "ibuprofeno",
+            "nurofen",
+            "advil",
+            "motrin",
+            "dalsy",
+            "junifen",
+        ),
+        "ibuprofen",
+    ),
+}
+VITAMIN_NAME = re.compile(r"vitamin[ea]?\s*([a-e]\d?)")
+
+
+def medicine_identity(name: object) -> str | None:
+    """A comparable form of a medicine name, or None when it is missing or names two medicines."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    folded = " ".join("".join(c for c in folded if not unicodedata.combining(c)).split())
+    known = {SAME_MEDICINE[word] for word in re.findall(r"[a-z]+", folded) if word in SAME_MEDICINE}
+    if known:
+        return known.pop() if len(known) == 1 else None
+    vitamin = VITAMIN_NAME.fullmatch(folded)
+    return f"vitamin {vitamin[1]}" if vitamin else folded
+
+
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 Medium = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 Amount = Annotated[Decimal, Field(gt=0, lt=100000, max_digits=8, decimal_places=2)]
+
+
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_HHMM = r"(?:[01]\d|2[0-3]):[0-5]\d"
+PlanId = Annotated[str, StringConstraints(pattern=rf"^{_UUID}$")]
+PlanSlot = Annotated[
+    str, StringConstraints(pattern=rf"^(?:extra|\d{{4}}-\d{{2}}-\d{{2}} (?:day|{_HHMM}))$")
+]
+ClockTime = Annotated[str, StringConstraints(pattern=rf"^{_HHMM}$")]
 
 
 class _Values(BaseModel):
@@ -97,6 +158,7 @@ class Feeding(_Values):
     amount_ml: Amount | None = None
     duration_min: Minutes | None = None
     foods: Annotated[list[Short], Field(min_length=1, max_length=12)] | None = None
+    meal: Literal["breakfast", "lunch", "snack", "dinner"] | None = None
 
 
 class Diaper(_Values):
@@ -106,6 +168,8 @@ class Diaper(_Values):
 class Sleep(_Values):
     phase: Literal["started", "ended", "slept"] | None = None
     duration_min: Minutes | None = None
+    # Spec 141. Only a sleep a parent marked as "night" enters a night; "waking" is time awake in it.
+    part: Literal["night", "nap", "waking"] | None = None
 
 
 class Hygiene(_Values):
@@ -118,11 +182,16 @@ class Medicine(_Values):
     name: Short | None = None
     amount: Amount | None = None
     unit: Literal["ml", "mg", "g", "drops", "tablets", "sachets"] | None = None
+    # Which reminder this dose answers (spec 140): "2026-12-29 08:00", "2026-12-29 day", or "extra" for none.
+    plan: PlanId | None = None
+    slot: PlanSlot | None = None
 
     @model_validator(mode="after")
     def pair(self):
         if (self.amount is None) != (self.unit is None):
             raise ValueError("An amount needs its unit and a unit needs its amount")
+        if (self.plan is None) != (self.slot is None):
+            raise ValueError("A plan needs its reminder and a reminder needs its plan")
         return self
 
 
@@ -152,8 +221,27 @@ class Symptom(_Values):
     details: Long | None = None
 
 
+def _only_emoji(value: str) -> str:
+    """Pictures only: a letter, digit or markup sign would make it a hidden note."""
+    if any(c.isalnum() or c.isspace() or c in "<>&_" for c in value) or not any(
+        unicodedata.category(c) == "So" for c in value
+    ):
+        raise ValueError("Only an emoji")
+    return value
+
+
+Emoji = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=16),
+    AfterValidator(_only_emoji),
+]
+
+
 class Mood(_Values):
+    """``day_emoji`` is the one emoji the parents put beside a date (spec 139); it says nothing about the mood."""
+
     mood: Literal["calm", "happy", "fussy", "crying", "tired", "other"] | None = None
+    day_emoji: Emoji | None = None
 
 
 class Growth(_Values):
@@ -169,7 +257,15 @@ class Milestone(_Values):
 
 
 class Vaccine(_Values):
+    """``planned`` is a date the parents were given, never a schedule Butler worked out (spec 138). Without a status
+    the vaccine was given, as in every entry saved before."""
+
     name: Short | None = None
+    status: Literal["given", "planned"] | None = None
+    doctor: Medium | None = None
+    address: Medium | None = None
+    phone: Annotated[str, StringConstraints(pattern=r"^[0-9+(). /-]{3,32}$")] | None = None
+    lot: Short | None = None
 
 
 class Appointment(_Values):
@@ -293,9 +389,15 @@ def resolve_occurrence(
     )
 
 
-def future_problem(entry_type: str, resolved: Resolved, now: datetime, today: date) -> bool:
-    """Only appointments may lie ahead. ``today`` is the date in the journal's timezone."""
-    if entry_type == "appointment":
+def is_planned(entry_type: str, values: dict) -> bool:
+    return entry_type == "vaccine" and values.get("status") == "planned"
+
+
+def future_problem(
+    entry_type: str, resolved: Resolved, now: datetime, today: date, values: dict | None = None
+) -> bool:
+    """Only appointments and planned vaccines may lie ahead. ``today`` is the date in the journal's timezone."""
+    if entry_type == "appointment" or is_planned(entry_type, values or {}):
         return False
     if resolved.on is not None:
         return resolved.on > today
@@ -423,6 +525,180 @@ class CorrectRequest(JournalOnly):
 class VoidRequest(JournalOnly):
     expected_revision: int = Field(strict=True, ge=1)
     reason: Medium
+
+
+MAX_BASE64 = 700_000  # base64 of the 512 KiB file cap (699,052 characters), with a little slack
+LineRef = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class ImportPreviewRequest(BaseModel):
+    """A synthetic ``.docx`` file as base64. The file name is deliberately not accepted."""
+
+    model_config = ConfigDict(extra="forbid")
+    journal_id: uuid.UUID
+    content_base64: Annotated[str, StringConstraints(min_length=4, max_length=MAX_BASE64)]
+
+
+class ImportChoice(BaseModel):
+    """The parent's decision for one line of the file. The server re-derives everything else."""
+
+    model_config = ConfigDict(extra="forbid")
+    ref: LineRef
+    reading: Literal["dmy", "mdy"] | None = None
+    as_observation: StrictBool = False
+    allow_repeat: StrictBool = False
+    duplicate_decision: Decision | None = None
+
+
+class ImportConfirmRequest(ImportPreviewRequest):
+    submission_key: SubmissionKey
+    choices: list[ImportChoice] = Field(min_length=1, max_length=600)
+
+
+REVIEWED_BATCH = 200
+
+
+class ReviewedItem(ConfirmItem):
+    """One entry of a reviewed file (spec 136, slice B): already typed, dated and checked by a parent."""
+
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,32}$")]
+    line: int | None = Field(default=None, strict=True, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def dated(self):
+        if self.occurrence.precision == "unknown" or not self.occurrence.explicit:
+            raise ValueError("A reviewed entry states its own time or date")
+        return self
+
+
+class ReviewedPreviewRequest(JournalOnly):
+    source_sha256: LineRef
+    items: list[ReviewedItem] = Field(min_length=1, max_length=REVIEWED_BATCH)
+
+    @model_validator(mode="after")
+    def distinct(self):
+        if len({item.ref for item in self.items}) != len(self.items):
+            raise ValueError("Each entry has its own reference")
+        return self
+
+
+class ReviewedConfirmRequest(ReviewedPreviewRequest):
+    submission_key: SubmissionKey
+
+
+FOOD_ACTIONS = ("paused", "resumed", "excluded", "brought_back")
+
+
+class FoodDecisionRequest(JournalOnly):
+    """``expected_decision`` and ``symptom_id`` are what the parent saw: the food's latest decision (0: none) and the
+    symptom the question was about (null: no question)."""
+
+    food: Short
+    action: Literal["paused", "resumed", "excluded", "brought_back"]
+    expected_decision: int = Field(strict=True, ge=0, le=2**31 - 1)
+    symptom_id: uuid.UUID | None
+
+
+class PlanInstruction(BaseModel):
+    """What a parent read on the prescription or the leaflet and entered. Every number is theirs."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["prescription", "leaflet", "doctor", "other"]
+    min_interval_min: int | None = Field(default=None, strict=True, ge=30, le=2880)
+    max_per_day: int | None = Field(default=None, strict=True, ge=1, le=24)
+    weight_kg: Amount | None = None
+    text: Medium | None = None
+
+    @model_validator(mode="after")
+    def something(self):
+        if self.min_interval_min is None and self.max_per_day is None and self.text is None:
+            raise ValueError("An instruction says something")
+        return self
+
+
+class PlanContent(BaseModel):
+    """One medicine or vitamin: what, how much in the parent's own unit, and when."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["medicine", "vitamin"]
+    name: Short
+    amount: Amount | None = None
+    unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)] | (
+        None
+    ) = None
+    when: Literal["times", "daily", "needed"]
+    times: Annotated[list[ClockTime], Field(min_length=1, max_length=8)] | None = None
+    starts_on: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    ends_on: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
+    instruction: PlanInstruction | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (self.amount is None) != (self.unit is None):
+            raise ValueError("An amount needs its unit and a unit needs its amount")
+        if (self.when == "times") != (self.times is not None):
+            raise ValueError("Only a plan at fixed times has times")
+        if self.times is not None:
+            if len(set(self.times)) != len(self.times):
+                raise ValueError("A time is written once")
+            self.times = sorted(self.times)
+        if self.ends_on is not None and self.ends_on < self.starts_on:
+            raise ValueError("A plan ends on or after the day it starts")
+        if medicine_identity(self.name) is None:
+            raise ValueError("A plan is for one medicine")
+        return self
+
+    def canonical(self) -> dict:
+        def plain(value):
+            if isinstance(value, Decimal):
+                return canonical_decimal(value)
+            if isinstance(value, date):
+                return value.isoformat()
+            if isinstance(value, dict):
+                return {k: plain(v) for k, v in value.items() if v is not None}
+            return value
+
+        return plain(self.model_dump())
+
+
+class PlanRequest(JournalOnly):
+    """A new plan or its next version. The page makes the id, so that sending it twice makes one plan.
+
+    ``instruction_checked`` is the parent's own statement, asked again for a new or changed instruction or product."""
+
+    plan_id: uuid.UUID
+    expected_revision: int = Field(strict=True, ge=0, le=100_000)
+    active: bool = Field(strict=True)
+    content: PlanContent
+    instruction_checked: bool = Field(default=False, strict=True)
+
+
+class PlanHistoryRequest(JournalOnly):
+    plan_id: uuid.UUID
+
+
+class ReminderMarkRequest(JournalOnly):
+    """Hide a reminder for both parents, or show it again. Never a dose. ``expected_revision`` is the plan's version
+    or the vaccine entry's revision that the parent saw."""
+
+    subject: Literal["plan", "vaccine"]
+    subject_id: uuid.UUID
+    day: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    slot: Annotated[str, StringConstraints(pattern=rf"^(?:day|{_HHMM})$")]
+    action: Literal["cleared", "restored"]
+    expected_revision: int = Field(strict=True, ge=1, le=100_000)
+
+
+class DoseHistoryRequest(JournalOnly):
+    first: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    last: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    plan_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if not 0 <= (self.last - self.first).days <= 366:
+            raise ValueError("At most one year, from the first day to the last")
+        return self
 
 
 def canonical_json(value: object) -> bytes:

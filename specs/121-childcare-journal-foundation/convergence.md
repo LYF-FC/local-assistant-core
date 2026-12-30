@@ -248,6 +248,158 @@ Tested at which level:
 
 Open: a parent who moves the time back beside the other entry is asked by the server at save, not before. No migration, grant or schema change; migration 0057 and its grants are untouched and still await owner approval.
 
+## Note import, first part (task 5, slice brief 2)
+
+Written spec-first: [spec.md](spec.md) (slice brief 2, clarifications, open questions Q9–Q16), plan, tasks, checklist and [import-storage-proposal.md](import-storage-proposal.md), then checked against the code below. The brief was released by standing delegation; no schema, grant, real note or activation was approved by it.
+
+### Implemented (synthetic `.docx` only)
+
+| Task | Result |
+|---|---|
+| 5.2 reader | `app/care_docx.py`: stdlib only, size/member/expanded-size/paragraph bounds, DOCTYPE and entity refusal, encrypted member refusal, only `word/document.xml`. |
+| 5.3 parser | `app/care_note.py`: date headings (clear, day/month ambiguous, unreadable), time prefix, local proposer for type and typed values (foods kept), stable line keys, review kinds. |
+| 5.4 refactor | `care_journal.confirm` split into `replay` and `apply_items`; optional provenance in the snapshot, optional any-actor duplicate search, import audit event. Typed capture behaviour unchanged (existing care tests pass). |
+| 5.5 service and routes | `app/care_import.py`, `/api/v1/care/import/preview` and `/import/confirm`; leakage inventory entries. Confirm re-parses the file inside the journal lock and accepts only choices naming its lines. |
+| 5.7 frontend | `care-api.ts` client and validators, `CareImport.tsx` on the journal Home, history shows "imported from note, line N". |
+| 5.8 browser | `frontend/e2e/care-import.spec.ts`, assertions added to `scripts/care-browser-fixtures.py`, and a second run in the existing care phase of `scripts/test-containers.sh` so hosted CI runs it. |
+| 5.9 PostgreSQL | `tests/integration/test_care_import_postgres.py` (9 tests, fresh databases). |
+
+No migration, table, column, grant or dependency was added.
+
+### Deliberately not implemented, awaiting owner decisions
+
+- **Immutable original source.** Not kept: nothing in the five reviewed tables can hold it. The exact proposal (table, CHECK change, one SELECT/INSERT grant, seven negative tests) is in [import-storage-proposal.md](import-storage-proposal.md) and awaits owner approval. The screen says the file is not kept.
+- **Request size (Q16).** Superseded by the fix section below: the two import routes now have their own 1 MiB proxy bound and a 512 KiB file cap. Whether that is the right size and design still awaits owner review.
+- Q9–Q15 (latest-entry effect, duplicate window, real note shape, parent-only lines, caps, food history) stay open with the provisional choices in spec.md. The real note shape is unknown; the format is an assumption.
+
+### Tested, at which level
+
+- Unit: `tests/test_care_docx.py` (13: order, tables, not-zip, missing part, DTD/entity, entity bomb, oversize and inflated, encrypted, too many members/paragraphs) and `tests/test_care_note.py` (27: date layouts, ambiguity, unreadable dates, times, review kinds, key stability under reorder/append/layout change, repeats, future).
+- SQLite routes through the real app and login, `tests/test_care_import.py` (33): preview writes nothing and audits counts only; import with provenance; replay under the same key and a new key; changed payload under a used key; appended, reordered, trimmed and re-laid-out snapshots; edited line asks (decision required, conflict review, stale, different); existing typed food entry kept without silent overwrite; historical medicine creates no reminder or task rows; ambiguous date, unrecognised line, repeated line need explicit choices; blocked lines refused; choice tampering; hostile files; household/administrator/other-journal/scope-only identities, missing CSRF, foreign origin, revocation; audit and other-journal visibility.
+- Frontend: client validators and requests (`care-api.test.ts`), type-check, whole `npm test`.
+- Existing care, leakage-inventory and portability tests still pass.
+
+### Not run
+
+- Every PostgreSQL case, including `test_care_import_postgres.py`: real triggers on imported rows, runtime grants, revocation-first ordering, simultaneous imports, lock timeout, downgrade refusal. Written, never executed.
+- The browser test and its recording. Written and wired, never executed; it was also not type-checked (the e2e folder is outside `tsc -b`), so selectors may need adjusting on first run.
+- Restore rehearsal for imported entries.
+- A full `make check`: see the handoff; the backend step with coverage did not finish here.
+
+### What remains
+
+A4 review of the refactor, parser and hostile-input handling; A5 PostgreSQL and browser runs; owner decisions Q9–Q16 and on the storage proposal; the A6 records.
+
+## Fix slice: Python 3.12 start-up and the scoped upload bound (task 5.12–5.15)
+
+The spec text, plan and tasks above were updated in the same working session as the code; the code and tests were not strictly written after them. The brief for this fix came from the coordinator under standing delegation (the "slice brief"); the owner has not answered the questions below.
+
+### Implemented
+
+| Item | Result |
+|---|---|
+| Python 3.12 start-up | `care_note.Heading` had a field `date` whose own annotation `date | None` is evaluated after the default `None` is bound to that name, so `import app.care_note` raised `TypeError` on 3.12 (3.14 defers annotations and hides it). Fix: a module alias `Day = date` used in the two `Heading` annotations. |
+| Scoped bound | File cap 512 KiB (`care_docx.MAX_FILE_BYTES`, was 2 MiB), schema bound `care_types.MAX_BASE64` 700,000 (was 2,800,000), proxy handle `@care_note_import` of 1 MiB for exactly `POST /api/v1/care/import/preview` and `/import/confirm` in `infra/core/Caddyfile`, client `MAX_NOTE_BYTES` 512 KiB and `MAX_REQUEST_CHARS` 1,000,000 (were 40 KiB and 60,000). The general 64KB handle and the document handles are unchanged; the 8 MiB expansion cap and the member, paragraph, DOCTYPE, entity and encryption guards are unchanged. |
+| 413 | The client shows the plain too-large message for a 413 with or without a body, on preview and confirm. |
+| Not done | No migration, table, grant, archive schema, real file, family deployment, push or merge. Batch confirmation and the stateless preview are unchanged. |
+
+### Tested, at which level
+
+Run here under CPython 3.12.16 unless said otherwise:
+
+- Start-up: `from app.main import app` with the test environment, then the OpenAPI paths include `/api/v1/care/import/preview` and `/api/v1/care/import/confirm`. Reverting the alias reproduces the original `TypeError` under 3.12 (checked once).
+- Unit: `tests/test_care_note.py` (a source check that no class annotation uses a name its own class has already bound; I only reasoned about, did not run it against, the pre-fix source on a 3.14+ interpreter) and `tests/test_care_docx.py` (an actual deflate-compressed archive over 200 KiB made large by a seeded incompressible image part; expansion past 8 MiB still refused with that image part present).
+- SQLite routes through the real app and login, `tests/test_care_import.py`: the over-200 KiB file previews, confirms, writes five entries and repeats as already imported; a valid archive one byte over the cap gets 422 `too_large`; 2 MiB gets the schema 422 before decoding; the large body is refused 403 or 401 for no session, missing CSRF and three of the identities of the existing access matrix (a scope-only account, a member of another journal, a household account), with nothing written.
+- Bounds: `tests/test_care_import_limits.py` reads the Caddyfile and `care-api.ts` and checks proxy, schema, server and client bounds against each other, that the new handle names exactly the two routes and that the 64KB general bound occurs once; `tests/test_binary_upload.py` lists the handles in order.
+- Frontend: `care-api.test.ts` for the 512 KiB bound, the 210 KiB encoding and 413 on preview and confirm; the whole `npm test` and `npm run typecheck`.
+- The proxy itself (Caddy) was not run here: the 413 answer of the real proxy is asserted only by the browser test below.
+
+### Not run
+
+- PostgreSQL: `tests/integration/test_care_import_postgres.py` and the rest of the suite. This fix adds no PostgreSQL case; the files above run on SQLite. A5 should run the PostgreSQL suite.
+- The browser test `frontend/e2e/care-import.spec.ts`: a third test (over-200 KiB file through the real proxy, over-512 KiB refusal on the phone, 413 from the proxy on both import routes and on another care route, 413 shown in plain words) is written and runs in the existing care phase of `scripts/test-containers.sh`. It was not run and the e2e folder was not type-checked.
+- The 0056 ↔ 0057 round trip and the restore rehearsal.
+- The real note: only its size was reported to me; its layout is still unknown (Q12).
+
+### Open
+
+- Q16: whether 512 KiB / 1 MiB is the right size and a dedicated proxy handle the right design, against the stored-source alternative. Awaits owner review; the proxy file is changed but nothing is deployed.
+- Q9–Q15 and the storage proposal: unchanged and still open.
+- A choice list with many long duplicate decisions can exceed the client's 1,000,000-character budget before 600 choices; the screen then asks the parent to import fewer lines.
+
+## Fix slice 3: recorded mobile preview failures (tasks 5.16–5.18)
+
+The spec clarification, plan and tasks were written in the same session as the one-line code change. The brief came from the coordinator under standing delegation (the "slice brief"); the owner has not answered the open questions above.
+
+### Implemented
+
+| Item | Result |
+|---|---|
+| Preview landmark | `frontend/src/CareImport.tsx`: the preview wrapper changed from `div aria-label="Import preview"` to `section aria-label="Import preview"`, so it is exposed as a region. Cause of the two recorded failures at d2fab60b (1 passed, 2 failed): both waited on `getByRole("region", { name: "Import preview", exact: true })`, which a bare labelled `div` does not match. The spec file is unchanged and no selector was loosened. No other bare labelled `div` without a role exists in `frontend/src`. |
+| Static check | `frontend/src/care-import-regions.test.ts`: the component contains the section exactly once and closes it, no `div` with that label remains, and the browser spec still selects the region by exact name. |
+
+### Tested, at which level
+
+- Frontend: `npm test` in `frontend/` (all vitest files, including the new one) and `npm run typecheck`. The new test reads source text; it does not render the component, so it shows the markup but not the accessibility tree.
+- `make check`: see the handoff for the result of this run.
+
+### Not run
+
+- The browser suite. A real browser, the container stack and A1's isolated harness are not available in this worktree, so the fix is not shown to make the two failed tests pass. The recorded run stopped each failing test at its first preview check (care-import.spec.ts line 100), so every step after it (answers, import, repeat, duplicate resolution, history, the 413 checks and the 200 KiB flow) has never been observed in a browser at all; further failures there are possible. The care phase of `scripts/test-containers.sh` already runs `care-import.spec.ts`, so no new switch-on was needed.
+- PostgreSQL: no case added or run.
+
+### Open
+
+- The browser re-run on the corrected head by A1/A5 is required before any claim that the import browser tests pass.
+- Q9–Q16 and the storage proposal are unchanged and still open.
+
+## Fix slice 4: browser replay fixture and date headings (tasks 5.19–5.21)
+
+### Implemented
+- `frontend/e2e/care-import.spec.ts` only. The recorded run (A1, head b69422) passed the two typed cases and the access and size cases, and failed the first import case at the "updated snapshot" step: `NOTE(day)` ends with the ambiguous date `05/06/2026`, so a line appended at the end sits under that date, becomes a review line and leaves "Import selected (1)" absent. The application behaved as specified.
+- The fixture now inserts the new line under the unambiguous date (`withLineUnder`, before the ambiguous heading). Line keys do not depend on position (clarification 3), so the other four lines stay "already imported".
+- A new assertion before it: the same line appended after the unconfirmed date gives "1 to review · 4 already imported", the "date could be read two ways" reason and a disabled Import selected.
+- No application code, date rule or the contextual whole-note design was changed.
+
+### Tested, at which level
+- `make frontend` (vitest and build) and `make policy` passed here. The e2e folder is outside `tsc -b`, so the spec was not type-checked.
+
+### Not run
+- The browser suite, so the fix is not shown to pass. The recorded log shows only the first import case failing; cases 2 and 3 passed, and steps after line 160 of case 1 (duplicate resolution, history, refusal of a non-Word file) have never been observed and may fail.
+- PostgreSQL tests.
+- The backend half of `make check` failed in this environment: 51 failed, 652 errors, among them `tests/test_recovery_staging.py`, whose fixture's recovery-set generation exits 1. This slice changes no backend file, and I did not compare against the base commit, so I cannot say whether the failures exist there too.
+
+### Open
+- A1/A5 must re-run the import browser tests on the resulting head.
+
+## Reconcile with main after #168 (tasks 5.22–5.25, task t_52aa87d8)
+
+Starting head `1ae6388`; main `ba3f598` (PR #168) merged into the import branch. The spec, plan and tasks sections for this step were written in this task (the code adaptation came first because the merge forced it; the new tests were written after the adaptation and passed on first run, so they are not shown to fail without it).
+
+### Implemented
+- Eleven conflicts resolved keeping both sides: `care_journal.py` (`find_candidate(..., values, *, any_actor)`, `load_pair(voided)`, `apply_items` computes `today`, `replay()` audits `care.confirm_replayed`, history carries void fields and provenance), `care_routes.py`, `care_types.py`, `mvp_leakage_inventory.py` (void and both import routes), `CarePanel.tsx`, `care-api.ts` (`Revision` has `voided`, `void_reason`, `imported_paragraph`), `care-api.test.ts`, `scripts/care-browser-fixtures.py` (audit markers of both), spec.md, tasks.md, this file.
+- `care_note.in_future` uses main's `future_problem(kind, resolved, now, today)`; `care_import.preview` passes line values to `find_candidate`.
+- History in the panel shows both the void text and "imported from note, line N" (main's version of the block had dropped the latter; the browser spec expects it).
+- New backend tests: a voided imported line stays already imported; a voided typed entry is no duplicate candidate; the importing parent's own recent medicine is a candidate by name.
+- No migration, grant, proxy, dependency, real note or activation change; nothing imported from the trial draft.
+
+### Tested, at which level
+- SQLite route tests: `-k care` 586 passed before the new tests; `tests/test_care_import.py` 39 passed after them. `ruff check` and `ruff format --check` pass.
+- Frontend: `npm test` (57 files, 1528 tests) and `npm run build` (includes `tsc -b`) pass. `make policy` passes.
+- Full backend (`pytest -m 'not integration'`): 51 failed, 4378 passed, 652 errors. All failures are in `test_recovery_set_*`, `test_recovery_staging.py` (fixture exits 1) and one in `test_calendar_fetch.py`; none in care, import, journal or leakage tests. I did not run them on the base commit, so that they are environmental is an assumption. Because `make check` stops at the backend step, the frontend and policy steps were run separately; a clean `make check` was not obtained.
+
+### Not run
+- PostgreSQL tests (`test_care_import_postgres.py` only collects here: 9 tests) and the browser specs `care-journal.spec.ts` and `care-import.spec.ts`. I only read the browser specs against main's flows: dates and times of the typed tests do not fall in the import test's duplicate windows, and the fixture's one-void check is not affected. That is reading, not a run. `scripts/test-containers.sh` still runs `care-import.spec.ts` after `care-journal.spec.ts`.
+
+### Focused exact-head validation needed (for A4/A5)
+1. On the final head: `test_care_import_postgres.py` and `test_care_journal_postgres.py` on fresh databases, including the 0056 ↔ 0057 round trip (main's void rules sit in 0057).
+2. The care browser phase in `scripts/test-containers.sh`: both `care-journal.spec.ts` and `care-import.spec.ts`, phone viewport.
+3. The recovery and calendar failures above, on base and on this head, to settle whether they are environmental.
+
+### Open
+- Q9–Q16 as before; new Q17 (voided imported line) and Q18 ("accepted/rejected preview receipts" has no counterpart in the code; no receipt type was added).
+- Migration 0057 (including void) and grants await owner approval; records are updated in the A6 step.
+
 ## Correction of 28 December 2026: migration 0057 approval
 
 The statements above that migration 0057 and its grants "still await owner approval" were true when written and are left as they are. They are superseded: the owner approved migration `0057_care_journal` on 25 December 2026 ("Yes, I approve migration 0057") for the head reviewed at `d729bb4`, for merging into main with PR #168. The text on main (`e5e3113`) is identical to `d729bb4`. The approval does not cover switching the journal on for the family, real family data, migration `r122` of PR #169 or any later change to 0057. See [DECISIONS.md](../../DECISIONS.md#spec-121-migration-0057-approved-for-merge--25-december-2026).

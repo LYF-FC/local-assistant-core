@@ -12,7 +12,7 @@ from app.recovery_staging_binding import inspect_restored_binding
 
 pytestmark = pytest.mark.integration
 INSTALLATION = "11111111-1111-4111-8111-111111111111"
-HEAD = "0058_oidc_pairing"
+HEAD = "0064_care_medicine_plans"
 
 
 @pytest.fixture

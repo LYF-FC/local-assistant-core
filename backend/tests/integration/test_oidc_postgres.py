@@ -44,7 +44,7 @@ from app.models import (
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0058_oidc_pairing"
+HEAD = "0064_care_medicine_plans"  # the migration head; the change here is 0058
 PREVIOUS = "0057_care_journal"
 SUBJECT_A = "synthetic-subject-parent-a"
 SUBJECT_B = "synthetic-subject-parent-b"
@@ -1018,8 +1018,10 @@ def test_one_subject_pending_for_two_accounts_can_be_linked_only_once(ws, parent
             return error.reason
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        outcome = sorted(pool.map(confirm, ids))
-    assert outcome[0] == "linked" and outcome[1] in {"subject_already_linked", "link_conflict"}
+        outcome = list(pool.map(confirm, ids))
+    # Exactly one wins. Not compared by sorted position: "link_conflict" sorts before "linked".
+    assert outcome.count("linked") == 1
+    assert set(outcome) - {"linked"} <= {"subject_already_linked", "link_conflict"}
     assert (
         scalar(
             ws.db.owner_engine,

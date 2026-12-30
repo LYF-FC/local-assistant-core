@@ -579,3 +579,11 @@ The owner approved synthetic engineering and validation of the typed journal wit
 The owner approved migration `0057_care_journal` in their own words, "Yes, I approve migration 0057", for the head reviewed at `d729bb4`, for merging into main with PR #168. The migration text on main (`e5e3113`, after the merge) is identical to `d729bb4`: `git diff d729bb4 e5e3113` on `backend/alembic/versions/0057_care_journal.py` is empty. The approval therefore covers the merged text, which includes the journal grants described in [Spec 121](specs/121-childcare-journal-foundation/spec.md).
 
 Not covered: switching the journal on for the family, real family data, migration `r122` of PR #169, and any later change to migration 0057 or its grants, each of which needs its own decision. This entry does not apply the migration anywhere and accepts no gate. It supplements the entry of 22 December 2026 above, which is not rewritten.
+
+## Medicine duplicate question for both parents — 28 December 2026
+
+The owner decided: "It should ask same dose or a new one over 4 hours for both parents." The 4-hour comparison of 24 December 2026 (C9), until now for the same parent only, applies to both parents for the same medicine. It is only a question: it does not block, merge by itself, schedule doses or advise. Implemented by [Spec 130](specs/130-medicine-both-parents/spec.md). This is not a merge approval and activates nothing on the family installation.
+
+## Childcare food follow-ups and medicine reminders — 29 December 2026
+
+The owner approved two childcare designs with their tables and runtime rights (`SELECT`, `INSERT`): one table for food decisions ([Spec 134](specs/134-childcare-food-history/spec.md), slice B) and two tables for medicine plans and cleared reminders ([Spec 140](specs/140-childcare-medicine-reminders/spec.md)). Planned vaccines are listed two weeks before their date. This approves building them. It is not a merge approval, a family activation or an acceptance.

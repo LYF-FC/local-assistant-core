@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseProposals, parseTimeline, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
+import { CareError, MAX_NOTE_BYTES, MAX_REQUEST_CHARS, confirmEntries, confirmImport, correctable, correctEntry, decideFood, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, importMessage, listJournals, loadFoods, loadTimeline, localTime, occurrenceFields, occurrenceLabel, parseEntry, parseFoods, parseImportDone, parseImportPreview, parseProposals, parseTimeline, previewImport, readNote, shiftDay, submissionKey, voidEntry, zonedInstant } from "./care-api";
 
 const J = "11111111-1111-4111-8111-111111111111";
 const E = "22222222-2222-4222-8222-222222222222";
@@ -126,6 +126,76 @@ it("makes unpredictable 32-character submission keys", () => {
   expect([...keys].every(k => /^[a-f0-9]{32}$/.test(k))).toBe(true);
 });
 
+const REF = "a".repeat(64);
+const item = { ref: REF, paragraph: 2, text: "08:30 bottle 120 ml", state: "new", review: null, blocked: false, requires: [], type: "feeding", values: { kind: "bottle", amount_ml: "120" }, date: "2026-03-14", readings: null, time: "08:30", possible_duplicate: null };
+const preview = { journal_id: J, original_kept: false, counts: { new: 1, already_imported: 2, possible_duplicate: 0, review: 0, not_in_file: 1 }, items: [item] };
+it("previews a note with the file as base64 in the body and validates the answer", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply(preview));
+  vi.stubGlobal("fetch", fetch);
+  const result = await previewImport(J, "UEsDBA==", "synthetic-csrf");
+  expect(result.counts.already_imported).toBe(2);
+  expect(fetch.mock.calls[0][0]).toBe("/api/v1/care/import/preview");
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J, content_base64: "UEsDBA==" });
+});
+it.each([{ original_kept: true }, { journal_id: E }, { counts: { new: -1, already_imported: 0, possible_duplicate: 0, review: 0, not_in_file: 0 } }, { items: [item, item] }, { items: [{ ...item, ref: "short" }] }, { items: [{ ...item, state: "other" }] }, { items: [{ ...item, requires: ["anything"] }] }, { items: [{ ...item, readings: { dmy: "x", mdy: "y" } }] }, { items: [{ ...item, possible_duplicate: { ...entry, journal_id: E } }] }])("rejects an invalid import preview %j", change => {
+  expect(() => parseImportPreview({ ...preview, ...change }, J)).toThrow("Invalid journal");
+});
+it("accepts review items with readings and a duplicate candidate", () => {
+  const review = { ...item, state: "review", review: "ambiguous_date", requires: ["reading"], date: null, readings: { dmy: "2026-06-05", mdy: "2026-05-06" } };
+  const duplicate = { ...item, ref: "b".repeat(64), state: "possible_duplicate", possible_duplicate: entry };
+  const parsed = parseImportPreview({ ...preview, items: [review, duplicate] }, J);
+  expect(parsed.items[0].readings).toEqual({ dmy: "2026-06-05", mdy: "2026-05-06" });
+  expect(parsed.items[1].possible_duplicate?.id).toBe(E);
+});
+it("confirms with choices and the same key, and reads saved, nothing-new and review answers", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(reply({ ...saved, imported: 1, already_imported: 2 }, 201)).mockResolvedValueOnce(reply({ imported: 0, already_imported: 3, replayed: false, entries: [] })).mockResolvedValueOnce(reply({ code: "decision_required", items: [{ index: 0, ref: REF.slice(0, 32), code: "decision_required", candidate: entry }] }, 409));
+  vi.stubGlobal("fetch", fetch);
+  const choices = [{ ref: REF, reading: "dmy" as const }];
+  expect(await confirmImport(J, "abcdefgh", "UEsDBA==", choices, "c")).toMatchObject({ kind: "saved", imported: 1, already_imported: 2 });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ journal_id: J, submission_key: "abcdefgh", content_base64: "UEsDBA==", choices });
+  expect(await confirmImport(J, "abcdefgi", "UEsDBA==", choices, "c")).toMatchObject({ kind: "saved", imported: 0, already_imported: 3, entries: [] });
+  expect(await confirmImport(J, "abcdefgj", "UEsDBA==", choices, "c")).toMatchObject({ kind: "review", code: "decision_required" });
+});
+it("treats a replayed confirmation without counts as the entries it lists", () => {
+  expect(parseImportDone(saved, J)).toMatchObject({ replayed: false, imported: 1, already_imported: 0 });
+  expect(() => parseImportDone({ ...saved, imported: 3 }, J)).toThrow("Invalid journal");
+});
+it("gives a plain message for a refused file and never echoes server text", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Synthetic private upstream", code: "unsafe_document" }, 422)));
+  const failure = await previewImport(J, "UEsDBA==", "c").catch(e => e);
+  expect(failure).toBeInstanceOf(CareError);
+  expect(importMessage(failure)).toBe("That file was refused for safety.");
+  expect(importMessage(failure)).not.toContain("Synthetic private upstream");
+  expect(importMessage(new CareError(500))).toBeNull();
+});
+it("reads a file as base64 and refuses an empty or oversize one before any request", async () => {
+  expect(await readNote(new Blob([new Uint8Array([80, 75, 3, 4])]))).toBe("UEsDBA==");
+  await expect(readNote(new Blob([]))).rejects.toBeInstanceOf(CareError);
+  await expect(readNote({ size: MAX_NOTE_BYTES + 1 } as Blob)).rejects.toBeInstanceOf(CareError);
+});
+it("accepts a note of an actual size (over 200 KiB) up to the 512 KiB bound, and no further", async () => {
+  expect(MAX_NOTE_BYTES).toBe(512 * 1024);
+  const encoded = await readNote(new Blob([new Uint8Array(210 * 1024).fill(65)]));
+  expect(encoded.length).toBe(Math.ceil((210 * 1024) / 3) * 4);
+  expect(encoded.length + 600 * 100).toBeLessThan(MAX_REQUEST_CHARS);
+  const biggest = await readNote(new Blob([new Uint8Array(MAX_NOTE_BYTES)]));
+  expect(biggest.length).toBe(Math.ceil(MAX_NOTE_BYTES / 3) * 4);
+  expect(biggest.length).toBeLessThan(MAX_REQUEST_CHARS);
+  await expect(readNote({ size: MAX_NOTE_BYTES + 1 } as Blob)).rejects.toMatchObject({ status: 422, body: { code: "too_large" } });
+  expect(MAX_REQUEST_CHARS).toBeLessThan(1024 * 1024);
+});
+it("shows the plain too-large message for a 413 from the proxy, with or without a body, on preview and confirm", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 413, json: async () => { throw new Error("Request Entity Too Large"); } }));
+  const preview413 = await previewImport(J, "UEsDBA==", "c").catch(e => e);
+  expect(preview413).toBeInstanceOf(CareError);
+  expect(preview413.status).toBe(413);
+  expect(importMessage(preview413)).toContain("too large");
+  const confirm413 = await confirmImport(J, "abcdefgh", "UEsDBA==", [{ ref: REF }], "c").catch(e => e);
+  expect(confirm413).toBeInstanceOf(CareError);
+  expect(importMessage(confirm413)).toContain("512 KB");
+  expect(importMessage(new CareError(413, { detail: "Synthetic private upstream" }))).not.toContain("Synthetic");
+  expect(importMessage(new CareError(500))).toBeNull();
+});
 it("turns an emptied field into an explicit clear, a filled missing field into a value, and leaves the rest", () => {
   const before = { kind: "bottle", amount_ml: "120" };
   expect(diffValues("feeding", before, { kind: "bottle", amount_ml: "", duration_min: "15" })).toEqual({ values: { duration_min: 15 }, clear: ["amount_ml"] });
@@ -185,4 +255,42 @@ it("edits a day and a time: a time makes it exact, a day alone makes it date onl
   expect(editedOccurrence("unknown", "2026-12-20", "", "UTC", today)).toEqual({ precision: "date_only", on: "2026-12-20" });
   expect(editedOccurrence("unknown", "", "", "UTC", today)).toEqual({ precision: "unknown" });
   expect(editedOccurrence("exact", "", "", "UTC", today)).toEqual({ precision: "exact" });
+});
+
+it("sets, keeps and clears a list typed with commas, and never drops one it did not touch (spec 134)", () => {
+  const before = { kind: "solid", foods: ["pear", "oats"] };
+  expect(diffValues("feeding", before, { kind: "solid", foods: "pear, oats" })).toEqual({ values: {}, clear: [] });
+  expect(diffValues("feeding", before, { kind: "solid", foods: " pear ,, rice," })).toEqual({ values: { foods: ["pear", "rice"] }, clear: [] });
+  expect(diffValues("feeding", before, { kind: "solid", foods: " , " })).toEqual({ values: {}, clear: ["foods"] });
+  expect(diffValues("feeding", { kind: "solid" }, { kind: "solid", foods: "" })).toEqual({ values: {}, clear: [] });
+});
+const emptyFoods = { journal_id: J, today: "2026-12-22", total: 0, asked: [], due: [], paused: [], excluded: [], longest_ago: [], offered_once: [], symptom_noted: [], undated: [], truncated: false };
+it("reads the food history and refuses another journal, impossible dates and unbounded lists", async () => {
+  const food = { name: "pear", first_on: "2026-12-01", last_on: "2026-12-20", times: 3, decision: 0 };
+  const good = { ...emptyFoods, total: 1, longest_ago: [food] };
+  const shown: Partial<typeof good> = { ...good };
+  delete shown.journal_id;
+  expect(parseFoods(good, J)).toEqual(shown);
+  for (const bad of [{ ...good, journal_id: E }, { ...good, longest_ago: Array(6).fill(food) }, { ...good, longest_ago: [{ ...food, first_on: "2026-12-21" }] }, { ...good, longest_ago: [{ ...food, times: 0 }] }, { ...good, longest_ago: [{ ...food, decision: undefined }] }, { ...good, undated: [1] }, { ...good, truncated: undefined }, { ...good, asked: undefined }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "Access denied" }, 403)));
+  await expect(loadFoods(J, "c")).rejects.toBeInstanceOf(CareError);
+});
+it("reads the food follow-ups and refuses an unknown due time, a question without its symptom and a held food without a decision", () => {
+  const food = { name: "egg", first_on: "2026-12-18", last_on: "2026-12-18", times: 1, decision: 0 };
+  const symptom = { entry_id: E, on: "2026-12-19", name: null };
+  const held = { name: "kiwi", decision: 4, since: "2026-12-20" };
+  const good = { ...emptyFoods, total: 3, asked: [{ ...food, symptom }], due: [{ ...food, due: "next_lunch" }], paused: [held], excluded: [held] };
+  const shown: Partial<typeof good> = { ...good };
+  delete shown.journal_id;
+  expect(parseFoods(good, J)).toEqual(shown);
+  for (const bad of [{ ...good, asked: [food] }, { ...good, asked: [{ ...food, symptom: { ...symptom, entry_id: "x" } }] }, { ...good, due: [{ ...food, due: "today" }] }, { ...good, paused: [{ ...held, decision: 0 }] }, { ...good, excluded: [{ ...held, since: "soon" }] }]) expect(() => parseFoods(bad, J)).toThrow("Invalid journal response");
+});
+it("sends a food decision with what the parent saw, and says when the food changed", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(reply({ decision: 1, action: "paused", replayed: false }, 201)).mockResolvedValueOnce(reply({ detail: "", code: "food_changed" }, 409)).mockResolvedValueOnce(reply({ detail: "Access denied" }, 403));
+  vi.stubGlobal("fetch", fetchMock);
+  expect(await decideFood(J, { name: "egg", decision: 0, symptom: { entry_id: E } }, "paused", "c")).toBe("saved");
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ journal_id: J, food: "egg", action: "paused", expected_decision: 0, symptom_id: E });
+  expect(await decideFood(J, { name: "egg", decision: 1 }, "resumed", "c")).toBe("changed");
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).symptom_id).toBeNull();
+  await expect(decideFood(J, { name: "egg", decision: 1 }, "resumed", "c")).rejects.toBeInstanceOf(CareError);
 });

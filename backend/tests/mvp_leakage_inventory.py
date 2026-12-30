@@ -565,12 +565,129 @@ group(
         ),
         (
             "POST",
+            "/import/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_only_active_members_with_the_parent_scope_can_import",
+            ),
+        ),
+        (
+            "POST",
+            "/import/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_revocation_denies_an_existing_session_before_and_after_a_preview",
+            ),
+        ),
+        (
+            "POST",
+            "/import/reviewed/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
+            "/import/reviewed/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
             "/export",
             credited(
                 CARE_REASON,
                 CARE_ACCESS,
                 "test_care_export.py::test_export_refuses_everyone_who_is_not_an_active_parent_member",
                 "test_care_export.py::test_a_revoked_parent_is_refused_the_export_with_a_live_session",
+            ),
+        ),
+        (
+            "POST",
+            "/vaccines",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_vaccines.py::test_everyone_else_is_refused_alike",
+            ),
+        ),
+        (
+            "POST",
+            "/foods",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_food_history.py::test_everyone_else_is_refused_alike",
+            ),
+        ),
+        (
+            "POST",
+            "/nights",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_nights_route.py::test_everyone_else_is_refused",
+            ),
+        ),
+        (
+            "POST",
+            "/reminders",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/reminders/mark",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/plans",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/plans/history",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/doses",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/foods/decide",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_food_history.py::test_nobody_else_can_decide_about_a_food",
             ),
         ),
     ],
