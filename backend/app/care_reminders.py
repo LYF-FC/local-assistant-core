@@ -92,8 +92,10 @@ def from_notes(db, journal_id, rows) -> frozenset:
 
 
 def link_times(db, journal_id, rows) -> dict:
-    """When a parent gave each dose its present reminder. Editing anything else in the entry is no new link."""
-    linked = [h.entry_id for h, r in rows if r.snapshot.get("values", {}).get("plan")]
+    """When a parent gave each dose its reminder. Editing anything else in the entry is no new link.
+
+    ``rows`` were read before. A revision saved since then is left out, so its time is never lent to the older link."""
+    linked = {h.entry_id: r.revision for h, r in rows if r.snapshot.get("values", {}).get("plan")}
     found: dict = {}
     last: dict = {}
     for rev in db.scalars(
@@ -101,6 +103,8 @@ def link_times(db, journal_id, rows) -> dict:
         .where(CareEntryRevision.journal_id == journal_id, CareEntryRevision.entry_id.in_(linked))
         .order_by(CareEntryRevision.entry_id, CareEntryRevision.revision)
     ):
+        if rev.revision > linked[rev.entry_id]:
+            continue
         values = rev.snapshot.get("values", {})
         link = (values.get("plan"), values.get("slot"))
         if last.get(rev.entry_id) != link:

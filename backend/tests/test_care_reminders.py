@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import timedelta
 
 from sqlalchemy import select
 from test_care_journal import (  # noqa: F401
@@ -14,6 +15,7 @@ from test_care_journal import (  # noqa: F401
     world,
 )
 
+from app import care_reminders, identity
 from app.models import (
     AuditEvent,
     CareEntry,
@@ -314,6 +316,33 @@ def test_a_later_change_of_product_does_not_turn_an_earlier_dose_into_an_answer(
     answer = {"journal_id": world.ids["main"], "expected_revision": 1, "values": link}
     assert a.post(f"/entries/{asked['entry_id']}/correct", answer).status_code == 200
     assert states(a, world)[evening] == "given"
+
+
+def test_a_link_changed_while_the_list_is_read_lends_no_newer_time(world):  # noqa: F811
+    """The list reads the entries first and their history after. A change saved in between belongs to the next read."""
+    a = world.actor("parent-a")
+    plan_id = write(a, world, SYRUP).json()["plan_id"]
+    a, _ = later(world, hours=1, minutes=5)
+    link = {"plan": plan_id, "slot": "2026-12-22 17:00"}
+    entry = confirm(a, world, [given(**link)]).json()["entries"][0]
+    journal = uuid.UUID(world.ids["main"])
+    with world.store() as db:
+        now = identity.now_utc()
+        rows = list(care_reminders.recent_doses(db, journal, now, now.date()).values())
+        db.expunge_all()
+    ((_, read),) = rows
+    for revision, slot in ((1, "extra"), (2, link["slot"])):
+        world.clock.advance(minutes=1)
+        body = {"journal_id": world.ids["main"], "expected_revision": revision}
+        change = {**body, "values": {**link, "slot": slot}}
+        assert a.post(f"/entries/{entry['id']}/correct", change).status_code == 200
+        with world.store() as db:
+            (dose,) = care_reminders.as_doses(db, journal, rows)
+        assert (dose.slot, dose.linked_at) == (link["slot"], identity.aware(read.revised_at))
+    with world.store() as db:
+        fresh = list(care_reminders.recent_doses(db, journal, now, now.date()).values())
+        (dose,) = care_reminders.as_doses(db, journal, fresh)
+    assert dose.linked_at == identity.aware(read.revised_at) + timedelta(minutes=2)
 
 
 def test_an_imported_dose_answers_no_reminder_but_still_delays_the_next_time(world):  # noqa: F811
