@@ -166,6 +166,8 @@ Gate 11 merged engineering contribution, 20 November 2026: the authorized [Spec 
 
 **Spec 138 branch engineering:** A vaccine record in the childcare journal: name, date, doctor, address, phone and lot of each vaccine given, and the next ones with the dates the parents write down. Butler proposes no vaccine or date and reminds of none. It uses the existing journal tables: no migration, grant or role change. Synthetic evidence only. [Specification](specs/138-childcare-vaccine-record/spec.md).
 
+**Spec 136 branch engineering:** "Import a note" in the childcare journal reads a Word note line by line, or a note a parent already reviewed as typed entries. A preview comes first, saving twice writes nothing more, and the file is not kept. No migration, grant or role change. Synthetic evidence only; no real note was imported. [Specification](specs/136-note-import-code-handoff/spec.md).
+
 **Spec 139 branch engineering:** Each day of the childcare journal can carry one emoji beside its date, chosen by the parents and never by Butler. It is one dated journal entry with its history: no migration, grant or role change. Synthetic evidence only. [Specification](specs/139-childcare-day-emoji/spec.md).
 
 **Spec 141 branch engineering:** Night sleep in the childcare journal: a parent tells Butler when the child fell asleep for the night, was awake, and was up for the day. The journal shows last night with its overnight span and midpoint, lists entries that do not fit together, and shows typical values after enough nights. No button, score, target or bedtime advice, and no migration, grant or model. Synthetic evidence only. It builds on spec 137's reader. [Specification](specs/141-childcare-night-sleep/spec.md).

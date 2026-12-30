@@ -443,3 +443,51 @@ def test_a_newer_weight_is_pointed_out_and_nothing_is_recalculated():
     later = [(date(2026, 12, 5), "8200"), (date(2026, 12, 9), "8300")]
     assert m.newer_weight(body, checked, later) == {"weight_g": "8300", "on": date(2026, 12, 9)}
     assert m.newer_weight(content(instruction=SIX_HOURS), checked, later) is None
+
+
+D = date.fromisoformat
+
+
+@pytest.mark.parametrize(
+    "history, plan",
+    [
+        ([("2026-12-21", "2026-12-22")], False),  # behind when it was imported
+        ([("2026-12-22", "2026-12-22")], True),  # the same day
+        ([("2026-12-21", "2026-12-22"), ("2026-12-21", "2026-12-23")], False),  # a note edited
+        # Moved to a day after the import, but already past when it was moved.
+        ([("2026-12-21", "2026-12-22"), ("2026-12-24", "2026-12-28")], False),
+        ([("2026-12-21", "2026-12-22"), ("2027-01-05", "2026-12-28")], True),
+        # Once a plan, a later note does not change it, whenever it is written.
+        (
+            [
+                ("2026-12-21", "2026-12-22"),
+                ("2027-01-05", "2026-12-28"),
+                ("2027-01-05", "2027-01-09"),
+            ],
+            True,
+        ),
+        ([("2026-12-30", "2026-12-22"), ("2026-12-30", "2027-01-09")], True),
+        ([(None, "2026-12-22")], False),
+        ([(None, "2026-12-22"), ("2027-01-05", "2026-12-28")], True),
+    ],
+)
+def test_an_imported_plan_is_history_until_a_new_date_makes_it_a_plan(history, plan):
+    days = [(True, planned and D(planned), D(saved)) for planned, saved in history]
+    assert m.still_a_plan(days) is plan
+
+
+def test_taking_given_back_is_no_new_date_but_a_new_date_is():
+    past = (True, D("2026-12-21"), D("2026-12-22"))
+    given = (False, D("2026-12-28"), D("2026-12-28"))
+    assert not m.still_a_plan([past, given])
+    assert not m.still_a_plan([past, given, (True, D("2026-12-28"), D("2026-12-28"))])
+    assert m.still_a_plan([past, given, (True, D("2027-01-05"), D("2026-12-28"))])
+    # A real plan that was marked given by mistake is a plan again, like a typed one.
+    ahead = (True, D("2026-12-30"), D("2026-12-22"))
+    assert m.still_a_plan([ahead, given, (True, D("2026-12-28"), D("2026-12-29"))])
+
+
+def test_a_vaccine_is_listed_from_exactly_fourteen_days_before():
+    assert not m.vaccine_due(D("2027-01-06"), D("2026-12-22"))  # 15 days
+    assert m.vaccine_due(D("2027-01-05"), D("2026-12-22"))  # 14 days
+    assert m.vaccine_due(D("2026-12-01"), D("2026-12-22"))  # not given yet

@@ -31,7 +31,7 @@ export type ReviewItem = { index: number; ref: string | null; code: ReviewCode; 
 export type ReviewCode = "decision_required" | "stale_decision" | "conflicts_require_review";
 export type Saved = { kind: "saved"; replayed: boolean; entries: Entry[]; receipt: { submission_key: string; confirmed_at: string; entry_ids: string[] } };
 export type Review = { kind: "review"; code: ReviewCode; items: ReviewItem[] };
-export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null };
+export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -176,7 +176,9 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
   if (!object(v) || v.entry_id !== entry || !Array.isArray(v.revisions) || v.revisions.length < 1 || v.revisions.length > 200) invalid();
   return v.revisions.map((r, i) => {
     if (!object(r) || r.revision !== i + 1 || !text(r.source, 24) || !when(r.revised_at) || !(r.note === null || text(r.note, 500))) invalid();
-    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null };
+    const proof = r.provenance === null || r.provenance === undefined ? null : r.provenance;
+    if (proof !== null && (!object(proof) || proof.kind !== "note_import" || !(proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))) invalid();
+    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
   });
 }
 
@@ -340,4 +342,68 @@ export function submissionKey(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --- note import (Spec 121): a synthetic .docx chosen by the parent, previewed, then confirmed ----------------
+// One bound, three places: the server reads at most 512 KiB (care_docx.MAX_FILE_BYTES), the reverse proxy gives
+// only the two import routes a 1 MiB request body (infra/core/Caddyfile; every other route keeps 64 KB), and the
+// file travels as base64 (about 683 KiB) in the preview and again, with the choices, in the confirmation.
+export const MAX_NOTE_BYTES = 512 * 1024;
+export const MAX_REQUEST_CHARS = 1_000_000;
+export type ImportState = "new" | "already_imported" | "possible_duplicate" | "review";
+export type ImportRequirement = "reading" | "as_observation" | "allow_repeat";
+export type ImportItem = { ref: string; paragraph: number; text: string; state: ImportState; review: string | null; blocked: boolean; requires: ImportRequirement[]; type: EntryType | null; values: Values; date: string | null; readings: { dmy: string; mdy: string } | null; time: string | null; possible_duplicate: Entry | null };
+export type ImportCounts = { new: number; already_imported: number; possible_duplicate: number; review: number; not_in_file: number };
+export type ImportPreview = { counts: ImportCounts; items: ImportItem[] };
+export type ImportChoice = { ref: string; reading?: "dmy" | "mdy"; as_observation?: boolean; allow_repeat?: boolean; duplicate_decision?: Decision };
+export type ImportDone = { kind: "saved"; replayed: boolean; imported: number; already_imported: number; entries: Entry[] };
+const importStates: ImportState[] = ["new", "already_imported", "possible_duplicate", "review"];
+const requirements: ImportRequirement[] = ["reading", "as_observation", "allow_repeat"];
+const importMessages: Record<string, string> = { not_docx: "That is not a readable Word (.docx) file.", too_large: "That file is too large for this installation (512 KB at most). Remove images or split the note.", unsafe_document: "That file was refused for safety.", no_text: "That file has no lines to import.", too_many_lines: "That note has too many lines for one import.", invalid_choice: "A chosen line cannot be imported as requested. Preview the file again." };
+
+export async function readNote(file: Blob): Promise<string> {
+  if (file.size < 1 || file.size > MAX_NOTE_BYTES) throw new CareError(422, { code: file.size < 1 ? "no_text" : "too_large" });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+export function importMessage(error: unknown): string | null {
+  if (error instanceof CareError && error.status === 413) return importMessages.too_large;
+  if (error instanceof CareError && error.status === 422 && object(error.body) && typeof error.body.code === "string") return importMessages[error.body.code] ?? null;
+  return null;
+}
+function importItem(v: unknown, journal: string): ImportItem {
+  if (!object(v) || !/^[0-9a-f]{64}$/.test(String(v.ref)) || !Number.isSafeInteger(v.paragraph) || !text(v.text, 500) || !importStates.includes(v.state as ImportState) || typeof v.blocked !== "boolean" || !Array.isArray(v.requires) || !v.requires.every(r => requirements.includes(r as ImportRequirement)) || !(v.review === null || text(v.review, 32)) || !(v.type === null || entryTypes.includes(v.type as EntryType)) || !(v.date === null || day(v.date)) || !(v.time === null || /^\d{2}:\d{2}$/.test(String(v.time)))) invalid();
+  const readings = v.readings === null ? null : object(v.readings) && day(v.readings.dmy) && day(v.readings.mdy) ? { dmy: v.readings.dmy as string, mdy: v.readings.mdy as string } : invalid();
+  const duplicate = v.possible_duplicate === null || v.possible_duplicate === undefined ? null : parseEntry(v.possible_duplicate);
+  if (duplicate && duplicate.journal_id !== journal) invalid();
+  return { ref: v.ref as string, paragraph: v.paragraph as number, text: v.text, state: v.state as ImportState, review: v.review as string | null, blocked: v.blocked, requires: v.requires as ImportRequirement[], type: v.type as EntryType | null, values: values(v.values), date: v.date as string | null, readings, time: v.time as string | null, possible_duplicate: duplicate };
+}
+export function parseImportPreview(v: unknown, journal: string): ImportPreview {
+  if (!object(v) || v.journal_id !== journal || v.original_kept !== false || !object(v.counts) || !Array.isArray(v.items) || v.items.length > 600) invalid();
+  const counts = v.counts;
+  for (const key of ["new", "already_imported", "possible_duplicate", "review", "not_in_file"]) if (!Number.isSafeInteger(counts[key]) || (counts[key] as number) < 0) invalid();
+  const items = v.items.map(i => importItem(i, journal));
+  if (new Set(items.map(i => i.ref)).size !== items.length) invalid();
+  return { counts: counts as unknown as ImportCounts, items };
+}
+export function parseImportDone(v: unknown, journal: string): ImportDone {
+  if (!object(v) || typeof v.replayed !== "boolean" || !Array.isArray(v.entries)) invalid();
+  const list = entries(v.entries, journal);
+  const imported = v.imported === undefined ? list.length : v.imported;
+  const skipped = v.already_imported === undefined ? 0 : v.already_imported;
+  if (!Number.isSafeInteger(imported) || (imported as number) < 0 || !Number.isSafeInteger(skipped) || (skipped as number) < 0 || ((imported as number) > 0 && (imported as number) !== list.length && !v.replayed)) invalid();
+  return { kind: "saved", replayed: v.replayed, imported: imported as number, already_imported: skipped as number, entries: list };
+}
+export async function previewImport(journal: string, content: string, csrf: string, signal?: AbortSignal): Promise<ImportPreview> {
+  const { status, json } = await request("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  return parseImportPreview(json, journal);
+}
+export async function confirmImport(journal: string, key: string, content: string, choices: ImportChoice[], csrf: string, signal?: AbortSignal): Promise<ImportDone | Review> {
+  const { status, json } = await request("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
+  if (status === 201 || status === 200) return parseImportDone(json, journal);
+  if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, choices.length);
+  throw new CareError(status, json);
 }

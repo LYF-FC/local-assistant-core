@@ -22,6 +22,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     ValidationError,
     model_validator,
@@ -524,6 +525,65 @@ class CorrectRequest(JournalOnly):
 class VoidRequest(JournalOnly):
     expected_revision: int = Field(strict=True, ge=1)
     reason: Medium
+
+
+MAX_BASE64 = 700_000  # base64 of the 512 KiB file cap (699,052 characters), with a little slack
+LineRef = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class ImportPreviewRequest(BaseModel):
+    """A synthetic ``.docx`` file as base64. The file name is deliberately not accepted."""
+
+    model_config = ConfigDict(extra="forbid")
+    journal_id: uuid.UUID
+    content_base64: Annotated[str, StringConstraints(min_length=4, max_length=MAX_BASE64)]
+
+
+class ImportChoice(BaseModel):
+    """The parent's decision for one line of the file. The server re-derives everything else."""
+
+    model_config = ConfigDict(extra="forbid")
+    ref: LineRef
+    reading: Literal["dmy", "mdy"] | None = None
+    as_observation: StrictBool = False
+    allow_repeat: StrictBool = False
+    duplicate_decision: Decision | None = None
+
+
+class ImportConfirmRequest(ImportPreviewRequest):
+    submission_key: SubmissionKey
+    choices: list[ImportChoice] = Field(min_length=1, max_length=600)
+
+
+REVIEWED_BATCH = 200
+
+
+class ReviewedItem(ConfirmItem):
+    """One entry of a reviewed file (spec 136, slice B): already typed, dated and checked by a parent."""
+
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,32}$")]
+    line: int | None = Field(default=None, strict=True, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def dated(self):
+        if self.occurrence.precision == "unknown" or not self.occurrence.explicit:
+            raise ValueError("A reviewed entry states its own time or date")
+        return self
+
+
+class ReviewedPreviewRequest(JournalOnly):
+    source_sha256: LineRef
+    items: list[ReviewedItem] = Field(min_length=1, max_length=REVIEWED_BATCH)
+
+    @model_validator(mode="after")
+    def distinct(self):
+        if len({item.ref for item in self.items}) != len(self.items):
+            raise ValueError("Each entry has its own reference")
+        return self
+
+
+class ReviewedConfirmRequest(ReviewedPreviewRequest):
+    submission_key: SubmissionKey
 
 
 FOOD_ACTIONS = ("paused", "resumed", "excluded", "brought_back")

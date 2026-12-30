@@ -250,6 +250,9 @@ PYLANES
   fi
   compose run --rm -T migrate python - seed < scripts/care-browser-fixtures.py
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-journal.spec.ts
+  # Note import (spec 121): a second run in the same fresh journal, after the typed test, so the two do not
+  # race for the same timeline. The .docx files are synthetic and built inside the test.
+  BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
   compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
+import CareImport from "./CareImport";
 import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
@@ -211,6 +212,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
         <button type="submit" disabled={busy || !text.trim()}>Review entries</button></div>
     </form>
+    <CareImport key={`i-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
     {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
         {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>
@@ -262,7 +264,7 @@ function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, 
   const shown = (
     <>
       <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
-      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values, true) || "no details"}</li>)}</ul></section>}
+      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values, true) || "no details"}{r.imported_paragraph !== null && ` · imported from note, line ${r.imported_paragraph}`}</li>)}</ul></section>}
     </>
   );
   if (entry.voided) return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · voided</h3>

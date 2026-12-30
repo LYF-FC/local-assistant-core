@@ -85,3 +85,51 @@ Test levels and what each can prove:
 5. Browser test in Chromium over the real stack.
 
 Residual design risks for review: Q3 (scope-revocation race), Q4 (occurrence columns on revisions), PL/pgSQL trigger text that only PostgreSQL can verify, and the re-threading of the revision onto 0056, which was done by hand and still needs the PostgreSQL round trip.
+
+## Implementation plan for the note import slice (Spec 121 task 5, first part)
+
+No migration, no table, no grant and no new dependency. Everything is application code over the five reviewed tables. The source-preservation question is a proposal only ([import-storage-proposal.md](import-storage-proposal.md)).
+
+| Unit | Responsibility |
+|---|---|
+| `app/care_docx.py` | Pure: bounded, hardened `.docx` bytes → list of paragraph strings, with closed error codes. |
+| `app/care_note.py` | Pure: paragraphs → dated lines. Date headings (clear, ambiguous, unreadable), time prefix, the local proposer for type and values, line keys, review kinds. |
+| `app/care_types.py` (addition) | Request models for preview and confirm (base64 content, choices). |
+| `app/care_journal.py` (refactor; typed capture behaviour unchanged) | Split `confirm` into a replay check and an apply step that takes optional per-item provenance and an any-actor duplicate search; `snapshot_of` accepts provenance; history shows it. |
+| `app/care_import.py` | Service: authority, parse, already-imported lookup, classification, preview, confirm (re-parse inside the lock, validate choices, build items, apply). |
+| `app/care_routes.py` | `/import/preview`, `/import/confirm`. |
+| `tests/mvp_leakage_inventory.py` | Classify the two new routes (credited to the care access test). |
+| `frontend/src/care-api.ts`, `CarePanel.tsx`, `styles.css` | Validated client for the two routes; an "Import a note" section on the journal Home with file choice, preview, per-line answers and one confirm. |
+| `frontend/e2e/care-import.spec.ts`, `scripts/test-containers.sh` | Browser test on a phone viewport with a synthetic DOCX built in the test; wired into the existing care phase so hosted CI runs it. |
+| `tests/integration/test_care_import_postgres.py` | PostgreSQL cases in fresh `ws` databases (receipts and revisions can never be deleted). |
+
+Order: these documents; pure modules and unit tests; refactor and service with SQLite route tests; routes and inventory; frontend client, panel and tests; browser spec and CI wiring; PostgreSQL tests written; `make check`; convergence.
+
+Design decisions:
+
+- **Stateless preview, authoritative confirm.** Nothing from the preview is stored or trusted. Confirm re-parses the file in the transaction after the journal lock and builds the confirmation items itself; the client chooses lines and answers questions only.
+- **Reuse, not a second write path.** Imported entries go through the same apply step as typed confirmation: same locking, receipt, duplicate decision, conflict review, audit and revision rules.
+- **Already-imported lookup** reads the revision snapshots of the journal for the provenance line key (works on SQLite and PostgreSQL). It is a scan; acceptable for a two-parent journal, noted as a residual risk.
+- **XML safety.** Reject any `<!DOCTYPE` or `<!ENTITY` before parsing, read at most the cap, parse with the standard library, refuse encrypted members.
+- **Original not kept**, stated in the UI; see clarification 1.
+
+Test levels: (1) unit tests of the zip and XML bounds and hostile inputs, the date and line rules, key stability; (2) SQLite route tests through the real app and real login: access matrix, replay, overlap, reorder, edit, removal, ambiguous date, existing food history, negative visibility, no reminder rows; (3) PostgreSQL integration (written, not run here); (4) frontend unit tests, type-check, build; (5) Chromium browser test on a phone viewport (written and wired, not run here).
+
+Residual design risks: the any-actor duplicate window is noisy for dense notes (Q11); the real note's shape is unknown (Q12); the lookup scan; the revision `source` wording (clarification 2).
+
+### Fix plan: Python 3.12 start-up and the scoped upload bound
+
+1. **Start-up.** `care_note.Heading` has a field named `date`; in the class body Python 3.12 evaluates the annotation `date | None` after the default `None` is bound to the name `date`, so the type was `None | None` and the import failed. Fix: a module alias `Day = date` used only in the `Heading` annotations. Nothing else changes. Verified by importing `app.main` and reading the OpenAPI paths under CPython 3.12.16.
+2. **One bound in three places.** File 512 KiB: `care_docx.MAX_FILE_BYTES`; schema `care_types.MAX_BASE64` 700,000; proxy 1 MiB for exactly the two import routes (a new `@care_note_import` handle before the general one in `infra/core/Caddyfile`; the 64KB general handle and the 8MiB and 192KB document handles are unchanged); client `MAX_NOTE_BYTES` 512 KiB and `MAX_REQUEST_CHARS` 1,000,000. The 8 MiB expansion cap, member, paragraph, DOCTYPE and entity guards are unchanged.
+3. **413.** The proxy answers 413 with no JSON body; the client maps it to the same plain too-large message as the server's `too_large`, never echoing a body.
+4. **Tests.** A fixture that is an actual deflate-compressed archive over 200 KiB (a seeded pseudo-random image part); route tests through the real app and login for preview, confirm, repeat, just over the cap and far over it, and for unauthenticated, foreign-origin and non-member callers with the large body; a test that reads the Caddyfile and the client source and checks the three bounds against each other; frontend unit tests for the bounds and 413; the browser test gains the over-200 KiB flow through the real proxy and 413 on both routes and on another route.
+
+Not changed: archive schema, grants, migration, any real file, any deployment.
+
+### Fix plan 3: the import preview as a named region
+
+Change the preview wrapper in `frontend/src/CareImport.tsx` from `div aria-label` to `section aria-label="Import preview"`; no stylesheet rule targets that wrapper by element. Add `frontend/src/care-import-regions.test.ts`, a static check that the component uses the section and that the browser spec still selects the region by its exact name. `frontend/e2e/care-import.spec.ts` stays as it is. The recorded browser suite is re-run in the isolated harness by A1/A5; this worktree cannot start it.
+
+### Reconcile plan: main `ba3f598` into the importer (task t_52aa87d8)
+
+Merge main, keep both sides, and change the importer only where main's journal API moved: `apply_items` takes the `today` of the journal zone, `find_candidate` takes the values and keeps one extra keyword `any_actor` for the import, `load_pair` and `pairs` take `voided`, `replay()` records the replay audit, the history view carries both the void fields and the import provenance, `care_note.in_future` calls the new `future_problem` signature. Tests first for what changed meaning: a voided imported line stays already imported, a voided typed entry is no duplicate candidate, the importing parent's own recent medicine is a candidate by name. The browser fixture keeps main's audit markers and the import's. No migration, grant, proxy or dependency change; nothing is imported from the trial draft; the focused exact-head validation list is in convergence.md.

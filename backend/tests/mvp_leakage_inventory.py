@@ -565,6 +565,42 @@ group(
         ),
         (
             "POST",
+            "/import/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_only_active_members_with_the_parent_scope_can_import",
+            ),
+        ),
+        (
+            "POST",
+            "/import/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_import.py::test_revocation_denies_an_existing_session_before_and_after_a_preview",
+            ),
+        ),
+        (
+            "POST",
+            "/import/reviewed/preview",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
+            "/import/reviewed/confirm",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reviewed.py::test_only_current_parent_members_can_check_or_save_a_reviewed_file",
+            ),
+        ),
+        (
+            "POST",
             "/export",
             credited(
                 CARE_REASON,

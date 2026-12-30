@@ -20,6 +20,7 @@ dependencies = [
   "python-dateutil>=2.9.0.post0,<5",
   "authlib>=1.6,<2",
   "joserfc>=1.8,<2",
+  "defusedxml>=0.7.1,<1",
 ]
 
 [project.optional-dependencies]

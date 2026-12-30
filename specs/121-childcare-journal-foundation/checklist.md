@@ -38,3 +38,14 @@ Run direct negative grant probes with the actual restricted runtime login.
   example scripts and endpoint sketches as planning material. Bind real
   tests to the delivered contract and keep success evidence pending until
   they execute on the candidate.
+
+## Note import execution contract (synthetic DOCX only)
+
+- A preview writes no journal row and no capture text anywhere; its audit row holds counts only.
+- Importing the same synthetic note twice writes nothing the second time. An updated full snapshot (appended line, reordered lines, an edited line, a removed line) writes only what is new, asks about an edited line that sits next to its old entry, and never deletes or rewrites saved entries.
+- An ambiguous day/month date stays in review until the parent chooses a reading; an unreadable or missing date and an unrecognised line are never imported without an explicit choice.
+- A historical feeding keeps its typed foods; a saved food entry is never overwritten without conflict review; a historical medicine line creates no reminder, task or administration timing (row counts unchanged).
+- Household, technical-admin, other-journal, scope-without-membership and revoked identities get the same 403 on both import routes, with and without a valid file, and learn nothing from a hostile or empty file.
+- Hostile input (not a zip, zip bomb, DOCTYPE or entity, encrypted member, missing document part, empty text, oversize) is refused with a closed code and writes nothing.
+- In disposable PostgreSQL with the real restricted login: confirmation under revocation-first ordering, simultaneous imports of the same file, a changed payload under a used key, and downgrade with imported rows present behave as in the typed slice. Not run by the author.
+- Phone-viewport browser run with video and trace: choose a synthetic file, preview, answer one date question, confirm, see the entries on the timeline, import again and see "already imported". Not run by the author.

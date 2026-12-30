@@ -5,7 +5,7 @@ every read. A dose is an ordinary journal entry, so giving one goes through the 
 The audit holds ids, numbers and actions, never the name of a medicine.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
@@ -91,6 +91,32 @@ def from_notes(db, journal_id, rows) -> frozenset:
     )
 
 
+def local_day(rev, zone) -> date | None:
+    if rev.occurred_at:
+        return identity.aware(rev.occurred_at).astimezone(zone).date()
+    return rev.occurred_on
+
+
+def past_imports(db, journal_id, rows, zone) -> set:
+    """The imported planned vaccines that are history: see ``rules.still_a_plan``.
+
+    ``rows`` were read before, so a revision saved since then is left out.
+    """
+    imported = from_notes(db, journal_id, rows)
+    read = {head.entry_id: rev.revision for head, rev in rows if head.entry_id in imported}
+    history: dict = {i: [] for i in read}
+    for rev in db.scalars(
+        select(CareEntryRevision)
+        .where(CareEntryRevision.journal_id == journal_id, CareEntryRevision.entry_id.in_(read))
+        .order_by(CareEntryRevision.entry_id, CareEntryRevision.revision)
+    ):
+        if rev.revision <= read[rev.entry_id]:
+            saved_on = identity.aware(rev.revised_at).astimezone(zone).date()
+            planned = rev.snapshot.get("values", {}).get("status") == "planned"
+            history[rev.entry_id].append((planned, local_day(rev, zone), saved_on))
+    return {i for i, days in history.items() if not rules.still_a_plan(days)}
+
+
 def link_times(db, journal_id, rows) -> dict:
     """When a parent gave each dose its reminder. Editing anything else in the entry is no new link.
 
@@ -140,6 +166,8 @@ def recent_doses(db, journal_id, now, today):
 
 
 def planned_vaccines(db, journal_id, zone, today):
+    """Planned vaccines from two weeks before. An imported one counts too, by the owner's decision of 30 December
+    2026, unless it is history (spec 136, B9)."""
     status = CareEntryRevision.snapshot[("values", "status")].as_string()
     rows = db.execute(
         care.pairs(journal_id).where(
@@ -149,12 +177,11 @@ def planned_vaccines(db, journal_id, zone, today):
         )
     ).all()
     found = []
+    history = past_imports(db, journal_id, rows, zone)
     for head, rev in rows:
-        day = (
-            identity.aware(rev.occurred_at).astimezone(zone).date()
-            if rev.occurred_at
-            else rev.occurred_on
-        )
+        day = local_day(rev, zone)
+        if head.entry_id in history:
+            continue
         if rules.vaccine_due(day, today):
             found.append((head, rev, day))
     return sorted(found, key=lambda v: (v[2], str(v[0].entry_id)))

@@ -439,6 +439,7 @@ def test_proxy_bounds_only_the_dedicated_route():
     blocks = re.findall(r"handle (@\w+|)\s*\{\s*request_body \{\s*max_size (\w+)", text)
     assert blocks == [
         ("@document_binary_upload", "8MiB"),
+        ("@care_note_import", "1MiB"),
         ("@document_upload", "192KB"),
         ("", "64KB"),
     ]
