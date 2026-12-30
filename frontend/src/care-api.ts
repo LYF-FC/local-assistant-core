@@ -260,7 +260,7 @@ const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind
 export const correctable: Record<EntryType, Field[]> = {
   feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }, { name: "meal", label: "meal", kind: "choice", options: ["breakfast", "lunch", "snack", "dinner"] }],
   diaper: [kinds(["wet", "dirty", "both", "dry"])],
-  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
+  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "part", label: "night, nap or waking", kind: "choice", options: ["night", "nap", "waking"] }],
   hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],
   medicine: [kinds(["vitamin", "medicine"]), { name: "name", label: "name", kind: "text" }, { name: "amount", label: "amount", kind: "number" }, { name: "unit", label: "unit", kind: "choice", options: ["ml", "mg", "g", "drops", "tablets", "sachets"] }],
   observation: [{ name: "text", label: "text", kind: "text", required: true }],

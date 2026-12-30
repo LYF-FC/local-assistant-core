@@ -33,6 +33,7 @@ def one(text):
 )
 def test_a_nap_from_one_time_to_another_starts_then_and_lasts_that_long(text, minutes):
     p = one(text)
+    assert p["values"].pop("part", "nap") == "nap"
     assert (p["type"], p["status"], p["values"]) == ("sleep", "clear", {"duration_min": minutes})
     assert p["occurrence"] == {"precision": "exact", "at": "2026-12-22T12:00:00Z"}
     assert p["source_text"] == text
@@ -55,7 +56,7 @@ def test_a_night_belongs_to_the_day_before_and_a_sleep_that_has_not_ended_is_ask
 
 def test_a_length_at_a_time_is_not_a_start_and_an_end():
     p = one("sieste de 1h30 à 14h")
-    assert p["values"] == {"duration_min": 90} and p["status"] == "clear"
+    assert p["values"] == {"duration_min": 90, "part": "nap"} and p["status"] == "clear"
     assert p["occurrence"]["at"] == "2026-12-22T13:00:00Z"
     # "1h à 2h20" can be both, so it is never saved without a look.
     assert "read as the length" in one("sieste de 1h à 2h20")["question"]["prompt"]
@@ -64,15 +65,11 @@ def test_a_length_at_a_time_is_not_a_start_and_an_end():
 @pytest.mark.parametrize(
     "text",
     [
-        "sieste 13h",
         "slept until 14h",
-        "dodo 02h30",
-        "nap 14h30",
         "slept since 11h",
         "slept from 2h to 4h",
         "slept 40 min from 13h to 14h20",
         "sieste 13h20 - 13h45 + 13h55 - 14h50",
-        "slept from 1 to 2:20 PM",
     ],
 )
 def test_a_time_of_day_never_becomes_a_length_and_what_is_unclear_is_asked(text):
@@ -80,11 +77,22 @@ def test_a_time_of_day_never_becomes_a_length_and_what_is_unclear_is_asked(text)
     assert p["status"] == "needs_decision" and "duration_min" not in p["values"]
 
 
-def test_a_second_time_in_a_sentence_is_not_a_length():
-    p = one("s'est réveillé à 2h et rendormi à 2h40")
-    assert p["status"] == "needs_decision" and "duration_min" not in p["values"]
-    both = run("woke at 2h, asleep again at 2h40")
-    assert all("duration_min" not in p["values"] for p in both)
+@pytest.mark.parametrize(
+    "text, at", [("sieste 13h", "12:00"), ("dodo 02h30", "01:30"), ("nap 14h30", "13:30")]
+)
+def test_an_hour_that_can_be_no_length_is_the_time_also_without_at(text, at):
+    p = one(text)
+    assert p["status"] == "clear" and "duration_min" not in p["values"]
+    assert p["occurrence"]["at"] == f"2026-12-22T{at}:00Z"
+
+
+@pytest.mark.parametrize(
+    "text", ["s'est réveillé à 2h et rendormi à 2h40", "woke at 2h, asleep again at 2h40"]
+)
+def test_awake_and_asleep_again_is_the_time_awake_and_no_sleep(text):
+    p = one(text)
+    assert p["values"] == {"duration_min": 40, "part": "waking"} and p["status"] == "clear"
+    assert p["occurrence"]["at"] == "2026-12-22T01:00:00Z"
 
 
 @pytest.mark.parametrize("text, minutes", [("slept 2h30", 150), ("slept 11h", 660)])

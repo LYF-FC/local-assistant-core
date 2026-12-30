@@ -55,6 +55,11 @@ def vaccines(body: t.JournalOnly, request: Request, db: Annotated[Session, Depen
     return execute(db, request, lambda token, csrf: care.vaccines(db, token, csrf, body))
 
 
+@router.post("/nights")
+def nights(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.nights(db, token, csrf, body))
+
+
 @router.post("/reminders")
 def read_reminders(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: reminders.overview(db, token, csrf, body))

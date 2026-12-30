@@ -18,6 +18,11 @@ it("adds milk and says which bottles had no amount", () => {
   expect(row.count).toBe(4);
   expect(row.detail).toBe("bottle ×3, solid · 210.5 ml recorded, 1 bottle without an amount");
 });
+it("never adds time awake to sleep, and does not ask a length of the ends of a night (spec 141)", () => {
+  const night = [entry("sleep", { phase: "started", part: "night" }), entry("sleep", { part: "waking", duration_min: 40 }), entry("sleep", { phase: "ended", part: "night" })];
+  expect(daySummary(day({ entries: night }))[0].detail).toBe("1 waking, 40 min");
+  expect(daySummary(day({ entries: [...night, entry("sleep", { part: "nap", duration_min: 90 })] }))[0].detail).toBe("1 h 30 min recorded · 1 waking, 40 min");
+});
 it("adds sleep lengths only where they were recorded", () => {
   expect(daySummary(day({ entries: [entry("sleep", { duration_min: 90 }), entry("sleep", { phase: "started" })] }))[0].detail).toBe("1 h 30 min recorded, 1 entry without a length");
   expect(daySummary(day({ entries: [entry("sleep", { phase: "started" })] }))[0].detail).toBe("");

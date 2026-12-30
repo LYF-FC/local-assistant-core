@@ -466,6 +466,28 @@ test("a day keeps one emoji, which either parent can change (spec 139)", async (
   expect(await fitsTheScreen(page)).toBe(true);
 });
 
+test("a night is told in sentences and shown as last night (spec 141)", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page, "browser-care-parent-a");
+  await openJournal(page);
+  const nights = journal(page).getByRole("region", { name: "Night sleep", exact: true });
+  await expect(nights).toContainText("Not logged.");
+  // Dates are written out, so the test does not depend on the hour it runs.
+  await review(page, "asleep for the night on 2026-01-10 at 20:30. up for the day on 2026-01-11 at 7:00. awake from 2:00 to 2:40 on 2026-01-11");
+  await expect(reviewing(page)).toContainText("night");
+  await expect(reviewing(page)).toContainText("waking");
+  await save(page, "Save confirmed entries (3)");
+  // That night is long past: it is neither last night nor part of the last 28 days.
+  await nights.getByRole("button", { name: "Nights and trends", exact: true }).click();
+  await expect(nights).toContainText("Last 7 days: 0 nights");
+  await expect(nights).toContainText("Typical values appear from 4 complete nights.");
+  // A start without its end is under way, not a night.
+  await review(page, "asleep for the night");
+  await save(page, "Save confirmed entries (1)");
+  await expect(nights).toContainText("Asleep since");
+  expect(await fitsTheScreen(page)).toBe(true);
+});
+
 test("both parents share a vitamin reminder: given clears it, and clearing is not a dose (spec 140)", async ({ page, browser }) => {
   test.setTimeout(180000);
   await signIn(page, "browser-care-parent-a");

@@ -19,8 +19,11 @@ function detail(type: EntryType, entries: Entry[]): string {
     return [tally(entries.map(e => String(e.values.kind ?? "kind not recorded"))), ml.sum ? `${ml.sum} ml recorded${ml.missing ? `, ${plural(ml.missing, "bottle")} without an amount` : ""}` : ""].filter(Boolean).join(" · ");
   }
   if (type === "sleep") {
-    const min = total(entries, "duration_min");
-    return min.sum ? `${hours(min.sum)} recorded${min.missing ? `, ${plural(min.missing, "entry", "entries")} without a length` : ""}` : "";
+    // Time awake is not sleep, and the two ends of a night have no length of their own (spec 141).
+    const awake = entries.filter(e => e.values.part === "waking");
+    const asleep = entries.filter(e => e.values.part !== "waking" && !(e.values.part === "night" && (e.values.phase === "started" || e.values.phase === "ended")));
+    const min = total(asleep, "duration_min"), up = total(awake, "duration_min");
+    return [min.sum ? `${hours(min.sum)} recorded${min.missing ? `, ${plural(min.missing, "entry", "entries")} without a length` : ""}` : "", awake.length ? `${plural(awake.length, "waking")}${up.sum ? `, ${hours(up.sum)}` : ""}` : ""].filter(Boolean).join(" · ");
   }
   // Names only. Doses are never added up here: the entries below show each one.
   if (type === "medicine") return tally(entries.map(e => String(e.values.name ?? "name not recorded")));
