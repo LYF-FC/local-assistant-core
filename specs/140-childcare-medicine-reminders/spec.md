@@ -50,7 +50,7 @@ and on A5's acceptance cases. Synthetic data only. Nothing is activated for the 
 ## Vaccines and history
 
 - R16. A planned vaccine with a date (spec 138) is listed from 14 days before until it is given. It can be cleared; it stays
-  planned.
+  planned. An imported one follows the same rule, unless its date had passed when it was imported (spec 136, B9).
 - R17. Doses and cleared reminders can be read by plan and by dates, up to one year at a time.
 - R18. An action on an old view is refused and nothing is saved. The same request twice is one.
 - R19. Access, refusals, lock and audit are those of the journal. The audit holds ids and actions, never a medicine.

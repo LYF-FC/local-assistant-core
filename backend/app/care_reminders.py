@@ -91,6 +91,19 @@ def from_notes(db, journal_id, rows) -> frozenset:
     )
 
 
+def imported_on(db, journal_id, rows, zone) -> dict:
+    """The day each imported entry was saved. An entry a parent typed is not in it."""
+    imported = from_notes(db, journal_id, rows)
+    found = db.execute(
+        select(CareEntryRevision.entry_id, CareEntryRevision.revised_at).where(
+            CareEntryRevision.journal_id == journal_id,
+            CareEntryRevision.entry_id.in_(imported),
+            CareEntryRevision.revision == 1,
+        )
+    )
+    return {i: identity.aware(at).astimezone(zone).date() for i, at in found}
+
+
 def link_times(db, journal_id, rows) -> dict:
     """When a parent gave each dose its reminder. Editing anything else in the entry is no new link.
 
@@ -140,6 +153,8 @@ def recent_doses(db, journal_id, now, today):
 
 
 def planned_vaccines(db, journal_id, zone, today):
+    """Planned vaccines from two weeks before. An imported one counts too, by the owner's decision of 30 December
+    2026, unless its date had already passed when it was imported: that is history (spec 136, B9)."""
     status = CareEntryRevision.snapshot[("values", "status")].as_string()
     rows = db.execute(
         care.pairs(journal_id).where(
@@ -149,12 +164,15 @@ def planned_vaccines(db, journal_id, zone, today):
         )
     ).all()
     found = []
+    saved = imported_on(db, journal_id, rows, zone)
     for head, rev in rows:
         day = (
             identity.aware(rev.occurred_at).astimezone(zone).date()
             if rev.occurred_at
             else rev.occurred_on
         )
+        if head.entry_id in saved and day < saved[head.entry_id]:
+            continue
         if rules.vaccine_due(day, today):
             found.append((head, rev, day))
     return sorted(found, key=lambda v: (v[2], str(v[0].entry_id)))

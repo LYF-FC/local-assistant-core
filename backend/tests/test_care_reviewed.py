@@ -1,5 +1,6 @@
 """Spec 136, slice B: a reviewed file into the journal, on SQLite through the real app and login (synthetic values)."""
 
+import json
 import uuid
 
 import pytest
@@ -260,3 +261,51 @@ def test_an_imported_dose_and_night_stay_history(world):  # noqa: F811
     nights = a.post("/nights", journal).json()
     assert [n["span_min"] for n in nights["nights"]] == [630]
     assert nights["trends"]["periods"][0]["nights"] == 0
+
+
+def test_an_imported_vaccine_still_to_come_is_listed_and_a_past_plan_is_history(world):  # noqa: F811
+    """The owner's decision of 30 December 2026. The clock says 22 December 2026."""
+    a, journal = world.actor("parent-a"), {"journal_id": world.ids["main"]}
+
+    def planned(ref, on):
+        return {
+            "ref": ref,
+            "line": 1,
+            "type": "vaccine",
+            "occurrence": {"precision": "date_only", "on": on},
+            "values": {"name": f"synthetic-{ref}", "status": "planned"},
+        }
+
+    def listed():
+        seen = a.post("/reminders", journal).json()["vaccines"]
+        return [(v["entry_id"], v["day"], v["status"]) for v in seen]
+
+    def correct(entry, revision, **change):
+        body = {**journal, "expected_revision": revision, **change}
+        assert a.post(f"/entries/{entry['id']}/correct", body).status_code == 200
+
+    days = {"past": "2026-12-21", "today": "2026-12-22", "soon": "2026-12-30", "far": "2027-04-01"}
+    saved = send(a, world, "confirm", [planned(ref, on) for ref, on in days.items()])
+    assert saved.status_code == 201, saved.text
+    past, now, soon, _ = saved.json()["entries"]
+    due = [(now["id"], days["today"], "due"), (soon["id"], days["soon"], "due")]
+    assert listed() == due
+    # A correction of anything but the date changes nothing.
+    correct(past, 1, note="synthetic note")
+    correct(soon, 1, note="synthetic note")
+    assert listed() == due
+    # The past plan is still in the journal.
+    day = a.post("/timeline", {**journal, "day": days["past"]}).json()
+    assert past["id"] in json.dumps(day)
+    # A date that a parent moves ahead is a plan again.
+    world.clock.advance(minutes=1)
+    correct(past, 2, occurrence={"precision": "date_only", "on": "2026-12-28"})
+    assert (past["id"], "2026-12-28", "due") in listed()
+    # Given: no longer listed.
+    correct(
+        soon,
+        2,
+        values={"status": "given"},
+        occurrence={"precision": "date_only", "on": "2026-12-22"},
+    )
+    assert soon["id"] not in {v[0] for v in listed()}
