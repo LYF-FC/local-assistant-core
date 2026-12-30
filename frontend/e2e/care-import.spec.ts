@@ -151,7 +151,8 @@ test("a parent previews, answers, imports and repeats a synthetic note on the jo
   await timeline(page).getByRole("button", { name: "Previous day", exact: true }).click();
   await expect(timeline(page).getByRole("button", { name: /08:30 Feeding · bottle · 120 ml/ })).toBeVisible();
   await expect(timeline(page).getByRole("button", { name: /12:15 Feeding · solid · carrot, chicken/ })).toBeVisible();
-  await expect(timeline(page).getByRole("button", { name: /Diaper/ })).toBeVisible();
+  // The journal tests ran before on the same journal. From noon to 23:00 UTC one of them leaves a diaper at 08:15 on this day.
+  await expect(timeline(page).getByRole("button", { name: /09:10 Diaper · wet/ })).toBeVisible();
 
   // The same file again changes nothing.
   await choose(page, NOTE(day));
