@@ -327,15 +327,17 @@ def vaccine_due(day: date, today: date) -> bool:
     return today >= day - timedelta(days=VACCINE_LEAD_DAYS)
 
 
-def still_a_plan(history: Iterable[tuple[date | None, date]]) -> bool:
-    """Whether an imported planned vaccine is a plan, from its revisions as (planned day, day it was saved).
+def still_a_plan(history: Iterable[tuple[bool, date | None, date]]) -> bool:
+    """Whether an imported planned vaccine is a plan, from its revisions as (planned, day, day it was saved).
 
     A plan that lay behind when it was imported is history. Only a revision that changes the date, to the day it is
     saved or later, makes it a plan again. A move from one past date to another does not, nor does an edited note.
+    A "given" revision never makes a plan. Its day is the one a later change is compared with, so taking "given" back
+    is no new date.
     """
     plan, before = False, None
-    for day, saved_on in history:
-        if day != before and day is not None and day >= saved_on:
+    for planned, day, saved_on in history:
+        if planned and day != before and day is not None and day >= saved_on:
             plan = True
         before = day
     return plan

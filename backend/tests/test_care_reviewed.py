@@ -325,6 +325,18 @@ def test_a_past_plan_moved_to_another_past_day_stays_history_until_it_lies_ahead
     assert vaccines_listed(a, world) == {entry["id"]: ("2027-01-02", "due")}
 
 
+def test_taking_given_back_does_not_revive_a_past_plan_but_a_new_date_does(world):  # noqa: F811
+    a = world.actor("parent-a")
+    (entry,) = send(a, world, "confirm", [planned("past", "2026-12-20")]).json()["entries"]
+    on = {"precision": "date_only", "on": "2026-12-22"}
+    corrected(a, world, entry, 1, values={"status": "given"}, occurrence=on)
+    assert vaccines_listed(a, world) == {}
+    corrected(a, world, entry, 2, values={"status": "planned"})
+    assert vaccines_listed(a, world) == {}
+    corrected(a, world, entry, 3, occurrence={"precision": "date_only", "on": "2026-12-29"})
+    assert vaccines_listed(a, world) == {entry["id"]: ("2026-12-29", "due")}
+
+
 def test_the_day_of_an_import_is_the_journals_own_day(world):  # noqa: F811
     """23:45 and 00:15 in Paris are one UTC day. A plan for 22 December is history only after midnight there."""
     world.clock.advance(hours=7, minutes=45)

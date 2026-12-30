@@ -472,8 +472,19 @@ D = date.fromisoformat
     ],
 )
 def test_an_imported_plan_is_history_until_a_new_date_makes_it_a_plan(history, plan):
-    days = [(planned and D(planned), D(saved)) for planned, saved in history]
+    days = [(True, planned and D(planned), D(saved)) for planned, saved in history]
     assert m.still_a_plan(days) is plan
+
+
+def test_taking_given_back_is_no_new_date_but_a_new_date_is():
+    past = (True, D("2026-12-21"), D("2026-12-22"))
+    given = (False, D("2026-12-28"), D("2026-12-28"))
+    assert not m.still_a_plan([past, given])
+    assert not m.still_a_plan([past, given, (True, D("2026-12-28"), D("2026-12-28"))])
+    assert m.still_a_plan([past, given, (True, D("2027-01-05"), D("2026-12-28"))])
+    # A real plan that was marked given by mistake is a plan again, like a typed one.
+    ahead = (True, D("2026-12-30"), D("2026-12-22"))
+    assert m.still_a_plan([ahead, given, (True, D("2026-12-28"), D("2026-12-29"))])
 
 
 def test_a_vaccine_is_listed_from_exactly_fourteen_days_before():

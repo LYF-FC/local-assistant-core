@@ -112,7 +112,8 @@ def past_imports(db, journal_id, rows, zone) -> set:
     ):
         if rev.revision <= read[rev.entry_id]:
             saved_on = identity.aware(rev.revised_at).astimezone(zone).date()
-            history[rev.entry_id].append((local_day(rev, zone), saved_on))
+            planned = rev.snapshot.get("values", {}).get("status") == "planned"
+            history[rev.entry_id].append((planned, local_day(rev, zone), saved_on))
     return {i for i, days in history.items() if not rules.still_a_plan(days)}
 
 
