@@ -117,6 +117,10 @@ run_bg() {
       BACKUP_FILE_PATHS="$T/src/note.txt" BACKUP_APP_REPO="$ROOT" bash "$SCRIPT" >/dev/null 2>&1 ) &
   RUNPID=$!
 }
+# Backup folders (real directories) in $OUT, one per line, sorted: used to find the folder a run just created.
+copies() { find "$OUT" -maxdepth 1 -type d -name 'butler-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z' | sort; }
+# The one folder created since the list in $1 was taken (empty unless exactly one is new).
+new_copy() { local n; n=$(comm -13 <(printf '%s\n' "$1") <(copies)); if [[ $(printf '%s' "$n" | grep -c .) = 1 ]]; then printf '%s' "$n"; fi; }
 nfinals() { local n; n=$(find "$OUT" -maxdepth 1 -name 'butler-backup-*' | wc -l | tr -d ' '); echo "$n"; }
 failures() { [[ -f "$OUT/.state/failures.jsonl" ]] && wc -l <"$OUT/.state/failures.jsonl" | tr -d ' ' || echo 0; }
 
@@ -316,22 +320,24 @@ mkdir -p "$OUT/not-a-backup" "$OUT/butler-backup-notadate"
 ln -s "$T/src" "$OUT/butler-backup-20260101T000000Z.link" 2>/dev/null || true
 check "19 seeded copies are in place before the run" test "$(find "$OUT" -maxdepth 1 -name 'butler-backup-202601*T020000Z' -type d | wc -l | tr -d ' ')" = 19
 reset_stack
+BEFORE_RUN=$(copies)
 run >/dev/null 2>&1 && rc=0 || rc=$?
+NEW_COPY=$(new_copy "$BEFORE_RUN")
 check "the run exits 0" test "$rc" = 0
-NEWEST=$(find "$OUT" -maxdepth 1 -name 'butler-backup-2026[0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z' | wc -l | tr -d ' ')
+NEWEST=$(copies | wc -l | tr -d ' ')
 check "exactly 14 dated copies remain after 20" test "$NEWEST" = 14
-check "the newest copy (this run) is kept" test -f "$(ls -d "$OUT"/butler-backup-20[0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z | tail -1)/manifest.json"
+check "the newest copy (this run) is kept" test -n "$NEW_COPY" -a -f "$NEW_COPY/manifest.json"
 check "the oldest copies went and the 14th newest stays" test ! -e "$OUT/butler-backup-20260101T020000Z" -a ! -e "$OUT/butler-backup-20260106T020000Z" -a -d "$OUT/butler-backup-20260107T020000Z"
 check "unrelated folders and the state folder are untouched" test -d "$OUT/not-a-backup" -a -d "$OUT/butler-backup-notadate" -a -d "$OUT/.state"
 check "the success row is written before pruning" test "$(obs_count succeeded)" = 1
 # A failed run never shrinks the history.
 reset_stack
 echo 0055_older_revision >"$FAKE/live_rev"
-BEFORE=$(find "$OUT" -maxdepth 1 -name 'butler-backup-2026*T*Z' -type d | wc -l | tr -d ' ')
+BEFORE=$(copies | wc -l | tr -d ' ')
 sleep 1 # distinct second from the run above
 run >/dev/null 2>&1 && rc=0 || rc=$?
 check "a failed run exits 3" test "$rc" = 3
-check "a failed run prunes nothing" test "$(find "$OUT" -maxdepth 1 -name 'butler-backup-2026*T*Z' -type d | wc -l | tr -d ' ')" = "$BEFORE"
+check "a failed run prunes nothing" test "$(copies | wc -l | tr -d ' ')" = "$BEFORE"
 # The newest verified copy is protected even when damaged copies sort newer and the limit is 1.
 reset_stack
 OUT="$T/out11b"
@@ -339,9 +345,11 @@ mkdir -p "$OUT"
 cp -R "$SRC" "$OUT/butler-backup-20991231T235959Z"
 echo damaged >>"$OUT/butler-backup-20991231T235959Z/db.dump.age"
 cp -R "$SRC" "$OUT/butler-backup-20260102T020000Z"
+BEFORE_RUN=$(copies)
 run BACKUP_KEEP_COPIES=1 >/dev/null 2>&1 && rc=0 || rc=$?
+NEW_COPY=$(new_copy "$BEFORE_RUN")
 check "with a limit of 1 and a damaged newer copy the run exits 0" test "$rc" = 0
-check "the damaged copy is not counted as the verified one: this run's copy survives" test "$(find "$OUT" -maxdepth 1 -name 'butler-backup-20*T*Z' ! -name 'butler-backup-202601*' ! -name 'butler-backup-2099*' | wc -l | tr -d ' ')" = 1
+check "the damaged copy is not counted as the verified one: this run's copy survives" test -n "$NEW_COPY" -a -f "$NEW_COPY/manifest.json" -a "$(copies | grep -c .)" = 2
 check "the older valid copy was pruned" test ! -e "$OUT/butler-backup-20260102T020000Z"
 check "the damaged newest copy is left for a person, not deleted" test -d "$OUT/butler-backup-20991231T235959Z"
 for bad in 0 abc -3 1.5; do

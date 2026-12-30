@@ -1233,7 +1233,8 @@ def export_bytes(document: dict) -> bytes:
 
 def export_journal(db, token, csrf, body: t.JournalOnly):
     """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
-    its full revision history, the confirmation receipts and the food decisions. Draft text is never stored, so it cannot be
+    its full revision history, the confirmation receipts, the food decisions, the medicine plans and the cleared
+    reminders. Draft text is never stored, so it cannot be
     in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
     and the audit row is committed before the file is released. The file carries no export time."""
     current = authority(db, token, csrf, body.journal_id, write=True)
@@ -1280,6 +1281,9 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
         | {r.parent_id for r in receipts}
         | {d.parent_id for d in decisions},
     )
+    from app import care_reminders  # it builds on this module
+
+    plans, marks = care_reminders.export_rows(db, journal.id)
     document = {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -1329,6 +1333,8 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
             }
             for d in decisions
         ],
+        "medicine_plans": plans,
+        "reminder_marks": marks,
     }
     session.last_seen_at = identity.now_utc()
     # Counts and a digest of the file, never entry ids, values or notes.
@@ -1341,6 +1347,8 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
         revision_count=sum(len(v) for v in revisions.values()),
         receipt_count=len(receipts),
         food_decision_count=len(decisions),
+        plan_version_count=len(plans),
+        reminder_mark_count=len(marks),
         export_sha256=hashlib.sha256(export_bytes(document)).hexdigest(),
     )
     return identity.Result(200, document)

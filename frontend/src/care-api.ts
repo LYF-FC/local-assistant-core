@@ -296,7 +296,7 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
 const labels: Record<string, string> = { amount_ml: "ml", duration_min: "min", weight_g: "g", length_cm: "cm", head_cm: "cm head" };
 /** A doctor's address and phone stay out of the one-line form; the vaccine list and an entry's history show them. */
 export function describeValues(entryValues: Values, full = false): string {
-  return Object.entries(entryValues).filter(([key, value]) => full || !(key === "address" || key === "phone" || (key === "status" && value === "given"))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
+  return Object.entries(entryValues).filter(([key, value]) => key !== "plan" && key !== "slot" && (full || !(key === "address" || key === "phone" || (key === "status" && value === "given")))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
 }
 export function clockLabel(instant: string, timezone: string): string {
   return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(instant));

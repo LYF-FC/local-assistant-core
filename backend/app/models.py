@@ -1851,6 +1851,55 @@ class CareFoodDecision(Base):
     symptom_entry_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
 
 
+class CareMedicinePlan(Base):
+    """Spec 140: one version of a medicine or vitamin plan. Append-only; the newest version counts."""
+
+    __tablename__ = "care_medicine_plans"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "parent_id"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_plan_member",
+        ),
+        CheckConstraint("revision >= 1", name="ck_care_plan_revision"),
+        CheckConstraint("state IN ('active','stopped')", name="ck_care_plan_state"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    plan_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    content: Mapped[dict] = mapped_column(JSON_TYPE, nullable=False)
+    parent_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    written_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class CareReminderMark(Base):
+    """Spec 140: a reminder hidden for both parents, or shown again. Never a dose."""
+
+    __tablename__ = "care_reminder_marks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "parent_id"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_mark_member",
+        ),
+        CheckConstraint("number >= 1", name="ck_care_mark_number"),
+        CheckConstraint("subject IN ('plan','vaccine')", name="ck_care_mark_subject"),
+        CheckConstraint("action IN ('cleared','restored')", name="ck_care_mark_action"),
+        CheckConstraint("length(slot) IN (3,5)", name="ck_care_mark_slot"),
+        Index("ix_care_mark_day", "journal_id", "day"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    subject: Mapped[str] = mapped_column(String(8), nullable=False)
+    subject_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    slot: Mapped[str] = mapped_column(String(5), nullable=False)
+    action: Mapped[str] = mapped_column(String(8), nullable=False)
+    parent_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class OcrJob(Base):
     """One background OCR of one exact document revision (spec 120, provisional number).
 
