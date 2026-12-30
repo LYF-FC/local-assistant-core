@@ -343,6 +343,23 @@ done
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-provider-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/routine-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py check)
+# Spec 142: a journal erased after the dump comes back with the restore. The record, which is not in the dump, finds it.
+ERASURE_FOLDER=$(mktemp -d)
+ERASURES="$ERASURE_FOLDER/erased-journals.jsonl"
+CARE_JOURNAL=dd80d246-75ff-5faf-9385-d7197137d211
+erasure() { (cd backend && BUTLER_POSTGRES_DB="$1" uv run --locked python -m app.care_erasure --environment test "${@:2}" --record "$ERASURES"); }
+erasure butler_test init
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py export) > "$ERASURE_FOLDER/export.json"
+erasure butler_test erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$ERASURE_FOLDER/export.json" | grep '^Erased\. *$'
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py gone)
+erasure butler_test check
+code=0; erasure butler_test_restore check || code=$?
+[[ "$code" == 3 ]] || { echo "The restored older backup was not recognised (exit $code)" >&2; exit 1; }
+erasure butler_test_restore reconcile
+(cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py gone)
+erasure butler_test_restore check
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -Atc "SELECT has_table_privilege('butler_runtime', 'care_entries', 'DELETE') OR has_table_privilege('butler_runtime', 'care_journals', 'DELETE')")" == f ]]
+rm -rf "$ERASURE_FOLDER"
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/invoice-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/filing-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/email-intake-restore-fixtures.py check)

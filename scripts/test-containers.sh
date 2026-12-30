@@ -30,6 +30,7 @@ pdf_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-
 ocr_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml -f infra/core/ocr-background.override.yml --profile ocr-candidate "$@"; }
 oidc_compose() { docker compose -f infra/core/compose.yml -f infra/core/oidc-fake-provider.override.yml "$@"; }
 external_compose() { docker compose -f infra/core/compose.yml -f infra/core/external-access.override.yml -f infra/core/external-access-synthetic.override.yml "$@"; }
+erasure_compose() { docker compose -f infra/core/compose.yml -f infra/core/erasure-guard.override.yml "$@"; }
 answers_compose() { docker compose -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml "$@"; }
 archive_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml "$@"; }
 synthetic_compose() { docker compose -f infra/core/compose.yml -f infra/core/work-synthetic.override.yml "$@"; }
@@ -254,6 +255,45 @@ PYLANES
   # race for the same timeline. The .docx files are synthetic and built inside the test.
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
   compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
+  # Full erase and the guard against older backups (spec 142), on the journal the browser tests filled. The guard
+  # refuses to start the API without a record, and when an older backup brings the erased journal back.
+  export BUTLER_ERASURE_FOLDER="$(mktemp -d)"
+  chmod 0777 "$BUTLER_ERASURE_FOLDER"  # the container writes as its own account
+  erasure() { erasure_compose run --rm -T -v "$BUTLER_ERASURE_FOLDER:/erasures" migrate python -m app.care_erasure --environment test "$@" --record /erasures/erased-journals.jsonl; }
+  guarded_start() { compose stop api >/dev/null 2>&1; erasure_compose up -d --wait --wait-timeout 180 api; }
+  if guarded_start; then echo 'The API started without a record of erased journals' >&2; exit 1; fi
+  erasure init
+  guarded_start
+  compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BUTLER_ERASURE_FOLDER/older.dump"
+  CARE_JOURNAL=$(compose run --rm -T migrate python -c 'from sqlalchemy import select
+from app.db import SessionLocal
+from app.models import CareJournal
+with SessionLocal() as db:
+    print(db.scalars(select(CareJournal.id)).one())' | tr -d '\r')
+  compose run --rm -T migrate python -c 'import sys
+from sqlalchemy import select
+from app import care_journal
+from app.db import SessionLocal
+from app.models import CareJournal
+with SessionLocal() as db:
+    document, _ = care_journal.export_document(db, db.scalars(select(CareJournal)).one())
+sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE_FOLDER/export.json"
+  if erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" <<<'{}'; then
+    echo 'A journal was erased without its complete export' >&2; exit 1
+  fi
+  if erasure_compose run --rm -T --no-deps -v "$BUTLER_ERASURE_FOLDER:/erasures" api python -m app.care_erasure --environment test erase \
+    --record /erasures/erased-journals.jsonl --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json"; then
+    echo 'The runtime account could erase a journal' >&2; exit 1
+  fi
+  erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json"
+  guarded_start
+  compose stop api
+  compose exec -T postgres sh -c 'dropdb --force -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB"'
+  compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$BUTLER_ERASURE_FOLDER/older.dump"
+  if guarded_start; then echo 'The API started on a backup older than the erase' >&2; exit 1; fi
+  erasure reconcile
+  guarded_start
+  rm -rf "$BUTLER_ERASURE_FOLDER"
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
   # test stack rather than clearing counters, waiting or weakening authentication.

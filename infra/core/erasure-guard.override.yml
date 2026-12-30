@@ -1,0 +1,43 @@
+# Spec 142: Butler does not start while a journal that was erased is in its database again, as after the restore of an
+# older backup, or while the record of erased journals is missing, damaged or older than the database.
+#   docker compose --env-file .env -f infra/core/compose.yml -f infra/core/erasure-guard.override.yml up -d
+# Steps: docs/CHILDCARE_ERASE.md. The folder stays outside the database backups.
+services:
+  erasure_guard:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: 'no'
+    command: [python, -m, app.care_erasure, --environment, "${BUTLER_ENV:-development}", check, --record, /erasures/erased-journals.jsonl]
+    environment:
+      BUTLER_ENV: ${BUTLER_ENV:-development}
+      BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
+      BUTLER_POSTGRES_USER: ${BUTLER_POSTGRES_USER:-butler}
+      BUTLER_POSTGRES_PASSWORD: ${BUTLER_POSTGRES_PASSWORD:?BUTLER_POSTGRES_PASSWORD is required}
+      BUTLER_POSTGRES_HOST: postgres
+      BUTLER_POSTGRES_PORT: '5432'
+    volumes:
+      - type: bind
+        source: ${BUTLER_ERASURE_FOLDER:?the folder of the record of erased journals}
+        target: /erasures
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      role_setup:
+        condition: service_completed_successfully
+    networks:
+      - data
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    pids_limit: 128
+    mem_limit: 512m
+  api:
+    depends_on:
+      erasure_guard:
+        condition: service_completed_successfully
