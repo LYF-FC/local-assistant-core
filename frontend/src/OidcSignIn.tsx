@@ -15,6 +15,8 @@ export default function OidcSignIn({ status }: { status: OidcStatus }) {
     <div className="oidc-actions">
       {approved && <a className="oidc-button oidc-primary" href={OIDC_LOGIN_PATH}>Sign in with the household provider</a>}
       {!approved && <a className="oidc-button" href={OIDC_BROWSER_PATH}>{status.browser === "pending" ? "Show my approval code" : "Request approval for this browser"}</a>}
+      {/* Opened from a Home Screen icon there is no reload button (spec 133). */}
+      {status.browser === "pending" && <a className="oidc-button" href="/">Check again</a>}
       <a className="oidc-button" href={OIDC_ENROLL_PATH}>Link my account</a>
     </div>
   </section>;

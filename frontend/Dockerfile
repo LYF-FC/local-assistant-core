@@ -4,6 +4,7 @@ COPY package.json package-lock.json /app/
 RUN npm ci --ignore-scripts
 COPY tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts index.html /app/
 COPY src /app/src
+COPY public /app/public
 # Off unless a disposable synthetic build asks for the spec 081 one-screen invoice prototype ("1").
 ARG VITE_BUTLER_INVOICE_PROTOTYPE=""
 ENV VITE_BUTLER_INVOICE_PROTOTYPE=$VITE_BUTLER_INVOICE_PROTOTYPE
