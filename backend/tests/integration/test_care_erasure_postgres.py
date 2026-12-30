@@ -10,11 +10,12 @@ import time
 import uuid
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 from test_care_journal_postgres import call, confirm, scalar, world
 
 from app import care_erasure as erasure
-from app import erasure_gate, identity
+from app import identity
 from app.config import settings
 
 pytestmark = pytest.mark.integration
@@ -102,31 +103,58 @@ def test_a_save_committed_first_makes_the_older_file_incomplete(fresh_database, 
         assert erasure.read_record(record) == {}
 
 
-def test_the_guard_answers_on_the_owner_connection_and_not_on_the_runtime_one(
-    fresh_database, record, monkeypatch
+def test_the_api_role_notices_both_dangers_and_can_change_nothing(
+    fresh_database, record, monkeypatch, tmp_path
 ):
-    """The API's own account cannot read the audit trail, so it could not notice an old copy of the record."""
+    """What runs at each start of the API: the check as the restricted role, without the audit trail."""
 
-    def answer(maker):
-        monkeypatch.setattr(erasure, "SessionLocal", maker)
-        with erasure.Guard(("127.0.0.1", 0), record) as guard:
-            worker = threading.Thread(target=guard.handle_request)
-            worker.start()
-            said = erasure_gate.ask("127.0.0.1", guard.server_address[1])
-            worker.join(timeout=10)
-            port = guard.server_address[1]
-        assert erasure_gate.ask("127.0.0.1", port) == b""  # nobody there is not a yes
-        return said
+    def at_start(path=record):
+        monkeypatch.setattr(erasure, "SessionLocal", w.db.runtime)
+        return erasure.check(path, trail=False)[0]
 
     with world(fresh_database) as w:
         filled(w)
-        assert answer(w.db.owner) == erasure_gate.OK
-        assert answer(w.db.runtime) == erasure_gate.REFUSED
+        empty = tmp_path / "old-copy.jsonl"
+        erasure.create_record(empty)
+        assert at_start() == 0
+        assert at_start(tmp_path / "absent.jsonl") == 2
+        monkeypatch.setattr(erasure, "SessionLocal", w.db.runtime)
+        assert erasure.check(record)[0] == 4  # the audit trail stays closed to it
+        # An older backup: the journal is there and the record names it.
         erasure.add_to_record(record, uuid.UUID(w.main), identity.now_utc())
-        assert answer(w.db.owner) == erasure_gate.REFUSED
+        assert at_start() == 3
         assert command(monkeypatch, w.db.owner, record, "reconcile") == 0
-        assert answer(w.db.owner) == erasure_gate.OK
-        # Only the repeated erase is in this database: an old copy of the record is still refused.
-        record.unlink()
-        erasure.create_record(record)
-        assert answer(w.db.owner) == erasure_gate.REFUSED
+        # Only the repeated erase is in this database. An old copy of the record is refused all the same.
+        assert at_start() == 0 and at_start(empty) == 2
+        # A first erase, of the other journal, joins the list.
+        with w.db.owner() as db:
+            other = db.get(erasure.CareJournal, uuid.UUID(w.other))
+            file = erasure.export_bytes(erasure.export_document(db, other)[0])
+        before = tmp_path / "one-behind.jsonl"
+        before.write_bytes(record.read_bytes())
+        ids = ("--journal-id", w.other, "--confirm", w.other)
+        assert command(monkeypatch, w.db.owner, record, "erase", *ids, export=file) == 0
+        assert at_start() == 0 and at_start(before) == 2
+        with w.db.owner() as db:
+            assert erasure._listed(db) == erasure._audited(db) == {w.main, w.other}
+        # The restricted role reads the list and cannot change it.
+        with w.db.runtime() as db:
+            assert erasure._listed(db) == {w.main, w.other}
+            name = db.scalar(
+                text(
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conrelid = 'public.care_journals'::regclass AND contype = 'p'"
+                )
+            )
+        with pytest.raises(ProgrammingError), w.db.runtime.begin() as db:
+            db.execute(text(f'COMMENT ON CONSTRAINT "{name}" ON public.care_journals IS NULL'))
+        # A list that was lost or damaged is reported to the operator, and reconcile writes it again.
+        for broken, code in (("NULL", 0), ("'synthetic'", 2)):
+            with w.db.owner.begin() as db:
+                db.execute(
+                    text(f'COMMENT ON CONSTRAINT "{name}" ON public.care_journals IS {broken}')
+                )
+            assert at_start() == code
+            assert command(monkeypatch, w.db.owner, record, "check") == 2
+            assert command(monkeypatch, w.db.owner, record, "reconcile") == 0
+            assert command(monkeypatch, w.db.owner, record, "check") == 0 and at_start(before) == 2

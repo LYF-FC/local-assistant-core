@@ -1,50 +1,47 @@
-"""Spec 142: what the API container runs first when the erase guard is used. It starts the API only after a yes.
+"""Spec 142: what the API's container runs first when the erase guard is used. It starts the API only after a clean check.
+
+    python -m app.erasure_gate <record> <command ...>
 
 It is the container's entrypoint, so it also runs when Docker itself starts the container again, after a crash or a
-restart of the computer, where Compose's start order does not apply. Only the standard library: the guard's own health
-check uses it every few seconds.
+restart of the computer, where Compose's start order does not apply. It uses the API's own restricted database role.
 
-    python -m app.erasure_gate ask                  exit 0 on a yes
-    python -m app.erasure_gate start <command ...>  waits for the guard, then becomes the command
+After a refusal it stays closed until the operator starts the container again, even when the reason has gone. A restored
+database needs more than ``reconcile`` before anyone may sign in, such as the end of the restored sessions.
 """
 
 import os
-import socket
+import signal
 import sys
 import time
+from pathlib import Path
 
-PORT = 8091
-OK, REFUSED = b"ok\n", b"refused\n"
-WAIT = 60
+from app import care_erasure
+from app.db import engine
 
-
-def ask(host: str, port: int = PORT) -> bytes:
-    """The guard's answer, or nothing when it cannot be reached or stops halfway."""
-    try:
-        with socket.create_connection((host, port), timeout=30) as link:
-            answer = b""
-            while len(answer) < 16 and (part := link.recv(16)):
-                answer += part
-            return answer
-    except OSError:
-        return b""
+UNREACHABLE = 4  # the one answer worth asking again: after a restart the database may come up later
 
 
 def main(argv: list[str]) -> int:
-    if argv == ["ask"]:
-        return 0 if ask("127.0.0.1") == OK else 1
-    if len(argv) < 2 or argv[0] != "start":
-        print("Use: ask, or start <command ...>", file=sys.stderr)
+    if len(argv) < 2:
+        print("Use: <record> <command ...>", file=sys.stderr)
         return 2
-    end = time.monotonic() + WAIT
-    # After a restart of the computer the guard may come up later than this container.
-    while not (answer := ask("erasure_guard")) and time.monotonic() < end:
-        time.sleep(1)
-    if answer != OK:
-        said = "said no; see its log" if answer else "did not answer"
-        print(f"Butler does not start: the erase guard {said}.", file=sys.stderr)
-        return 1
-    os.execvp(argv[1], argv[1:])  # nosec B606 - the command of the Compose file
+    # The first process of a container ignores a stop signal unless it asks for it.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    told = ""
+    while True:
+        code, said = care_erasure.check(Path(argv[0]), trail=False)
+        if code == 0:
+            break
+        if said != told:
+            print(said, file=sys.stderr, flush=True)
+            told = said
+        if code != UNREACHABLE:
+            print("Closed until the operator starts Butler again.", file=sys.stderr, flush=True)
+            while True:
+                signal.pause()
+        time.sleep(2)
+    engine.dispose()
+    os.execvp(argv[1], argv[1:])  # nosec B606
 
 
 if __name__ == "__main__":

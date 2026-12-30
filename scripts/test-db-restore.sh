@@ -353,6 +353,8 @@ erasure butler_test init
 erasure butler_test erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$ERASURE_FOLDER/export.json" | grep '^Erased\. *$'
 (cd backend && uv run --locked python ../scripts/care-restore-fixtures.py gone)
 erasure butler_test check
+# The API's own account reads the erased ids from a comment, which a dump has to carry.
+docker exec "$CONTAINER_ID" pg_dump -U postgres -d butler_test --section=post-data -t care_journals | grep -c "butler-care-erasures 1 $CARE_JOURNAL" >/dev/null
 code=0; erasure butler_test_restore check || code=$?
 [[ "$code" == 3 ]] || { echo "The restored older backup was not recognised (exit $code)" >&2; exit 1; }
 erasure butler_test_restore reconcile

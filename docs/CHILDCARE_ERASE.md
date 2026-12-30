@@ -42,17 +42,33 @@ In `family_alpha`, add `--database <exact name>` to `erase` and `reconcile`.
 
 ## After restoring a backup
 
-1. Butler must be stopped during the restore.
-2. Put the **newest** copy of the record in its folder.
-3. Start Butler with the guard file. If the API does not start, look at `butler logs erasure_guard`.
-4. After a repair, wait 15 seconds, then start again.
+**Keep everything except the database stopped from before the restore until the last step.** A restored backup also brings back signed-in sessions, reminders and unfinished work. Restore into a separate database, as in [Backup and recovery](BACKUP_RESTORE.md).
 
-The guard is also asked when the Mac restarts and Docker starts Butler by itself. Until the guard says yes, Butler's API stays closed and Docker keeps trying.
+1. Stop everything, then start only the database:
 
-| The guard says | Do |
+   ```sh
+   butler --profile '*' stop
+   butler start postgres
+   ```
+
+   Do not use `up` before step 7. A stopped container also stays stopped when the Mac restarts.
+2. Restore the backup and apply the migrations.
+3. Put the **newest** copy of the record in its folder.
+4. `erasure check`. If it refuses, use the table below, then run `erasure check` again until it says that no erased journal is in the database.
+5. End every restored session: [Restored sessions](RESTORED_SESSION_QUARANTINE.md), one batch after another until none is left.
+   **This command and the one for unfinished actions accept `development` and `test` only.** For the family installation these steps have no approved command yet: stop here and do not open Butler.
+6. Finish the other recovery checks that apply: [unfinished actions](RESTORED_EXECUTION_QUARANTINE.md), [reminders and routines](TASK_REMINDERS.md#family-installation-spec-128), and the rest of [Backup and recovery](BACKUP_RESTORE.md).
+7. Only now start Butler with the guard file, then the reminder and routine services.
+
+| The check says | Do |
 |---|---|
-| Erased journals are back | `erasure reconcile`, then start again |
+| Erased journals are back | `erasure reconcile` |
 | The record is missing or unreadable, or damaged | Copy the newest one from its second place |
 | The record is an old copy | Same |
+| The database's own list is not complete, or damaged | `erasure reconcile` |
 
-Never create a new, empty record to get past the guard.
+Never create a new, empty record to get past the check.
+
+## If the API does not start
+
+`butler logs api` gives the reason. The API makes the same check at each of its starts, also when the Mac restarts and Docker starts Butler by itself. After a refusal it stays closed until you start it, even when the reason has gone. If an erased journal is back, the database is a restored one: run `butler --profile '*' stop` and follow the steps above from step 1, without restoring again.

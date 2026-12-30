@@ -23,7 +23,9 @@ The operator can erase one whole journal for good, and restoring an older backup
 - **R9** Erased journals are listed in one file outside the database and outside its backups: id and time only, nothing about a child.
 - **R10** The file is on the disk before the erase is committed, also on a second attempt and on `reconcile`: a line left by an attempt that failed is written again and waited for. If the erase then fails, the check reports the journal and the same command finishes the work.
 - **R11** With the guard file added to the stack, Butler's API does not start while an erased journal is in the database, or while the record is missing, damaged, or older than an erase, first or repeated, that the database knows of. `erase` and `reconcile` refuse such an old record too.
-- **R11b** The check runs anew each time the API's container starts, also when Docker starts it again by itself after a crash or a restart of the computer. If the guard cannot be reached, the API does not start. The API's account gains no right and never sees the privileged password or the record.
+- **R11b** The check runs anew each time the API's container starts, also when Docker starts it again by itself after a crash or a restart of the computer. It uses the API's own restricted database role: no privileged password, new right, service or network.
+- **R11c** After a refusal the API stays closed until the operator starts it, even when the reason has gone. A restored database needs more steps than this one before anyone may sign in. Only an unreachable database is asked again by itself.
+- **R11d** The restricted role cannot read the audit trail. Each erase therefore also leaves the ids of all erased journals in the database, as a comment on the primary key of `care_journals`, in the same transaction. Every role can read it, only the table's owner can change it, and a dump carries it. The operator's `check` compares it with the audit trail, and `reconcile` writes it again.
 - **R12** `reconcile` erases again what an older backup brought back, without asking for the export.
 
 ## Limits
@@ -33,6 +35,7 @@ The operator can erase one whole journal for good, and restoring an older backup
 - The record is not signed. If it is replaced by an old copy together with an older database, the guard cannot know. That is why it needs a second, current copy.
 - The PostgreSQL write-ahead log and the disk may hold traces for some time.
 - The guard protects a stack started with its file. Starting without that file skips it.
+- The API's container can read the record: ids and times. A restore that leaves comments out hides an old record from the API's own check until the operator's `check`, which is a step after every restore.
 - The guard decides when the API starts. Restoring a database under a running API is not noticed until its next start: stop Butler first.
 - "On the disk" is what the system reports to the container; a disk's own cache is not covered.
 

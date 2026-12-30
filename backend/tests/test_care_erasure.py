@@ -10,7 +10,6 @@ import json
 import os
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -335,73 +334,59 @@ def test_an_erase_is_not_repeated_on_a_record_the_disk_did_not_confirm(world, cl
     assert disk.events.index("stored") < disk.events.index("deleted")
 
 
-# --- the guard at each start of the API ---
+# --- the check at each start of the API ---
 
 
-def question(guard) -> bytes:
-    """One question to the guard without a socket; the real one is asked in the PostgreSQL and container tests."""
-    sent = []
-    link = SimpleNamespace(sendall=sent.append)
-    erasure.Answer(link, ("synthetic", 0), guard)
-    return b"".join(sent)
-
-
-def test_the_guard_checks_anew_for_every_question(monkeypatch, record, capsys):
-    outcomes = iter([(0, "fine"), (3, "back"), (3, "back"), (2, "old copy"), (4, "no database")])
-    monkeypatch.setattr(erasure, "check", lambda path: next(outcomes))
-    guard = SimpleNamespace(record=record, said="")
-    answers = [question(guard) for _ in range(5)]
-    assert answers == [erasure_gate.OK] + [erasure_gate.REFUSED] * 4
-    assert capsys.readouterr().err.splitlines() == ["fine", "back", "old copy", "no database"]
-
-
-def test_a_check_that_breaks_sends_nothing(monkeypatch, record):
-    def breaks(path):
-        raise RuntimeError("synthetic failure")
-
-    sent = []
-    monkeypatch.setattr(erasure, "check", breaks)
-    with pytest.raises(RuntimeError):
-        erasure.Answer(
-            SimpleNamespace(sendall=sent.append),
-            ("synthetic", 0),
-            SimpleNamespace(record=record, said=""),
-        )
-    assert sent == []
+class Stopped(Exception):
+    """Stands for the closed container, which never returns."""
 
 
 @pytest.mark.parametrize(
-    ("answers", "code", "started"),
+    ("codes", "started", "waits"),
     [
-        ([erasure_gate.OK], None, True),
-        ([b"", b"", erasure_gate.OK], None, True),  # the guard came up later
-        ([erasure_gate.REFUSED], 1, False),
-        ([b"", erasure_gate.REFUSED], 1, False),
-        ([b"o"], 1, False),
-        ([b"ok\nmore"], 1, False),
-        ([], 1, False),  # never there
+        ([0], True, 0),
+        ([4, 4, 0], True, 2),  # the database came up later
+        ([2], False, 0),
+        ([3, 0], False, 0),  # the reason goes away: still closed until the operator starts it
+        ([4, 3, 0], False, 1),
     ],
 )
-def test_the_api_starts_only_after_a_yes(monkeypatch, answers, code, started):
-    left, now, runs = list(answers), [0.0], []
-    monkeypatch.setattr(erasure_gate, "ask", lambda host: left.pop(0) if left else b"")
-    monkeypatch.setattr(erasure_gate.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(erasure_gate.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
-    monkeypatch.setattr(erasure_gate.os, "execvp", lambda *command: runs.append(command))
-    result = erasure_gate.main(["start", "uvicorn", "app.main:app"])
+def test_the_api_starts_only_after_a_clean_check(monkeypatch, record, codes, started, waits):
+    left, runs, slept, asked = list(codes), [], [], []
+
+    def answer(path, trail):
+        asked.append((path, trail))
+        return left.pop(0), "synthetic reason"
+
+    def closed():
+        raise Stopped
+
+    def becomes(*command):
+        runs.append(command)
+        raise Stopped
+
+    monkeypatch.setattr(erasure, "check", answer)
+    monkeypatch.setattr(erasure_gate.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(erasure_gate.signal, "pause", closed)
+    monkeypatch.setattr(erasure_gate.time, "sleep", slept.append)
+    monkeypatch.setattr(erasure_gate.os, "execvp", becomes)
+    with pytest.raises(Stopped):
+        erasure_gate.main([str(record), "uvicorn", "app.main:app"])
     assert runs == ([("uvicorn", ["uvicorn", "app.main:app"])] if started else [])
-    assert started or result == code
+    assert len(slept) == waits
+    assert set(asked) == {
+        (record, False)
+    }  # never the audit trail, which the API's role cannot read
 
 
-def test_every_start_of_the_api_container_goes_through_the_guard():
+def test_every_start_of_the_api_container_checks_and_gets_no_new_access():
     """The entrypoint is what Docker runs when it starts a container again without Compose."""
     core = Path(__file__).resolve().parents[2] / "infra/core"
     services = yaml.safe_load((core / "erasure-guard.override.yml").read_text())["services"]
-    api, guard = services["api"], services["erasure_guard"]
-    assert api["entrypoint"] == ["python", "-m", "app.erasure_gate", "start"]
-    assert set(api) == {"entrypoint", "depends_on"}  # no password, no record, no other network
-    assert guard["restart"] == "unless-stopped" and "ports" not in guard
-    assert guard["networks"] == ["data"] and "serve" in guard["command"]
+    assert set(services) == {"api"} and set(services["api"]) == {"entrypoint", "volumes"}
+    assert services["api"]["entrypoint"][:3] == ["python", "-m", "app.erasure_gate"]
+    (mount,) = services["api"]["volumes"]
+    assert mount["read_only"] is True and mount["target"] == "/erasures"
     for other in core.glob("*.yml"):  # another file could replace it
         if other.name != "erasure-guard.override.yml":
             assert "entrypoint" not in other.read_text(), other.name

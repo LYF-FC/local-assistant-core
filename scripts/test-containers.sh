@@ -260,10 +260,18 @@ PYLANES
   export BUTLER_ERASURE_FOLDER="$(mktemp -d)"
   chmod 0777 "$BUTLER_ERASURE_FOLDER"  # the container writes as its own account
   erasure() { erasure_compose run --rm -T -v "$BUTLER_ERASURE_FOLDER:/erasures" migrate python -m app.care_erasure --environment test "$@" --record /erasures/erased-journals.jsonl; }
-  # The guard's health is asked every 10 seconds; after a repair it needs one more question before a start.
-  guarded_start() { compose stop api >/dev/null 2>&1; sleep 15; erasure_compose up -d --wait --wait-timeout 180 api; }
-  api_health() { docker inspect --format '{{.State.Health.Status}}' "$1"; }
-  if guarded_start; then echo 'The API started without a record of erased journals' >&2; exit 1; fi
+  guarded_start() { compose stop api >/dev/null 2>&1; erasure_compose up -d --wait --wait-timeout "${1:-180}" api; }
+  api_health() { docker inspect --format '{{.State.Health.Status}}' "$API_CONTAINER"; }
+  stays_closed() {
+    for _ in $(seq 1 "$1"); do
+      if [[ "$(api_health)" == healthy ]] || curl --fail --silent --max-time 2 http://127.0.0.1:18080/api/v1/live >/dev/null; then
+        echo "The API opened: $2" >&2; exit 1
+      fi
+      sleep 1
+    done
+  }
+  opens() { for _ in $(seq 1 90); do [[ "$(api_health)" != healthy ]] || return 0; sleep 1; done; echo "The API stayed closed: $1" >&2; exit 1; }
+  if guarded_start 75; then echo 'The API started without a record of erased journals' >&2; exit 1; fi
   erasure init
   guarded_start
   compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BUTLER_ERASURE_FOLDER/older.dump"
@@ -283,37 +291,46 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
   if erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" <<<'{}'; then
     echo 'A journal was erased without its complete export' >&2; exit 1
   fi
-  if erasure_compose run --rm -T --no-deps -v "$BUTLER_ERASURE_FOLDER:/erasures" api python -m app.care_erasure --environment test erase \
-    --record /erasures/erased-journals.jsonl --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json"; then
-    echo 'The runtime account could erase a journal' >&2; exit 1
-  fi
+  # The API's own account, with the API's own entrypoint: the check passes, and the erase is refused by the database.
+  code=0
+  erasure_compose run --rm -T --no-deps api python -m app.care_erasure --environment test erase \
+    --record /erasures/erased-journals.jsonl --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json" || code=$?
+  [[ "$code" == 4 ]] || { echo "The runtime account could erase a journal, or was refused for another reason ($code)" >&2; exit 1; }
   erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json"
   guarded_start
   compose stop api
   compose exec -T postgres sh -c 'dropdb --force -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB"'
   compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$BUTLER_ERASURE_FOLDER/older.dump"
-  if guarded_start; then echo 'The API started on a backup older than the erase' >&2; exit 1; fi
+  if guarded_start 75; then echo 'The API started on a backup older than the erase' >&2; exit 1; fi
   # Docker starts a container again by itself after a restart of the computer: no Compose, no start order. The same
-  # container that ran before the restore must refuse too, and start by itself once the erase is repeated.
+  # container that ran before the restore refuses too, and does not open by itself once the erase is repeated: the
+  # restored sessions have to end first.
   API_CONTAINER=$(erasure_compose ps -aq api)
-  docker start "$API_CONTAINER"
-  for _ in $(seq 1 25); do
-    if [[ "$(api_health "$API_CONTAINER")" == healthy ]] || curl --fail --silent --max-time 2 http://127.0.0.1:18080/api/v1/live >/dev/null; then
-      echo 'A restarted API container served a backup older than the erase' >&2; exit 1
-    fi
-    sleep 1
-  done
-  docker logs "$API_CONTAINER" 2>&1 | grep -q 'the erase guard said no'
-  erasure reconcile
-  for _ in $(seq 1 120); do [[ "$(api_health "$API_CONTAINER")" != healthy ]] || break; sleep 1; done
-  [[ "$(api_health "$API_CONTAINER")" == healthy ]]
-  # With the guard itself absent, a restarted container does not start either.
-  erasure_compose stop erasure_guard
   docker restart "$API_CONTAINER"
-  sleep 20
-  [[ "$(api_health "$API_CONTAINER")" != healthy ]]
-  erasure_compose start erasure_guard
+  stays_closed 20 'a restarted container on a backup older than the erase'
+  docker logs "$API_CONTAINER" 2>&1 | grep -c 'Closed until the operator starts Butler again' >/dev/null
+  erasure reconcile
+  stays_closed 20 'by itself after reconcile, before the other recovery steps'
+  # docs/CHILDCARE_ERASE.md, "After restoring a backup": the API is stopped, then every step, then the start.
+  compose stop api
+  erasure check
+  butler_sql() { compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh "$1"; }
+  sessions() { compose run --rm -T migrate python -m app.restore_sessions --environment test --restored-database "$BUTLER_POSTGRES_DB" --operator "$OPERATOR" "$@"; }
+  OPERATOR=$(butler_sql "SELECT id FROM users WHERE slug='browser-care-admin'")
+  [[ "$(butler_sql 'SELECT count(*) > 0 FROM auth_sessions WHERE revoked_at IS NULL')" == t ]]
+  while PLAN=$(sessions) && [[ "$(jq '.items | length' <<<"$PLAN")" != 0 ]]; do
+    sessions --issued-at "$(jq -r .issued_at <<<"$PLAN")" --reviewed-hash "$(jq -r .reviewed_hash <<<"$PLAN")" --decision revoke_restored_sessions >/dev/null
+  done
+  [[ "$(butler_sql 'SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL')" == 0 ]]
+  [[ "$(docker inspect --format '{{.State.Running}}' "$API_CONTAINER")" == false ]]
   guarded_start
+  # The database comes up after the API, as it can after a restart of the computer: the API waits and then opens.
+  API_CONTAINER=$(erasure_compose ps -aq api)
+  compose stop postgres
+  docker restart "$API_CONTAINER"
+  stays_closed 10 'without a database'
+  compose start postgres
+  opens 'after the database came back'
   rm -rf "$BUTLER_ERASURE_FOLDER"
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
