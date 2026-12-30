@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 from sqlalchemy import select
-from test_care_journal import PEOPLE, clock, confirm, count, world  # noqa: F401
+from test_care_journal import PEOPLE, Actor, clock, confirm, count, world  # noqa: F401
 
 from app.models import AuditEvent, CareConfirmationReceipt, CareEntry, CareEntryRevision
 
@@ -263,49 +263,75 @@ def test_an_imported_dose_and_night_stay_history(world):  # noqa: F811
     assert nights["trends"]["periods"][0]["nights"] == 0
 
 
+def planned(ref, on):
+    return {
+        "ref": ref,
+        "line": 1,
+        "type": "vaccine",
+        "occurrence": {"precision": "date_only", "on": on},
+        "values": {"name": f"synthetic-{ref}", "status": "planned"},
+    }
+
+
+def vaccines_listed(actor, world):  # noqa: F811
+    seen = actor.post("/reminders", {"journal_id": world.ids["main"]}).json()["vaccines"]
+    return {v["entry_id"]: (v["day"], v["status"]) for v in seen}
+
+
+def corrected(actor, world, entry, revision, **change):  # noqa: F811
+    body = {"journal_id": world.ids["main"], "expected_revision": revision, **change}
+    done = actor.post(f"/entries/{entry['id']}/correct", body)
+    assert done.status_code == 200, done.text
+
+
 def test_an_imported_vaccine_still_to_come_is_listed_and_a_past_plan_is_history(world):  # noqa: F811
     """The owner's decision of 30 December 2026. The clock says 22 December 2026."""
-    a, journal = world.actor("parent-a"), {"journal_id": world.ids["main"]}
-
-    def planned(ref, on):
-        return {
-            "ref": ref,
-            "line": 1,
-            "type": "vaccine",
-            "occurrence": {"precision": "date_only", "on": on},
-            "values": {"name": f"synthetic-{ref}", "status": "planned"},
-        }
-
-    def listed():
-        seen = a.post("/reminders", journal).json()["vaccines"]
-        return [(v["entry_id"], v["day"], v["status"]) for v in seen]
-
-    def correct(entry, revision, **change):
-        body = {**journal, "expected_revision": revision, **change}
-        assert a.post(f"/entries/{entry['id']}/correct", body).status_code == 200
-
-    days = {"past": "2026-12-21", "today": "2026-12-22", "soon": "2026-12-30", "far": "2027-04-01"}
+    a = world.actor("parent-a")
+    days = {
+        "past": "2026-12-21",
+        "today": "2026-12-22",
+        "in14": "2027-01-05",
+        "in15": "2027-01-06",
+        "far": "2027-04-01",
+    }
     saved = send(a, world, "confirm", [planned(ref, on) for ref, on in days.items()])
     assert saved.status_code == 201, saved.text
-    past, now, soon, _ = saved.json()["entries"]
-    due = [(now["id"], days["today"], "due"), (soon["id"], days["soon"], "due")]
-    assert listed() == due
-    # A correction of anything but the date changes nothing.
-    correct(past, 1, note="synthetic note")
-    correct(soon, 1, note="synthetic note")
-    assert listed() == due
-    # The past plan is still in the journal.
-    day = a.post("/timeline", {**journal, "day": days["past"]}).json()
+    past, now, in14, _, _ = saved.json()["entries"]
+    due = {now["id"]: (days["today"], "due"), in14["id"]: (days["in14"], "due")}
+    assert vaccines_listed(a, world) == due
+    # A correction of anything but the date changes nothing, and the past plan is still in the journal.
+    corrected(a, world, past, 1, note="synthetic note")
+    corrected(a, world, in14, 1, note="synthetic note")
+    assert vaccines_listed(a, world) == due
+    day = a.post("/timeline", {"journal_id": world.ids["main"], "day": days["past"]}).json()
     assert past["id"] in json.dumps(day)
-    # A date that a parent moves ahead is a plan again.
-    world.clock.advance(minutes=1)
-    correct(past, 2, occurrence={"precision": "date_only", "on": "2026-12-28"})
-    assert (past["id"], "2026-12-28", "due") in listed()
     # Given: no longer listed.
-    correct(
-        soon,
-        2,
-        values={"status": "given"},
-        occurrence={"precision": "date_only", "on": "2026-12-22"},
-    )
-    assert soon["id"] not in {v[0] for v in listed()}
+    on = {"precision": "date_only", "on": days["today"]}
+    corrected(a, world, in14, 2, values={"status": "given"}, occurrence=on)
+    assert set(vaccines_listed(a, world)) == {now["id"]}
+
+
+def test_a_past_plan_moved_to_another_past_day_stays_history_until_it_lies_ahead(world):  # noqa: F811
+    a = world.actor("parent-a")
+    (entry,) = send(a, world, "confirm", [planned("past", "2026-12-20")]).json()["entries"]
+    world.clock.advance(days=6)  # 28 December
+    a = Actor("parent-a")
+    # The new day is after the import, but had passed when the parent wrote it.
+    corrected(a, world, entry, 1, occurrence={"precision": "date_only", "on": "2026-12-24"})
+    corrected(a, world, entry, 2, note="synthetic note")
+    assert vaccines_listed(a, world) == {}
+    corrected(a, world, entry, 3, occurrence={"precision": "date_only", "on": "2027-01-02"})
+    corrected(a, world, entry, 4, note="another synthetic note")
+    assert vaccines_listed(a, world) == {entry["id"]: ("2027-01-02", "due")}
+
+
+def test_the_day_of_an_import_is_the_journals_own_day(world):  # noqa: F811
+    """23:45 and 00:15 in Paris are one UTC day. A plan for 22 December is history only after midnight there."""
+    world.clock.advance(hours=7, minutes=45)
+    before = send(Actor("parent-a"), world, "confirm", [planned("before", "2026-12-22")])
+    world.clock.advance(minutes=30)
+    a = Actor("parent-a")
+    after = send(a, world, "confirm", [planned("after", "2026-12-22")])
+    assert before.status_code == after.status_code == 201, after.text
+    (kept,) = before.json()["entries"]
+    assert vaccines_listed(a, world) == {kept["id"]: ("2026-12-22", "due")}

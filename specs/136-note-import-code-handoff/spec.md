@@ -103,7 +103,9 @@ A parent reviewed the historical note line by line outside Butler. The result is
 - B8. The entry's history shows "imported from note, line N". The provenance keeps the reference and a digest, which no one sees in the application.
 - B9. An imported entry about the past is history: it does not enter typical nights (spec 141), a dose answers no reminder, and
   a planned vaccine whose date had passed when it was imported is not listed. An imported vaccine that is still to come is
-  listed two weeks before, like a typed one (owner's decision, 30 December 2026; spec 140, R16).
+  listed two weeks before, like a typed one (owner's decision, 30 December 2026; spec 140, R16). A past plan becomes a plan again only when a parent
+  moves its date to that day or later. Another past date or an edited note does not change it. Days are those of the journal's
+  time zone.
 - B10. No migration, grant, role, model or outbound access. The four import routes share the existing 1 MiB request bound.
 
 **Limits a parent must know:** an import can only be undone entry by entry, and nothing can be erased (Q5 above is still open). Before a real import: the sign-in check, one restored backup and a fresh backup.
