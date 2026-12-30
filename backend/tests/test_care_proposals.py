@@ -179,7 +179,7 @@ def test_c1_ago_expressions_and_dated_times_are_exact(text, at):
     "text",
     [
         "bottle at 8",
-        "bottle at noon",
+        "bottle at midnight",
         "biberon ce matin",
         "biberón esta noche",
         "bottle last night",
@@ -261,6 +261,7 @@ def test_c2_premiers_pas_is_not_a_negation():
 )
 def test_c3_hours_and_minutes_combine(text, minutes):
     p = only(text)
+    p["values"].pop("part", None)  # "nap" is named since spec 141
     assert p["type"] == "sleep" and p["status"] == "clear"
     assert p["values"] == {"duration_min": minutes}
     assert p["occurrence"] == {"precision": "exact"}
@@ -464,6 +465,7 @@ def test_an_unresolvable_weekday_is_shown_as_not_understood(text):
 )
 def test_worded_durations_are_read(text, minutes):
     p = only(text)
+    p["values"].pop("part", None)  # "nap" is named since spec 141
     assert p["type"] == "sleep" and p["status"] == "clear"
     assert p["values"] == {"duration_min": minutes}
 

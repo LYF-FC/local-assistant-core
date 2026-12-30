@@ -393,6 +393,13 @@ def configure(connection, password: str) -> None:
                 sql.Identifier(ROLE)
             )
         )
+        # Spec 140 (migration 0064): medicine plans and cleared reminders, append-only.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT ON public.care_medicine_plans, "
+                "public.care_reminder_marks TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         cursor.execute(
             sql.SQL("GRANT INSERT ON public.audit_events TO {}").format(sql.Identifier(ROLE))
         )

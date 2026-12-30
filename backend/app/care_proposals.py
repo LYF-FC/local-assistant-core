@@ -123,9 +123,25 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
         "merienda",
         "fed",
         "nursed",
+        "drank",
+        "drinks",
+        "bu",
+        "boit",
+        "bebio",
+        "bebido",
         "biberón",
     ),
     "sleep": (
+        "dodo",
+        "awake",
+        "up for the day",
+        "wake up",
+        "reveil",
+        "rendormi",
+        "rendort",
+        "despierto",
+        "despierta",
+        "volvio a dormir",
         "slept",
         "sleep",
         "nap",
@@ -222,7 +238,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 DIAPER_DRY = ("dry", "seche", "sec", "seca", "seco")
-DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mojado", "orina")
+DIAPER_WET = ("pee", "peed", "wet", "pipi", "mouille", "mouillee", "mojado", "mojada", "orina")
 DIAPER_DIRTY = (
     "poop",
     "pooped",
@@ -231,6 +247,8 @@ DIAPER_DIRTY = (
     "selle",
     "selles",
     "dirty",
+    "sale",
+    "sucio",
     "sucia",
     "sucio",
     "popo",
@@ -245,7 +263,42 @@ SLEEP_STARTED = (
     "dormido",
     "put down",
 )
-SLEEP_ENDED = ("woke", "wake", "reveille", "desperto", "se reveille", "wake up")
+SLEEP_ENDED = (
+    "woke",
+    "wake",
+    "reveille",
+    "desperto",
+    "se reveille",
+    "wake up",
+    "reveil",
+    "awake",
+    "up for the day",
+    "despierto",
+    "despierta",
+)
+# Night sleep (spec 141), on folded text. Only these words mark a night: the hour never does.
+ASLEEP_AGAIN = re.compile(
+    r"\b(?:rendormi|rendort|asleep again|back to sleep|back asleep|slept again"
+    r"|volvio a dormir(?:se)?|se durmio de nuevo)\b"
+)
+AWAKE = re.compile(r"\b(?:woke|awake|reveille|reveil|desperto|despierto|despierta)e?s?\b")
+NIGHT_MARK = re.compile(
+    r"\b(?:for the night|for the day|for good|pour la nuit|pour la journee|pour de bon"
+    r"|para la noche|del todo|definitif|definitive|definitivement|definitivo|definitivamente"
+    r"|final|overnight|(?:whole|full) night|nuit complete|noche completa)\b"
+)
+# "Nuit de 20h30 a 7h": the word night as the name of a sleep, right before its time.
+NIGHT_RANGE = re.compile(
+    r"\b(?<!cette )(?<!last )(?:nuit|noche|night)\b\s*:?\s*(?:de|from|desde)?\s*(?=\d)"
+)
+WHOLE_NIGHT = re.compile(r"\b(?:nuit complete|(?:whole|full) night|noche completa)\b")
+LAST_NIGHT = re.compile(
+    r"\b(?:last night|(?:la )?nuit derniere|cette nuit|anoche|(?:la )?noche pasada)\b"
+)
+AWAKE_FOR = re.compile(r"\b(?:awake|despiert[oa]|reveille) (?:for |pendant |durante )?\d+\s?min")
+NAP = re.compile(r"\b(?:nap|naps|napped|sieste|siesta)\b")
+# Put to bed is not asleep: it never starts a night by itself.
+PUT_DOWN = re.compile(r"\b(?:put down|put to bed|au lit|mis au lit|acostado|acostada)\b")
 MOOD_WORDS = {
     "happy": ("happy", "heureux", "feliz", "contento"),
     "calm": ("calm", "calme", "tranquilo"),
@@ -293,6 +346,47 @@ MEAL = re.compile(
     + "|".join(f"(?P<{name}>{words})" for name, words in MEALS.items())
     + r")\b"
 )
+# Spoken words written out (spec 137), turned into forms the rules below already read. Only the reading uses
+# them: the parent's own words are shown, and saved in a note, as they were.
+MILLILITRES = re.compile(r"(?<=\d)\s*(?:millilit(?:re|er)s?|mililitros?)\b", re.IGNORECASE)
+# "Midi et demi", "midi moins le quart" and "le repas de midi" are not twelve o'clock: they stay as written.
+NOON = re.compile(
+    r"(?<!apr[eè]s[- ])(?<!\bde )(?<!\bdu )(?:\b(?P<at>al|ce)\s+)?\b(?:noon|midday|midi|mediod[ií]a)\b"
+    r"(?!\s+(?:et|moins|y|menos|and|\d|trente|quinze))",
+    re.IGNORECASE,
+)
+# "12h05 : dodo", the way the parents write their notes: the line starts with its time.
+LEADING_TIME = re.compile(r"^\s*(?=(?:[01]?\d|2[0-3])\s?h\s?(?:[0-5]\d)?\s*:\s)", re.IGNORECASE)
+_CLOCK = (
+    r"(?:(?P<{0}h12>\d{{1,2}})(?:[:.h](?P<{0}m12>[0-5]\d))?\s*(?P<{0}ap>[ap])\.?m(?![a-z])\.?"
+    r"|(?P<{0}h24>[01]?\d|2[0-3])(?:\s*(?:h|heures?)(?![a-z])\s*(?P<{0}mh>[0-5]\d)?|:(?P<{0}mc>[0-5]\d))(?!\d))"
+)
+# "de 13h a 14h20", "from 1 PM to 2:20 PM", "13:00 - 14:20", on folded text. Both ends carry their own hour mark.
+RANGE = re.compile(
+    r"(?:\b(?:from|de|desde|at|a)\s+)?(?:\blas?\s+)?(?<![\w:.,/])"
+    + _CLOCK.format("a")
+    + r"\s*(?:[-–—]|\b(?:to|until|till|a|hasta|jusqu['’ ]?a)\b)\s*(?:las?\s+)?"
+    + _CLOCK.format("b")
+)
+WRITTEN_TEXT = {"milestone", "observation", "appointment"}
+# "Slept until 14h", "nap 13h": a time of day, not fourteen or thirteen hours of sleep.
+UNTIL_OR_SINCE = re.compile(
+    r"\b(?:at|a|las|vers|around|until|till|to|from|since|before|after|depuis|avant|apres|hasta|desde|jusqu['’ ]?a)\s*$"
+)
+LONGEST_WRITTEN_HOURS = 12
+# "From 1 to 2:20 PM": one half of the day for both, when the first hour is the smaller one.
+SHARED_HALF = re.compile(
+    r"\bfrom\s+(?P<a>\d{1,2})(?P<am>:[0-5]\d)?\s+(?:to|until)\s+(?P<b>\d{1,2})(?::[0-5]\d)?\s*(?P<h>[ap])\.?m\b",
+    re.IGNORECASE,
+)
+# "Dodo 20h30": an hour that can be no length, without "at".
+BARE_HOUR = re.compile(
+    r"(?<![\w:.,/-])(?<!- )(?:1[3-9]|2[0-3]|0\d)\s?h\s?(?:[0-5]\d)?(?!\w|\s*-)", re.IGNORECASE
+)
+ONE_CLOCK = re.compile(r"(?<![\w:.,/])" + _CLOCK.format("a"))
+# What ``from_to`` writes for the start and the length of a range.
+RANGE_START = re.compile(r"at (?P<h>\d{2}):(?P<m>\d{2}) \d{1,4} min\b")
+LONGEST_RANGE = {"sleep": 16 * 60, "feeding": 3 * 60}
 CONJUNCTION = re.compile(r"\s+(?:and|et|y|with|avec|con|&)\s+|,", re.IGNORECASE)
 SPLITTERS = re.compile(
     r"[;!?\n]+|(?<!\b[ap]\.m)\.(?=\s|$)|\s+(?:then|puis|ensuite|luego|despues|después)\s+",
@@ -397,7 +491,7 @@ DURATION_HINT = re.compile(
 )
 LEFTOVER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*")
 UNITLESS_TEMPERATURE = re.compile(
-    r"(?<![\w.,:/])(?P<n>\d{2,3}(?:[.,]\d{1,2})?)\s*°?(?![\w:/]|\s*[a-z]|[.,]\d)"
+    r"(?<![\w.,:/])(?P<n>\d{2,3}(?:[.,]\d{1,2})?)\s*(?:°|(?:degrees?|degres?|grados?)(?![a-z]))?(?![\w:/]|\s*[a-z]|[.,]\d)"
 )
 NEGATION = re.compile(
     r"\b(?:no|non|not|never|none|nothing|without|nunca|nada|ningun[oa]?|ni|sin|sans|jamais"
@@ -506,7 +600,7 @@ MEDICINE_AMOUNT = re.compile(
 )
 MINUTES = re.compile(r"(?<![\w.])(?P<n>\d{1,4})\s*(?:min|mins|minutes?|mn)\b", re.IGNORECASE)
 TEMPERATURE = re.compile(
-    r"(?<![\w.])(?P<n>\d{2}(?:[.,]\d)?)\s*(?:°\s*(?P<u1>[cf])?|(?P<u2>[cf])\b|degrees?\s*(?P<u3>[cf])?|degres?\s*(?P<u4>[cf])?)",
+    r"(?<![\w.])(?P<n>\d{2}(?:[.,]\d)?)\s*(?:°\s*(?P<u1>[cf])?|(?P<u2>[cf])\b|degrees?\s*(?P<u3>[cf])?|degr[eé]s?\s*(?P<u4>[cf])?)",
     re.IGNORECASE,
 )
 WEIGHT_KG = re.compile(r"(?<![\w.])(?P<n>\d{1,2}(?:[.,]\d{1,3})?)\s*kg\b", re.IGNORECASE)
@@ -526,7 +620,9 @@ VITAMIN = re.compile(r"\b(?:vitamin|vitamine|vitamina)\s+(?P<l>[a-eA-E]\d?)\b", 
 
 
 def fold(text: str) -> str:
-    stripped = unicodedata.normalize("NFKD", text.lower())
+    # "Couche" is a nappy and "couché" is put to bed: only the accent tells them apart.
+    lowered = re.sub(r"\bcouché(?=e?s?\b)", "couch#", text.lower())
+    stripped = unicodedata.normalize("NFKD", lowered)
     return "".join(c for c in stripped if not unicodedata.combining(c))
 
 
@@ -535,7 +631,10 @@ def has(text: str, words: tuple[str, ...]) -> bool:
 
 
 def classify(folded: str) -> list[str]:
-    return [name for name, words in KEYWORDS.items() if has(folded, words)]
+    folded = re.sub(r"\bau reveil\b", " ", folded)  # "biberon au reveil" is a bottle
+    found = [name for name, words in KEYWORDS.items() if has(folded, words)]
+    night = NIGHT_RANGE.search(folded) or WHOLE_NIGHT.search(folded)
+    return found or (["sleep"] if night else [])
 
 
 def number(raw: str) -> str:
@@ -549,6 +648,257 @@ def only_details(piece: str) -> bool:
     for pattern in (CLOCK, MEDICINE_AMOUNT, ML, MINUTES, TEMPERATURE):
         piece = pattern.sub(" ", piece)
     return re.search(r"[^\W\d_]", DAY_WORDS.sub(" ", fold(piece))) is None
+
+
+def spoken(text: str) -> str:
+    """ "120 millilitres a midi" as "120 ml a 12:00" (spec 137)."""
+    text = LEADING_TIME.sub("at ", MILLILITRES.sub(" ml", text))
+    return NOON.sub(lambda m: "at 12:00" if m["at"] else "12:00", text)
+
+
+def clock_minutes(match: re.Match, end: str) -> int | None:
+    if match[f"{end}ap"]:
+        hour = int(match[f"{end}h12"])
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if match[f"{end}ap"] == "p" else 0)
+        return hour * 60 + int(match[f"{end}m12"] or 0)
+    return int(match[f"{end}h24"]) * 60 + int(match[f"{end}mh"] or match[f"{end}mc"] or 0)
+
+
+def time_of_day(word: str, text: str) -> bool:
+    """ "13h", or "7h" in "until 7h" and "from 2h to 4h": the time is asked, not the length."""
+    folded, word = fold(text), fold(word)
+    hour = re.match(r"\d+", word)
+    if hour is None:
+        return False
+    return (
+        int(hour[0]) > LONGEST_WRITTEN_HOURS
+        or word.startswith("0")
+        or (
+            re.fullmatch(r"\d+\s*h\s*\d*", word) is not None
+            and UNTIL_OR_SINCE.search(folded[: folded.find(word)]) is not None
+        )
+        or RANGE.search(folded) is not None
+    )
+
+
+def length_or_start(work: str) -> str | None:
+    """ "Sieste de 1h a 2h20" is an hour at 2:20 or a nap from 1:00: the parent says which."""
+    found = list(RANGE.finditer(fold(work)))
+    if len(found) != 1 or not may_be_length(found[0]):
+        return None
+    start, end = clock_minutes(found[0], "a"), clock_minutes(found[0], "b")
+    if (end - start) % (24 * 60) > 5 * 60:
+        return None  # "sieste de 1h30 a 14h": nobody naps from 1:30 to 14:00
+    length = shown(f"{start // 60}h{start % 60:02d}")
+    return (
+        f"{length} is read as the length. Is that right? If not, correct the time and the length."
+    )
+
+
+def may_be_length(match: re.Match) -> bool:
+    """ "1h30" to "4h" can be a length; "1:30", "13h" and "1 PM" cannot."""
+    return match["ah24"] is not None and match["amc"] is None and 1 <= int(match["ah24"]) <= 4
+
+
+def sleep_words(
+    work: str, now: datetime, zone: ZoneInfo
+) -> tuple[str, int | None, str | None, str | None]:
+    """Read what kind of sleep the words name: ``(text, length, part, phase)``.
+
+    ``part`` is "night", "nap", "waking" or None when the words do not say it. "Last night" becomes the day before for
+    an evening time and today for a morning one. The text keeps only what the later rules still have to read.
+    """
+
+    def half(m: re.Match) -> str:
+        if not int(m["a"]) < int(m["b"]) < 12:
+            return m[0]
+        end = m.end("am") if m["am"] else m.end("a")
+        return f"{m[0][: end - m.start()]} {m['h']}m{m[0][end - m.start() :]}"
+
+    def without(text: str, *patterns: re.Pattern) -> str:
+        for pattern in patterns:
+            for m in pattern.finditer(fold(text)):
+                text = text[: m.start()] + " " * (m.end() - m.start()) + text[m.end() :]
+        return text
+
+    work = SHARED_HALF.sub(half, work)
+    folded = fold(work)
+    if len(folded) != len(work):
+        return work, None, None, None
+    named, night = NAP.search(folded), NIGHT_MARK.search(folded) or NIGHT_RANGE.search(folded)
+    last, again = LAST_NIGHT.search(folded), ASLEEP_AGAIN.search(folded)
+    woke = AWAKE.search(folded) is not None
+    ended = has(folded, SLEEP_ENDED)
+    part = "nap" if named and not night else "night" if night and not named else None
+    work = without(work, NIGHT_MARK, NIGHT_RANGE)
+    folded = fold(work)
+    bare = list(BARE_HOUR.finditer(folded))
+    if (
+        len(bare) == 1
+        and not CLOCK.search(work)
+        and not RANGE.search(folded)
+        and not UNTIL_OR_SINCE.search(folded[: bare[0].start()])
+    ):
+        work = f"{work[: bare[0].start()]}at {work[bare[0].start() :]}"
+        folded = fold(work)
+    length = None
+    if again:
+        part = "waking"
+        times = list(ONE_CLOCK.finditer(folded))
+        if woke and len(times) == 2 and times[0].end() <= again.start() <= times[1].start():
+            start, end = clock_minutes(times[0], "a"), clock_minutes(times[1], "a")
+            same = bool(times[0]["aap"]) == bool(times[1]["aap"])
+            if same and start is not None and end is not None and 1 <= (end - start) % 1440 <= 720:
+                length = (end - start) % 1440
+                rest = folded[: times[0].start()] + folded[times[1].end() :]
+                days = " ".join(m[0] for m in DAY_WORDS.finditer(rest))
+                work = f"awake at {start // 60:02d}:{start % 60:02d} {length} min {days}"
+                work += " last night" if last else ""
+    if length is None:
+        if woke and not night and not named and RANGE.search(folded):
+            part = "waking"
+        work, length = from_to(work, "sleep", length_words=part not in {"night", "waking"})
+        if length is None and woke and part is None and AWAKE_FOR.search(folded):
+            part = "waking"
+    clock = CLOCK.search(work)
+    hour = read_hour(clock) if last and clock is not None else None
+    # "Cette nuit", said in the evening, can be the night that begins: then the day is asked.
+    begins = last is not None and "cette nuit" in last[0] and now.astimezone(zone).hour >= 18
+    if hour is not None and not begins:
+        work = without(work, LAST_NIGHT) + (" yesterday" if hour >= 12 else " today")
+        if part is None:
+            part = "waking" if ended else "night"
+    if PUT_DOWN.search(folded):
+        part = None
+    phase = None
+    if part == "night":
+        phase = "slept" if length else "ended" if ended else "started"
+    return work, length, part, phase
+
+
+def read_hour(match: re.Match) -> int | None:
+    if match["ampm"]:
+        hour = int(match["h2"])
+        return hour % 12 + (12 if match["ampm"][0].lower() == "p" else 0) if hour <= 12 else None
+    return int(match["h1"] or match["h3"])
+
+
+def from_to(work: str, entry_type: str, *, length_words: bool = True) -> tuple[str, int | None]:
+    """A sleep or feeding "de 13h a 14h20" as its start and its length: "at 13:00 80 min", and the 80.
+
+    Anything less plain is left as written, so its times are asked: two ranges, a length written as well, one
+    end with am or pm and the other without, or a length no single sleep or feeding has.
+    """
+    folded = fold(work)
+    found = list(RANGE.finditer(folded))
+    if entry_type not in LONGEST_RANGE or len(found) != 1 or len(folded) != len(work):
+        return work, None
+    (match,) = found
+    start, end = clock_minutes(match, "a"), clock_minutes(match, "b")
+    rest = folded[: match.start()] + " " + folded[match.end() :]
+    if (
+        start is None
+        or end is None
+        or (length_words and may_be_length(match))
+        or bool(match["aap"]) != bool(match["bap"])
+        or DURATION_UNIT.search(rest)
+        or CLOCK.search(rest)
+    ):
+        return work, None
+    length = (end - start) % (24 * 60)
+    if not 1 <= length <= LONGEST_RANGE[entry_type]:
+        return work, None
+    written = f" at {start // 60:02d}:{start % 60:02d} {length} min "
+    return work[: match.start()] + written + work[match.end() :], length
+
+
+def readings(day: date, clock: tuple[int, int], zone: ZoneInfo) -> list[datetime]:
+    """The instants a local time can mean: one, two in the hour that is repeated in autumn, none in the one skipped."""
+    wall = datetime.combine(day, time(*clock))
+    found = []
+    for fold_ in (0, 1):
+        at = wall.replace(tzinfo=zone, fold=fold_).astimezone(UTC)
+        if at not in found and at.astimezone(zone).replace(tzinfo=None) == wall:
+            found.append(at)
+    return found
+
+
+def elapsed(starts: list[dict], work: str, length: int, zone: ZoneInfo) -> int | None:
+    """Real minutes between the two local times of a range, or None when a clock change leaves them open.
+
+    ``length`` is the difference on the clock face. Every start the parent can still choose has to give the same answer.
+    """
+    written = RANGE_START.search(work)
+    found: set[int | None] = set()
+    for occurrence in starts:
+        if "at" not in occurrence or written is None:
+            continue
+        at = datetime.fromisoformat(occurrence["at"])
+        local = at.astimezone(zone).replace(tzinfo=None)
+        end = local + timedelta(minutes=length)
+        ends = readings(end.date(), (end.hour, end.minute), zone)
+        skipped = (
+            local.hour * 60 + local.minute - int(written["h"]) * 60 - int(written["m"])
+        ) % 720
+        single = not skipped and len(ends) == 1
+        found.add(round((ends[0] - at).total_seconds() / 60) if single else None)
+    if not found:
+        return length
+    return found.pop() if len(found) == 1 else None
+
+
+def ends_later(occurrence: dict, length: int, now: datetime, zone: ZoneInfo) -> dict | None:
+    """ "Slept from 20:00 to 7:00", said at 21:00: it cannot have ended, so the day is asked."""
+    if "at" not in occurrence:
+        return None
+    start = datetime.fromisoformat(occurrence["at"])
+    if start + timedelta(minutes=length) <= now + timedelta(minutes=FUTURE_TOLERANCE_MINUTES):
+        return None
+    local = start.astimezone(zone)
+    day, clock = local.date() - timedelta(days=1), (local.hour, local.minute)
+    text = "The day before at that time"
+    # The hour the clocks repeat gives two answers. For the one they skip, the parent sets the time.
+    before = [
+        (
+            text if len(meant) == 1 else f"{text}, the {name} one",
+            {"precision": "exact", "at": iso_utc(at)},
+        )
+        for meant in [readings(day, clock, zone)]
+        for name, at in zip(("first", "second"), meant, strict=False)
+    ]
+    return choose_when(
+        "That would end later than now. Which start did you mean?",
+        [*before, *NOW_OR_NO_TIME],
+    )
+
+
+def listed_foods(pieces: list[str]) -> list[str]:
+    """ "Ate carrots, chicken and pasta" is one meal. The words after a comma are foods only in a list that ends in
+    "and", with at most three words each; "ate carrots, went to the park" stays two pieces."""
+
+    def items(piece: str) -> list[str] | None:
+        plain = CLOCK.sub(" ", spoken(piece))
+        plain = MEAL.sub(" ", fold(plain))
+        names = [n for n in CONJUNCTION.split(plain) if n and n.strip()]
+        short = all(len(n.split()) <= 3 and not re.search(r"\d", n) for n in names)
+        return names if names and short and not classify(plain) else None
+
+    result: list[str] = []
+    index = 0
+    while index < len(pieces):
+        end = index
+        if EAT_VERBS.search(pieces[index]):
+            for later in range(index + 1, len(pieces)):
+                if items(pieces[later]) is None:
+                    break
+                if AND_SPLIT.search(pieces[later]):
+                    end = later
+                    break
+        result.append(", ".join(pieces[index : end + 1]))
+        index = end + 1
+    return result
 
 
 def same_meal(before: str, piece: str) -> bool:
@@ -576,10 +926,8 @@ def grouped(text: str) -> list[tuple[str, int]]:
     """The pieces of the text, each with the number of the sentence it came from (see `questioned`)."""
     result: list[tuple[str, int]] = []
     for sentence, part in enumerate(SPLITTERS.split(text)):
-        for piece in re.split(r",\s*(?=\D)", part or ""):
-            piece = piece.strip(" ,")
-            if not piece:
-                continue
+        pieces = [p.strip(" ,") for p in re.split(r",\s*(?=\D)", part or "")]
+        for piece in listed_foods([p for p in pieces if p]):
             # "Doliprane, 2,5 ml, à 8h" is one event (spec 129).
             if result and result[-1][1] == sentence and only_details(piece):
                 result[-1] = (f"{result[-1][0]}, {piece}", sentence)
@@ -594,7 +942,19 @@ def grouped(text: str) -> list[tuple[str, int]]:
                         result.append((half.strip(), sentence))
             else:
                 result.append((piece, sentence))
-    return result[:20]
+    joined: list[tuple[str, int]] = []
+    for piece, sentence in result:
+        # "Woke at 2h, asleep again at 2h40" is one waking (spec 141).
+        if (
+            joined
+            and joined[-1][1] == sentence
+            and ASLEEP_AGAIN.search(fold(piece))
+            and AWAKE.search(fold(joined[-1][0]))
+        ):
+            joined[-1] = (f"{joined[-1][0]}, {piece}", sentence)
+        else:
+            joined.append((piece, sentence))
+    return joined[:20]
 
 
 def iso_utc(at: datetime) -> str:
@@ -751,6 +1111,24 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             "at": iso_utc(datetime.combine(day, time(*clock), tzinfo=zone)),
         }
 
+    def choices(day: date, text: str | None = None) -> list[tuple[str, dict]]:
+        """The answers one day gives: two in the hour the clocks repeat. A time they skipped says what it became."""
+        if clock is None:
+            return [(text or day.isoformat(), on(day))]
+        meant = readings(day, clock, zone)
+        told = f"{clock[0]:02d}:{clock[1]:02d}"
+        where = text or day.isoformat()
+        if len(meant) == 2:
+            return [
+                (f"{where}, the {name} {told}", {"precision": "exact", "at": iso_utc(at)})
+                for name, at in zip(("first", "second"), meant, strict=True)
+            ]
+        occurrence = on(day)
+        if not meant:
+            later = datetime.fromisoformat(occurrence["at"]).astimezone(zone)
+            return [(f"{where} at {later:%H:%M}, as {told} did not exist", occurrence)]
+        return [(text or occurrence["at"], occurrence)]
+
     def is_future(occurrence: dict) -> bool:
         if entry_type == "appointment":
             return False
@@ -760,9 +1138,6 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
             return False
         at = datetime.fromisoformat(occurrence["at"])
         return (at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
-
-    def label(occurrence: dict) -> str:
-        return occurrence.get("on") or occurrence["at"]
 
     blanked = "".join(blank)
     if ago is not None:
@@ -775,7 +1150,7 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         days = [today - timedelta(days=back or 7)]
         if back == 0:
             days.insert(0, today)
-        options = [(label(o), o) for o in map(on, days) if not is_future(o)]
+        options = [c for day in days for c in choices(day) if not is_future(c[1])]
         if not options or not all(occurrence_is_valid(o) for _, o in options):
             return exact, None, blanked, understood
         prompt = (
@@ -785,7 +1160,7 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         )
         return exact, choose_when(prompt, [*options, *NOW_OR_NO_TIME]), blanked, []
     elif dates:
-        usable: list[tuple[dict, bool]] = []
+        usable: list[tuple[date, bool]] = []
         for day, written in dates:
             moved = False
             if day > today and entry_type != "appointment" and not written:
@@ -794,21 +1169,21 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
                 except ValueError:
                     continue
             if occurrence_is_valid(on(day)) and not is_future(on(day)):
-                usable.append((on(day), moved))
+                usable.append((day, moved))
         if len(usable) > 1:
             prompt = "That date can be read two ways. Which did you mean?"
-            options = [(label(o), o) for o, _ in usable]
+            options = [c for day, _ in usable for c in choices(day)]
             return exact, choose_when(prompt, options), blanked, []
         if len(usable) == 1 and usable[0][1]:
             prompt = "That date is later than today. Which did you mean?"
-            options = [(label(usable[0][0]), usable[0][0]), *NOW_OR_NO_TIME]
+            options = [*choices(usable[0][0]), *NOW_OR_NO_TIME]
             return exact, choose_when(prompt, options), blanked, []
         if not usable:
             if not occurrence_is_valid(on(dates[0][0])):
                 return exact, None, blanked, understood
             prompt = "That date is later than today. Which did you mean?"
             return exact, choose_when(prompt, NOW_OR_NO_TIME), blanked, []
-        occurrence = usable[0][0]
+        occurrence = on(usable[0][0])
     else:
         back = offsets[0] if offsets else 0
         occurrence = exact if clock is None and not back else on(today - timedelta(days=back))
@@ -817,12 +1192,28 @@ def read_when(work: str, now: datetime, zone: ZoneInfo, entry_type: str | None):
         if is_future(occurrence):
             if back:
                 return exact, None, blanked, understood
-            earlier = on(today - timedelta(days=1))
-            options = [("Yesterday at that time", earlier), ("Now (entry time)", exact)]
+            earlier = choices(today - timedelta(days=1), "Yesterday at that time")
+            options = [*earlier, ("Now (entry time)", exact)]
             question = choose_when("That time is later than now. Which did you mean?", options)
             return occurrence, question, blanked, []
     if not occurrence_is_valid(occurrence):
         return exact, None, blanked, understood
+    if clock is not None and "at" in occurrence:
+        day = datetime.fromisoformat(occurrence["at"]).astimezone(zone).date()
+        meant = readings(day, clock, zone)
+        if len(meant) == 2:
+            shown_clock = f"{clock[0]:02d}:{clock[1]:02d}"
+            options = [
+                (f"The first {shown_clock}", {"precision": "exact", "at": iso_utc(meant[0])}),
+                (f"The second {shown_clock}", {"precision": "exact", "at": iso_utc(meant[1])}),
+            ]
+            prompt = "The clocks went back then, so that time came twice. Which one?"
+            return exact, choose_when(prompt, options), blanked, []
+        if not meant:
+            later = datetime.fromisoformat(occurrence["at"]).astimezone(zone)
+            options = [(f"{later:%H:%M}", occurrence), *NOW_OR_NO_TIME]
+            prompt = "The clocks went forward then, so that time did not exist. When was it?"
+            return exact, choose_when(prompt, options), blanked, []
     return occurrence, None, blanked, []
 
 
@@ -918,6 +1309,17 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
                         break
                     groups = m.groupdict()
                     hours = int(groups.get("h") or 0)
+                    # "Dodo 02h30" is half past two; "2h30" is a length.
+                    clock = hours > LONGEST_WRITTEN_HOURS or m.group().startswith("0")
+                    others = folded[: m.start()] + folded[m.end() :]
+                    if clock or (
+                        hours
+                        and (
+                            UNTIL_OR_SINCE.search(folded[: m.start()])
+                            or re.search(r"\d\s?h\s?\d", others)
+                        )
+                    ):
+                        break
                     minutes = int(groups.get("m") or groups.get("m3") or 0)
                     values["duration_min"] = hours * 60 + minutes
                     used["duration_min"] = m.span()
@@ -1005,6 +1407,42 @@ def followups_for(entry_type: str, values: dict) -> list[dict]:
     if entry_type == "medicine" and "name" not in values:
         result.append({"field": "name", "kind": "text", "label": "Which medicine was it?"})
     return result
+
+
+def one_night(proposals: list[dict], sentences: list[int]) -> None:
+    """ "Endormi a 20h30, reveil definitif a 7h" is one night: the end the parent named also names the start."""
+    for index in range(len(proposals) - 1):
+        first, second = proposals[index], proposals[index + 1]
+        if (
+            sentences[index] == sentences[index + 1]
+            and first["type"] == second["type"] == "sleep"
+            and first["values"].get("phase") == "started"
+            and "part" not in first["values"]
+            and second["values"].get("phase") == "ended"
+            and second["values"].get("part") == "night"
+        ):
+            first["values"]["part"] = "night"
+            first["followups"] = [f for f in first["followups"] if f["field"] != "part"]
+
+
+def which_sleep(
+    entry_type: str, values: dict, occurrence: dict, now: datetime, zone: ZoneInfo
+) -> list[dict]:
+    """Ask what a sleep was only where it could belong to a night. The hour decides to ask, never the answer."""
+    if entry_type != "sleep" or "part" in values or occurrence["precision"] != "exact":
+        return []
+    at = datetime.fromisoformat(occurrence["at"]) if "at" in occurrence else now
+    hour = at.astimezone(zone).hour
+    if not (hour < 12 if values.get("phase") == "ended" else hour >= 18 or hour < 4):
+        return []
+    return [
+        {
+            "field": "part",
+            "kind": "choice",
+            "label": "Night, nap, or a waking during the night? (optional)",
+            "options": ["night", "nap", "waking"],
+        }
+    ]
 
 
 def amount_check(entry_type: str, values: dict) -> str | None:
@@ -1178,7 +1616,8 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
             # The time is read here too (D2): a clear time is carried to whatever type is chosen; a
             # time that needs a question, or was not understood, is asked in its own question and
             # the item is not ready until that is answered.
-            work = fragment if len(folded) == len(fragment) else folded
+            heard = spoken(fragment)
+            work = heard if len(fold(heard)) == len(heard) else fold(heard)
             occurrence, when_q, blanked, unclear_time = read_when(work, now, zone, None)
             hint_words, _ = unclear_parts("observation", blanked)
             when_question = ask_question(when_q, occurrence, [*unclear_time, *hint_words], [], None)
@@ -1197,10 +1636,37 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
             )
             continue
         entry_type = matches[0]
-        work = fragment if len(folded) == len(fragment) else folded
+        # A text that is saved keeps the parent's own words.
+        heard = fragment if entry_type in WRITTEN_TEXT else spoken(fragment)
+        part, phase = None, None
+        if entry_type == "sleep":
+            work, length, part, phase = sleep_words(heard, now, zone)
+        else:
+            work, length = from_to(heard, entry_type)
+        work = work if len(fold(work)) == len(work) else fold(work)
         occurrence, question, blanked, unclear_time = read_when(work, now, zone, entry_type)
+        minutes = length
+        if length:
+            asked_starts = [o["occurrence"] for o in question["options"]] if question else []
+            minutes = elapsed(asked_starts or [occurrence], work, length, zone)
+            if question is None:
+                question = ends_later(occurrence, minutes or length, now, zone)
+                if question is not None:
+                    asked_starts = [o["occurrence"] for o in question["options"]]
+                    minutes = elapsed(asked_starts, work, length, zone)
         used: dict = {}
         values = values_for(entry_type, blanked, fold(blanked), used)
+        if part:
+            values["part"] = part
+            if part == "waking" and "duration_min" in values:
+                values.pop("phase", None)
+            elif part == "night":
+                values["phase"] = phase
+        clock_change = length is not None and minutes is None and "duration_min" in values
+        if clock_change:
+            del values["duration_min"]
+        elif length is not None and "duration_min" in values:
+            values["duration_min"] = minutes
         if value_problem(entry_type, values):
             # A half-understood value is dropped rather than guessed; it is then shown as unused.
             values = {k: v for k, v in values.items() if not value_problem(entry_type, {k: v})}
@@ -1208,18 +1674,34 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 values = {}
         leftover = blanked
         for key, (start, end) in used.items():
-            if key in values:
+            if key in values or (key == "duration_min" and clock_change):
                 leftover = leftover[:start] + " " * (end - start) + leftover[end:]
         sentence, extra_followups = None, []
         if entry_type == "temperature" and "value" not in values:
             sentence, extra_followups, leftover = unit_check(leftover, values)
+        if entry_type == "sleep" and "duration_min" in values and length is None:
+            sentence = length_or_start(heard)
         if (check := amount_check(entry_type, values)) is not None:
             sentence = f"{sentence} {check}" if sentence else check
         hint_words, numbers = unclear_parts(entry_type, leftover)
         keep_label, length_followups = None, []
-        if entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
+        ask_length = {
+            "field": "duration_min",
+            "kind": "number",
+            "label": "How long, in minutes? (optional)",
+        }
+        if clock_change:
+            change = "The clocks changed then. Enter the length after, or save without it."
+            sentence = f"{sentence} {change}" if sentence else change
+            keep_label = "Save without the length"
+            length_followups = [ask_length]
+        elif (
+            entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded)
+        ):
             # The length was written but not read: ask for the length, never for the time.
-            length = [w for w in hint_words if DURATION_HINT.search(fold(w))]
+            length = [
+                w for w in hint_words if DURATION_HINT.search(fold(w)) and not time_of_day(w, heard)
+            ]
             words = [*length, *numbers][:4]
             if words:
                 hint_words = [w for w in hint_words if w not in length]
@@ -1232,13 +1714,7 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 else:
                     sentence = f"{length_sentence} leave it out."
                     keep_label = None
-                length_followups = [
-                    {
-                        "field": "duration_min",
-                        "kind": "number",
-                        "label": "How long, in minutes? (optional)",
-                    }
-                ]
+                length_followups = [ask_length]
         question = ask_question(
             question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
         )
@@ -1257,12 +1733,14 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 "question": question,
                 "followups": [
                     *followups_for(entry_type, values),
+                    *which_sleep(entry_type, values, occurrence, now, zone),
                     *extra_followups,
                     *length_followups,
                 ],
             }
         )
     share_times(proposals, [sentence for _, sentence in pieces])
+    one_night(proposals, [sentence for _, sentence in pieces])
     if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):
         raise RuntimeError("care proposal produced an entry type outside ENTRY_TYPES")
     return proposals

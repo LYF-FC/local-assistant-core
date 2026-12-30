@@ -24,7 +24,7 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0063_care_food_decisions"
+HEAD = "0064_care_medicine_plans"
 PREVIOUS = "0053_pdf_upload_limits"
 ALPHA = "family_alpha"
 

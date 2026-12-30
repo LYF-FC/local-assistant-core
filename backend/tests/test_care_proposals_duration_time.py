@@ -37,6 +37,7 @@ def only(text):
 )
 def test_a_worded_quarter_duration_is_read_exactly(text, minutes):
     p = only(text)
+    p["values"].pop("part", None)  # "nap" is named since spec 141
     assert p["type"] == "sleep" and p["status"] == "clear"
     assert p["values"] == {"duration_min": minutes}
 
@@ -92,6 +93,7 @@ def test_a_duration_with_a_quantity_word_beside_it_is_never_read_as_a_round_one(
 )
 def test_plain_durations_are_still_clear(text, minutes):
     p = only(text)
+    p["values"].pop("part", None)  # "nap" is named since spec 141
     assert p["status"] == "clear" and p["values"] == {"duration_min": minutes}
 
 

@@ -44,7 +44,7 @@ from app.models import (
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0063_care_food_decisions"  # the migration head; the change here is 0058
+HEAD = "0064_care_medicine_plans"  # the migration head; the change here is 0058
 PREVIOUS = "0057_care_journal"
 SUBJECT_A = "synthetic-subject-parent-a"
 SUBJECT_B = "synthetic-subject-parent-b"

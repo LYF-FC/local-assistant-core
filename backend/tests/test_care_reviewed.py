@@ -223,3 +223,40 @@ def test_the_audit_trail_holds_counts_and_never_contents(world):  # noqa: F811
     assert len(found) == 2 and len(proofs) == 3
     for private in ("rest of the bottle", "L001", SOURCE, "\U0001f60a"):
         assert private not in trail
+
+
+def test_an_imported_dose_and_night_stay_history(world):  # noqa: F811
+    """Specs 140 and 141: through the real import, a dose answers no reminder and a night is not typical."""
+    a, journal = world.actor("parent-a"), {"journal_id": world.ids["main"]}
+    plan = {
+        "kind": "vitamin",
+        "name": "synthetic-vitamin",
+        "when": "daily",
+        "starts_on": "2026-12-20",
+    }
+    body = {**journal, "plan_id": str(uuid.uuid4()), "expected_revision": 0, "active": True}
+    assert a.post("/plans", {**body, "content": plan}).status_code == 201
+    items = [
+        {
+            "ref": "L100-1",
+            "line": 100,
+            "type": "medicine",
+            "occurrence": {"precision": "exact", "at": "2026-12-22T08:00:00Z"},
+            "values": {"kind": "vitamin", "name": "synthetic-vitamin"},
+        },
+        {
+            "ref": "L101-1",
+            "line": 101,
+            "type": "sleep",
+            "occurrence": {"precision": "exact", "at": "2026-12-20T19:30:00Z"},
+            "values": {"phase": "slept", "part": "night", "duration_min": 630},
+        },
+    ]
+    saved = send(a, world, "confirm", items)
+    assert saved.status_code == 201, saved.text
+    seen = a.post("/reminders", journal).json()
+    today = [r for r in seen["reminders"] if r["day"] == "2026-12-22"]
+    assert [r["status"] for r in today] == ["due"] and seen["unclear"] == []
+    nights = a.post("/nights", journal).json()
+    assert [n["span_min"] for n in nights["nights"]] == [630]
+    assert nights["trends"]["periods"][0]["nights"] == 0

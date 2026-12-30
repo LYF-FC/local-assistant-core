@@ -41,7 +41,7 @@ pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
 PREVIOUS = "0056_background_ocr_jobs"
-HEAD = "0063_care_food_decisions"  # the migration head; the care changes are 0057 and 0063
+HEAD = "0064_care_medicine_plans"  # the migration head; the care changes are 0057, 0063 and 0064
 TABLES = (
     "care_journals",
     "care_journal_members",
@@ -49,6 +49,8 @@ TABLES = (
     "care_entry_revisions",
     "care_confirmation_receipts",
     "care_food_decisions",
+    "care_medicine_plans",
+    "care_reminder_marks",
 )
 EXPECTED = {
     "care_journals": {"SELECT"},
@@ -57,6 +59,8 @@ EXPECTED = {
     "care_entry_revisions": {"SELECT", "INSERT"},
     "care_confirmation_receipts": {"SELECT", "INSERT"},
     "care_food_decisions": {"SELECT", "INSERT"},
+    "care_medicine_plans": {"SELECT", "INSERT"},
+    "care_reminder_marks": {"SELECT", "INSERT"},
 }
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
@@ -148,7 +152,7 @@ def world(fresh_database):
 # --- schema, downgrade and grants -------------------------------------------------------------
 
 
-def test_the_migration_creates_the_six_tables_and_four_guards_and_refuses_a_populated_downgrade(
+def test_the_migration_creates_the_eight_tables_and_four_guards_and_refuses_a_populated_downgrade(
     fresh_database,
 ):
     db_ns = fresh_database()
@@ -226,6 +230,8 @@ def test_the_runtime_role_holds_exactly_the_reviewed_privileges(fresh_database):
             "care_entry_revisions",
             "care_confirmation_receipts",
             "care_food_decisions",
+            "care_medicine_plans",
+            "care_reminder_marks",
             "care_journals",
             "care_journal_members",
         ):
@@ -258,6 +264,10 @@ def test_direct_probes_with_the_runtime_login_cannot_change_membership_or_histor
             "DELETE FROM care_confirmation_receipts",
             "UPDATE care_food_decisions SET action='resumed'",
             "DELETE FROM care_food_decisions",
+            "UPDATE care_medicine_plans SET state='stopped'",
+            "DELETE FROM care_medicine_plans",
+            "UPDATE care_reminder_marks SET action='restored'",
+            "DELETE FROM care_reminder_marks",
             "TRUNCATE care_entries CASCADE",
         ]
         for statement in denied:
@@ -783,6 +793,60 @@ def test_food_decisions_append_once_under_the_lock_and_block_a_downgrade(fresh_d
             with pytest.raises(IntegrityError), w.db.runtime.begin() as db:
                 db.execute(text(bad), {**good, **change})
         refused = alembic(w.db, "downgrade", "0058_oidc_pairing")
+        assert refused.returncode != 0
+        assert "Refusing to downgrade" in refused.stdout + refused.stderr
+        assert scalar(w.db, "SELECT version_num FROM alembic_version") == HEAD
+
+
+def test_plans_and_marks_append_once_under_the_lock_and_block_a_downgrade(fresh_database):
+    """Spec 140 on the runtime role: simultaneous versions and marks give one row each."""
+    with world(fresh_database) as w:
+        a, b = w.client("a"), w.client("b")
+        content = {"kind": "vitamin", "name": "Vitamin D", "when": "daily"}
+        content["starts_on"] = "2026-01-01"
+        plan = {"journal_id": w.main, "plan_id": str(uuid.uuid4()), "active": True}
+        first = call(a, "/plans", {**plan, "expected_revision": 0, "content": content})
+        assert first.status_code == 201, first.text
+
+        def both(path, bodies):
+            answers = {}
+
+            def send(key, client, body):
+                answers[key] = call(client, path, body)
+
+            threads = [
+                threading.Thread(target=send, args=(key, client, body))
+                for key, client, body in zip("ab", (a, b), bodies, strict=True)
+            ]
+            [x.start() for x in threads]
+            [x.join(20) for x in threads]
+            return sorted(r.status_code for r in answers.values())
+
+        changed = [
+            {**plan, "expected_revision": 1, "content": {**content, "ends_on": f"209{n}-01-01"}}
+            for n in (0, 1)
+        ]
+        assert both("/plans", changed) == [201, 409]
+        assert scalar(w.db, "SELECT count(*) FROM care_medicine_plans") == 2
+        shown = call(b, "/reminders", {"journal_id": w.main}).json()
+        due = shown["reminders"][-1]
+        mark = {
+            "journal_id": w.main,
+            "subject": "plan",
+            "subject_id": plan["plan_id"],
+            "day": due["day"],
+            "slot": due["slot"],
+            "action": "cleared",
+            "expected_revision": 2,
+        }
+        assert both("/reminders/mark", [mark, mark]) == [200, 201]
+        assert scalar(w.db, "SELECT count(*) FROM care_reminder_marks") == 1
+        bad = "INSERT INTO care_medicine_plans VALUES (:j,:i,:n,:s,CAST('{}' AS jsonb),:p,now())"
+        good = {"j": w.main, "i": plan["plan_id"], "n": 9, "s": "active", "p": w.ids["a"]}
+        for change in ({"n": 1}, {"n": 0}, {"s": "gone"}, {"p": w.ids["x"]}):
+            with pytest.raises(IntegrityError), w.db.runtime.begin() as db:
+                db.execute(text(bad), {**good, **change})
+        refused = alembic(w.db, "downgrade", "0063_care_food_decisions")
         assert refused.returncode != 0
         assert "Refusing to downgrade" in refused.stdout + refused.stderr
         assert scalar(w.db, "SELECT version_num FROM alembic_version") == HEAD

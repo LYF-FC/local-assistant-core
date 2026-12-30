@@ -262,7 +262,7 @@ const kinds = (options: string[]): Field => ({ name: "kind", label: "kind", kind
 export const correctable: Record<EntryType, Field[]> = {
   feeding: [kinds(["breast", "bottle", "solid", "other"]), { name: "amount_ml", label: "amount ml", kind: "number" }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "foods", label: "foods, separated by commas", kind: "list" }, { name: "meal", label: "meal", kind: "choice", options: ["breakfast", "lunch", "snack", "dinner"] }],
   diaper: [kinds(["wet", "dirty", "both", "dry"])],
-  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }],
+  sleep: [{ name: "phase", label: "phase", kind: "choice", options: ["started", "ended", "slept"] }, { name: "duration_min", label: "duration min", kind: "number" }, { name: "part", label: "night, nap or waking", kind: "choice", options: ["night", "nap", "waking"] }],
   hygiene: [kinds(["bath", "nails", "skin_care", "teeth", "hair", "other"]), { name: "product", label: "product", kind: "text" }],
   medicine: [kinds(["vitamin", "medicine"]), { name: "name", label: "name", kind: "text" }, { name: "amount", label: "amount", kind: "number" }, { name: "unit", label: "unit", kind: "choice", options: ["ml", "mg", "g", "drops", "tablets", "sachets"] }],
   observation: [{ name: "text", label: "text", kind: "text", required: true }],
@@ -298,7 +298,7 @@ export function diffValues(type: EntryType, before: Values, form: Record<string,
 const labels: Record<string, string> = { amount_ml: "ml", duration_min: "min", weight_g: "g", length_cm: "cm", head_cm: "cm head" };
 /** A doctor's address and phone stay out of the one-line form; the vaccine list and an entry's history show them. */
 export function describeValues(entryValues: Values, full = false): string {
-  return Object.entries(entryValues).filter(([key, value]) => full || !(key === "address" || key === "phone" || (key === "status" && value === "given"))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
+  return Object.entries(entryValues).filter(([key, value]) => key !== "plan" && key !== "slot" && (full || !(key === "address" || key === "phone" || (key === "status" && value === "given")))).map(([key, value]) => (Array.isArray(value) ? value.join(", ") : labels[key] ? `${value} ${labels[key]}` : key === "lot" ? `lot ${value}` : String(value))).join(" · ");
 }
 export function clockLabel(instant: string, timezone: string): string {
   return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(instant));
