@@ -31,16 +31,23 @@ def document_xml(paragraphs, *, table=False) -> str:
     )
 
 
+def part(name: str) -> zipfile.ZipInfo:
+    """An archive part with a fixed date. Without it zipfile writes the clock, in steps of two seconds, and the same
+    note built twice across such a step is another file."""
+    info = zipfile.ZipInfo(name)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    return info
+
+
 def docx(paragraphs, *, xml=None, table=False, members=None, encrypted=False) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
-        archive.writestr("_rels/.rels", RELS)
-        info = zipfile.ZipInfo("word/document.xml")
-        info.compress_type = zipfile.ZIP_DEFLATED
-        archive.writestr(info, xml if xml is not None else document_xml(paragraphs, table=table))
+        archive.writestr(part("[Content_Types].xml"), CONTENT_TYPES)
+        archive.writestr(part("_rels/.rels"), RELS)
+        text = xml if xml is not None else document_xml(paragraphs, table=table)
+        archive.writestr(part("word/document.xml"), text)
         for name, data in (members or {}).items():
-            archive.writestr(name, data)
+            archive.writestr(part(name), data)
     data = buffer.getvalue()
     return mark_encrypted(data) if encrypted else data
 
