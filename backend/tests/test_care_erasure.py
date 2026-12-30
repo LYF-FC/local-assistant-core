@@ -8,9 +8,9 @@ The table-owning connection, the lock, the compaction and a real older dump need
 import io
 import json
 import os
-import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -338,33 +338,36 @@ def test_an_erase_is_not_repeated_on_a_record_the_disk_did_not_confirm(world, cl
 # --- the guard at each start of the API ---
 
 
+def question(guard) -> bytes:
+    """One question to the guard without a socket; the real one is asked in the PostgreSQL and container tests."""
+    sent = []
+    link = SimpleNamespace(sendall=sent.append)
+    erasure.Answer(link, ("synthetic", 0), guard)
+    return b"".join(sent)
+
+
 def test_the_guard_checks_anew_for_every_question(monkeypatch, record, capsys):
     outcomes = iter([(0, "fine"), (3, "back"), (3, "back"), (2, "old copy"), (4, "no database")])
     monkeypatch.setattr(erasure, "check", lambda path: next(outcomes))
-    with erasure.Guard(("127.0.0.1", 0), record) as guard:
-        worker = threading.Thread(target=guard.serve_forever)
-        worker.start()
-        try:
-            answers = [erasure_gate.ask("127.0.0.1", guard.server_address[1]) for _ in range(5)]
-        finally:
-            guard.shutdown()
-            worker.join()
-        port = guard.server_address[1]
+    guard = SimpleNamespace(record=record, said="")
+    answers = [question(guard) for _ in range(5)]
     assert answers == [erasure_gate.OK] + [erasure_gate.REFUSED] * 4
     assert capsys.readouterr().err.splitlines() == ["fine", "back", "old copy", "no database"]
-    assert erasure_gate.ask("127.0.0.1", port) == b""  # nobody there is not a yes
 
 
-def test_a_check_that_breaks_is_not_a_yes(monkeypatch, record, capsys):
+def test_a_check_that_breaks_sends_nothing(monkeypatch, record):
     def breaks(path):
         raise RuntimeError("synthetic failure")
 
+    sent = []
     monkeypatch.setattr(erasure, "check", breaks)
-    with erasure.Guard(("127.0.0.1", 0), record) as guard:
-        worker = threading.Thread(target=guard.handle_request)
-        worker.start()
-        assert erasure_gate.ask("127.0.0.1", guard.server_address[1]) == b""
-        worker.join()
+    with pytest.raises(RuntimeError):
+        erasure.Answer(
+            SimpleNamespace(sendall=sent.append),
+            ("synthetic", 0),
+            SimpleNamespace(record=record, said=""),
+        )
+    assert sent == []
 
 
 @pytest.mark.parametrize(

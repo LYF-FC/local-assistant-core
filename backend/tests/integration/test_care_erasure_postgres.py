@@ -114,6 +114,8 @@ def test_the_guard_answers_on_the_owner_connection_and_not_on_the_runtime_one(
             worker.start()
             said = erasure_gate.ask("127.0.0.1", guard.server_address[1])
             worker.join(timeout=10)
+            port = guard.server_address[1]
+        assert erasure_gate.ask("127.0.0.1", port) == b""  # nobody there is not a yes
         return said
 
     with world(fresh_database) as w:
