@@ -593,6 +593,51 @@ group(
         ),
         (
             "POST",
+            "/reminders",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/reminders/mark",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/plans",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/plans/history",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
+            "/doses",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_reminders.py::test_everyone_else_is_refused_every_reminder_route",
+            ),
+        ),
+        (
+            "POST",
             "/foods/decide",
             credited(
                 CARE_REASON,

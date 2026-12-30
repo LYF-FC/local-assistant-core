@@ -467,6 +467,8 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .care-panel li { margin-block: .5rem; }
 .care-capture-row { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 .care-entry { display: block; width: 100%; text-align: left; }
+.care-reminders ul { padding-inline-start: 1.25rem; }
+.care-panel input[type="checkbox"] { width: 1.5rem; height: 1.5rem; margin-inline-end: .5rem; vertical-align: middle; }
 .care-days { display: flex; flex-wrap: wrap; gap: .25rem; }
 .care-left { opacity: .65; }
 .care-summary { max-width: 32rem; }

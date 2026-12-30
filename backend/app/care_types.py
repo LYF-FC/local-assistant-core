@@ -132,6 +132,15 @@ Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 Amount = Annotated[Decimal, Field(gt=0, lt=100000, max_digits=8, decimal_places=2)]
 
 
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_HHMM = r"(?:[01]\d|2[0-3]):[0-5]\d"
+PlanId = Annotated[str, StringConstraints(pattern=rf"^{_UUID}$")]
+PlanSlot = Annotated[
+    str, StringConstraints(pattern=rf"^(?:extra|\d{{4}}-\d{{2}}-\d{{2}} (?:day|{_HHMM}))$")
+]
+ClockTime = Annotated[str, StringConstraints(pattern=rf"^{_HHMM}$")]
+
+
 class _Values(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -170,11 +179,16 @@ class Medicine(_Values):
     name: Short | None = None
     amount: Amount | None = None
     unit: Literal["ml", "mg", "g", "drops", "tablets", "sachets"] | None = None
+    # Which reminder this dose answers (spec 140): "2026-12-29 08:00", "2026-12-29 day", or "extra" for none.
+    plan: PlanId | None = None
+    slot: PlanSlot | None = None
 
     @model_validator(mode="after")
     def pair(self):
         if (self.amount is None) != (self.unit is None):
             raise ValueError("An amount needs its unit and a unit needs its amount")
+        if (self.plan is None) != (self.slot is None):
+            raise ValueError("A plan needs its reminder and a reminder needs its plan")
         return self
 
 
@@ -521,6 +535,108 @@ class FoodDecisionRequest(JournalOnly):
     action: Literal["paused", "resumed", "excluded", "brought_back"]
     expected_decision: int = Field(strict=True, ge=0, le=2**31 - 1)
     symptom_id: uuid.UUID | None
+
+
+class PlanInstruction(BaseModel):
+    """What a parent read on the prescription or the leaflet and entered. Every number is theirs."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["prescription", "leaflet", "doctor", "other"]
+    min_interval_min: int | None = Field(default=None, strict=True, ge=30, le=2880)
+    max_per_day: int | None = Field(default=None, strict=True, ge=1, le=24)
+    weight_kg: Amount | None = None
+    text: Medium | None = None
+
+    @model_validator(mode="after")
+    def something(self):
+        if self.min_interval_min is None and self.max_per_day is None and self.text is None:
+            raise ValueError("An instruction says something")
+        return self
+
+
+class PlanContent(BaseModel):
+    """One medicine or vitamin: what, how much in the parent's own unit, and when."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["medicine", "vitamin"]
+    name: Short
+    amount: Amount | None = None
+    unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)] | (
+        None
+    ) = None
+    when: Literal["times", "daily", "needed"]
+    times: Annotated[list[ClockTime], Field(min_length=1, max_length=8)] | None = None
+    starts_on: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    ends_on: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
+    instruction: PlanInstruction | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (self.amount is None) != (self.unit is None):
+            raise ValueError("An amount needs its unit and a unit needs its amount")
+        if (self.when == "times") != (self.times is not None):
+            raise ValueError("Only a plan at fixed times has times")
+        if self.times is not None:
+            if len(set(self.times)) != len(self.times):
+                raise ValueError("A time is written once")
+            self.times = sorted(self.times)
+        if self.ends_on is not None and self.ends_on < self.starts_on:
+            raise ValueError("A plan ends on or after the day it starts")
+        if medicine_identity(self.name) is None:
+            raise ValueError("A plan is for one medicine")
+        return self
+
+    def canonical(self) -> dict:
+        def plain(value):
+            if isinstance(value, Decimal):
+                return canonical_decimal(value)
+            if isinstance(value, date):
+                return value.isoformat()
+            if isinstance(value, dict):
+                return {k: plain(v) for k, v in value.items() if v is not None}
+            return value
+
+        return plain(self.model_dump())
+
+
+class PlanRequest(JournalOnly):
+    """A new plan or its next version. The page makes the id, so that sending it twice makes one plan.
+
+    ``instruction_checked`` is the parent's own statement, asked again for a new or changed instruction or product."""
+
+    plan_id: uuid.UUID
+    expected_revision: int = Field(strict=True, ge=0, le=100_000)
+    active: bool = Field(strict=True)
+    content: PlanContent
+    instruction_checked: bool = Field(default=False, strict=True)
+
+
+class PlanHistoryRequest(JournalOnly):
+    plan_id: uuid.UUID
+
+
+class ReminderMarkRequest(JournalOnly):
+    """Hide a reminder for both parents, or show it again. Never a dose. ``expected_revision`` is the plan's version
+    or the vaccine entry's revision that the parent saw."""
+
+    subject: Literal["plan", "vaccine"]
+    subject_id: uuid.UUID
+    day: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    slot: Annotated[str, StringConstraints(pattern=rf"^(?:day|{_HHMM})$")]
+    action: Literal["cleared", "restored"]
+    expected_revision: int = Field(strict=True, ge=1, le=100_000)
+
+
+class DoseHistoryRequest(JournalOnly):
+    first: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    last: date = Field(ge=EARLIEST_DAY, le=LATEST_DAY)
+    plan_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if not 0 <= (self.last - self.first).days <= 366:
+            raise ValueError("At most one year, from the first day to the last")
+        return self
 
 
 def canonical_json(value: object) -> bytes:

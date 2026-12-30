@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
-import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Revision, Timeline, Values } from "./care-api";
+import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
 import CareFoods from "./CareFoods";
+import CareReminders from "./CareReminders";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
@@ -17,7 +18,7 @@ const person = (entry: Entry) => entry.actor?.display_name ?? "A parent";
 function payload(items: Item[]): ConfirmItem[] {
   return items.map(item => {
     const decision: Decision | undefined = item.candidate && item.decision ? { decision: item.decision, candidate_id: item.candidate.id, candidate_revision: item.candidate.revision, ...(item.decision === "same" && Object.keys(item.resolutions).length ? { resolutions: item.resolutions } : {}) } : undefined;
-    return { ref: item.proposal.ref, type: item.type as EntryType, occurrence: item.occurrence, values: item.values, ...(decision ? { duplicate_decision: decision } : {}) };
+    return { ref: item.proposal.ref, type: item.type as EntryType, occurrence: item.occurrence, values: item.values, ...(item.proposal.note && item.type === item.proposal.type ? { note: item.proposal.note } : {}), ...(decision ? { duplicate_decision: decision } : {}) };
   });
 }
 
@@ -104,6 +105,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       if (live.current) { setItems(proposals.map(toItem)); attempt.current = null; }
     } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
   }
+  const addToReview = (proposal: Proposal) => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)]);
   function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
   function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
     const values = { ...item.values };
@@ -202,6 +204,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
     <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}
       {others.length > 0 && <><h4>Last of each kind</h4><ul className="memory-list">{others.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</section>
+    {journalId && <CareReminders key={`r-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} onChanged={() => void refresh()} />}
     <form className="care-capture" aria-label="Add to the journal" onSubmit={review}>
       <label>What happened?<textarea aria-label="What happened?" value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper" /></label>
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
@@ -210,7 +213,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
         {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>
-          <p><strong>{item.type ? title(item.type) : "Needs your choice"}</strong> · {occurrenceLabel(item.occurrence, timezone)}{describeValues(item.values) && ` · ${describeValues(item.values)}`}</p>
+          <p><strong>{item.type ? title(item.type) : "Needs your choice"}</strong> · {occurrenceLabel(item.occurrence, timezone)}{describeValues(item.values) && ` · ${describeValues(item.values)}`}{item.proposal.note && ` · ${item.proposal.note}`}</p>
           <p className="hint">“{item.proposal.source_text}”</p>
           {item.proposal.question?.kind === "choose_type" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option} onClick={() => chooseType(item, option)}>{title(option)}</button>)}</div>}
           {item.proposal.question?.kind === "choose_occurrence" && !item.resolved && <div role="group" aria-label={item.proposal.question.prompt}><p>{item.proposal.question.prompt}</p>{item.proposal.question.options.map(option => <button type="button" key={option.label} onClick={() => update(item.proposal.ref, { occurrence: option.occurrence, resolved: true })}>{option.label}</button>)}</div>}
@@ -230,7 +233,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
-    <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={proposal => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)])} />
+    <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} />
     <CareFoods key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
     <div className="care-export"><button type="button" disabled={busy} onClick={() => void download()}>Export journal</button></div>
     {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
