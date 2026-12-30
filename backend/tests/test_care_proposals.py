@@ -179,7 +179,7 @@ def test_c1_ago_expressions_and_dated_times_are_exact(text, at):
     "text",
     [
         "bottle at 8",
-        "bottle at noon",
+        "bottle at midnight",
         "biberon ce matin",
         "biberón esta noche",
         "bottle last night",
