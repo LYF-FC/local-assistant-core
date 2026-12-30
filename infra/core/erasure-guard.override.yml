@@ -1,14 +1,17 @@
 # Spec 142: Butler does not start while a journal that was erased is in its database again, as after the restore of an
 # older backup, or while the record of erased journals is missing, damaged or older than the database.
 #   docker compose --env-file .env -f infra/core/compose.yml -f infra/core/erasure-guard.override.yml up -d
+# The API asks the guard each time its container starts, also when Docker starts it again by itself after a crash or a
+# restart of the computer. The guard answers yes or no; the API gets neither the privileged password nor the record.
 # Steps: docs/CHILDCARE_ERASE.md. The folder stays outside the database backups.
 services:
   erasure_guard:
     build:
       context: ../../backend
       dockerfile: Dockerfile
-    restart: 'no'
-    command: [python, -m, app.care_erasure, --environment, "${BUTLER_ENV:-development}", check, --record, /erasures/erased-journals.jsonl]
+    restart: unless-stopped
+    init: true
+    command: [python, -m, app.care_erasure, --environment, "${BUTLER_ENV:-development}", serve, --record, /erasures/erased-journals.jsonl]
     environment:
       BUTLER_ENV: ${BUTLER_ENV:-development}
       BUTLER_POSTGRES_DB: ${BUTLER_POSTGRES_DB:-butler}
@@ -28,6 +31,11 @@ services:
         condition: service_completed_successfully
     networks:
       - data
+    healthcheck:
+      test: [CMD, python, -m, app.erasure_gate, ask]
+      interval: 10s
+      timeout: 35s
+      retries: 3
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -38,6 +46,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
   api:
+    entrypoint: [python, -m, app.erasure_gate, start]
     depends_on:
       erasure_guard:
-        condition: service_completed_successfully
+        condition: service_healthy

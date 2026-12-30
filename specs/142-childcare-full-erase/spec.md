@@ -21,8 +21,9 @@ The operator can erase one whole journal for good, and restoring an older backup
 ## The guard
 
 - **R9** Erased journals are listed in one file outside the database and outside its backups: id and time only, nothing about a child.
-- **R10** The file is written before the erase is committed. If the erase then fails, the check reports the journal and the same command finishes the work.
-- **R11** With the guard file added to the stack, Butler's API does not start while an erased journal is in the database, or while the record is missing, damaged, or older than an erase the database knows of.
+- **R10** The file is on the disk before the erase is committed, also on a second attempt and on `reconcile`: a line left by an attempt that failed is written again and waited for. If the erase then fails, the check reports the journal and the same command finishes the work.
+- **R11** With the guard file added to the stack, Butler's API does not start while an erased journal is in the database, or while the record is missing, damaged, or older than an erase, first or repeated, that the database knows of. `erase` and `reconcile` refuse such an old record too.
+- **R11b** The check runs anew each time the API's container starts, also when Docker starts it again by itself after a crash or a restart of the computer. If the guard cannot be reached, the API does not start. The API's account gains no right and never sees the privileged password or the record.
 - **R12** `reconcile` erases again what an older backup brought back, without asking for the export.
 
 ## Limits
@@ -32,5 +33,7 @@ The operator can erase one whole journal for good, and restoring an older backup
 - The record is not signed. If it is replaced by an old copy together with an older database, the guard cannot know. That is why it needs a second, current copy.
 - The PostgreSQL write-ahead log and the disk may hold traces for some time.
 - The guard protects a stack started with its file. Starting without that file skips it.
+- The guard decides when the API starts. Restoring a database under a running API is not noticed until its next start: stop Butler first.
+- "On the disk" is what the system reports to the container; a disk's own cache is not covered.
 
 **No migration, grant, role, model or outbound access.**

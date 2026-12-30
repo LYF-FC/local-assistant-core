@@ -14,6 +14,7 @@ from sqlalchemy.exc import ProgrammingError
 from test_care_journal_postgres import call, confirm, scalar, world
 
 from app import care_erasure as erasure
+from app import erasure_gate, identity
 from app.config import settings
 
 pytestmark = pytest.mark.integration
@@ -99,3 +100,31 @@ def test_a_save_committed_first_makes_the_older_file_incomplete(fresh_database, 
             erasure.erase(db, uuid.UUID(w.main), file, record)
         assert scalar(w.db, "SELECT count(*) FROM care_entries") == 2
         assert erasure.read_record(record) == {}
+
+
+def test_the_guard_answers_on_the_owner_connection_and_not_on_the_runtime_one(
+    fresh_database, record, monkeypatch
+):
+    """The API's own account cannot read the audit trail, so it could not notice an old copy of the record."""
+
+    def answer(maker):
+        monkeypatch.setattr(erasure, "SessionLocal", maker)
+        with erasure.Guard(("127.0.0.1", 0), record) as guard:
+            worker = threading.Thread(target=guard.handle_request)
+            worker.start()
+            said = erasure_gate.ask("127.0.0.1", guard.server_address[1])
+            worker.join(timeout=10)
+        return said
+
+    with world(fresh_database) as w:
+        filled(w)
+        assert answer(w.db.owner) == erasure_gate.OK
+        assert answer(w.db.runtime) == erasure_gate.REFUSED
+        erasure.add_to_record(record, uuid.UUID(w.main), identity.now_utc())
+        assert answer(w.db.owner) == erasure_gate.REFUSED
+        assert command(monkeypatch, w.db.owner, record, "reconcile") == 0
+        assert answer(w.db.owner) == erasure_gate.OK
+        # Only the repeated erase is in this database: an old copy of the record is still refused.
+        record.unlink()
+        erasure.create_record(record)
+        assert answer(w.db.owner) == erasure_gate.REFUSED

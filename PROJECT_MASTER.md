@@ -170,7 +170,7 @@ Gate 11 merged engineering contribution, 20 November 2026: the authorized [Spec 
 
 **Spec 139 branch engineering:** Each day of the childcare journal can carry one emoji beside its date, chosen by the parents and never by Butler. It is one dated journal entry with its history: no migration, grant or role change. Synthetic evidence only. [Specification](specs/139-childcare-day-emoji/spec.md).
 
-**Spec 142 branch engineering:** The operator can erase one whole childcare journal, after its complete export, and Butler does not start when an older backup brings an erased journal back. An operator command and a start check only; no migration, grant or role change. Synthetic evidence only. [Specification](specs/142-childcare-full-erase/spec.md).
+**Spec 142 branch engineering:** The operator can erase one whole childcare journal, after its complete export, and Butler does not start, also after a restart of the computer, when an older backup brings an erased journal back. An operator command and a start check only; no migration, grant or role change. Synthetic evidence only. [Specification](specs/142-childcare-full-erase/spec.md).
 
 **Spec 141 branch engineering:** Night sleep in the childcare journal: a parent tells Butler when the child fell asleep for the night, was awake, and was up for the day. The journal shows last night with its overnight span and midpoint, lists entries that do not fit together, and shows typical values after enough nights. No button, score, target or bedtime advice, and no migration, grant or model. Synthetic evidence only. It builds on spec 137's reader. [Specification](specs/141-childcare-night-sleep/spec.md).
 

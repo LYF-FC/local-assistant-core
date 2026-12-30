@@ -42,8 +42,12 @@ In `family_alpha`, add `--database <exact name>` to `erase` and `reconcile`.
 
 ## After restoring a backup
 
-1. Put the **newest** copy of the record in its folder.
-2. Start Butler with the guard file. If the API does not start, look at `butler logs erasure_guard`.
+1. Butler must be stopped during the restore.
+2. Put the **newest** copy of the record in its folder.
+3. Start Butler with the guard file. If the API does not start, look at `butler logs erasure_guard`.
+4. After a repair, wait 15 seconds, then start again.
+
+The guard is also asked when the Mac restarts and Docker starts Butler by itself. Until the guard says yes, Butler's API stays closed and Docker keeps trying.
 
 | The guard says | Do |
 |---|---|

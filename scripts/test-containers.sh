@@ -260,7 +260,9 @@ PYLANES
   export BUTLER_ERASURE_FOLDER="$(mktemp -d)"
   chmod 0777 "$BUTLER_ERASURE_FOLDER"  # the container writes as its own account
   erasure() { erasure_compose run --rm -T -v "$BUTLER_ERASURE_FOLDER:/erasures" migrate python -m app.care_erasure --environment test "$@" --record /erasures/erased-journals.jsonl; }
-  guarded_start() { compose stop api >/dev/null 2>&1; erasure_compose up -d --wait --wait-timeout 180 api; }
+  # The guard's health is asked every 10 seconds; after a repair it needs one more question before a start.
+  guarded_start() { compose stop api >/dev/null 2>&1; sleep 15; erasure_compose up -d --wait --wait-timeout 180 api; }
+  api_health() { docker inspect --format '{{.State.Health.Status}}' "$1"; }
   if guarded_start; then echo 'The API started without a record of erased journals' >&2; exit 1; fi
   erasure init
   guarded_start
@@ -291,7 +293,26 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
   compose exec -T postgres sh -c 'dropdb --force -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB"'
   compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$BUTLER_ERASURE_FOLDER/older.dump"
   if guarded_start; then echo 'The API started on a backup older than the erase' >&2; exit 1; fi
+  # Docker starts a container again by itself after a restart of the computer: no Compose, no start order. The same
+  # container that ran before the restore must refuse too, and start by itself once the erase is repeated.
+  API_CONTAINER=$(erasure_compose ps -aq api)
+  docker start "$API_CONTAINER"
+  for _ in $(seq 1 25); do
+    if [[ "$(api_health "$API_CONTAINER")" == healthy ]] || curl --fail --silent --max-time 2 http://127.0.0.1:18080/api/v1/live >/dev/null; then
+      echo 'A restarted API container served a backup older than the erase' >&2; exit 1
+    fi
+    sleep 1
+  done
+  docker logs "$API_CONTAINER" 2>&1 | grep -q 'the erase guard said no'
   erasure reconcile
+  for _ in $(seq 1 120); do [[ "$(api_health "$API_CONTAINER")" != healthy ]] || break; sleep 1; done
+  [[ "$(api_health "$API_CONTAINER")" == healthy ]]
+  # With the guard itself absent, a restarted container does not start either.
+  erasure_compose stop erasure_guard
+  docker restart "$API_CONTAINER"
+  sleep 20
+  [[ "$(api_health "$API_CONTAINER")" != healthy ]]
+  erasure_compose start erasure_guard
   guarded_start
   rm -rf "$BUTLER_ERASURE_FOLDER"
   # Independent disposable acceptance phases must not consume one shared source's
