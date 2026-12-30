@@ -320,7 +320,7 @@ run >/dev/null 2>&1 && rc=0 || rc=$?
 check "the run exits 0" test "$rc" = 0
 NEWEST=$(find "$OUT" -maxdepth 1 -name 'butler-backup-2026[0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z' | wc -l | tr -d ' ')
 check "exactly 14 dated copies remain after 20" test "$NEWEST" = 14
-check "the newest copy (this run) is kept" test -f "$(ls -d "$OUT"/butler-backup-2026122* | tail -1)/manifest.json"
+check "the newest copy (this run) is kept" test -f "$(ls -d "$OUT"/butler-backup-"$(date -u +%Y%m%d)"* | tail -1)/manifest.json"
 check "the oldest copies went and the 14th newest stays" test ! -e "$OUT/butler-backup-20260101T020000Z" -a ! -e "$OUT/butler-backup-20260106T020000Z" -a -d "$OUT/butler-backup-20260107T020000Z"
 check "unrelated folders and the state folder are untouched" test -d "$OUT/not-a-backup" -a -d "$OUT/butler-backup-notadate" -a -d "$OUT/.state"
 check "the success row is written before pruning" test "$(obs_count succeeded)" = 1
@@ -341,7 +341,7 @@ echo damaged >>"$OUT/butler-backup-20991231T235959Z/db.dump.age"
 cp -R "$SRC" "$OUT/butler-backup-20260102T020000Z"
 run BACKUP_KEEP_COPIES=1 >/dev/null 2>&1 && rc=0 || rc=$?
 check "with a limit of 1 and a damaged newer copy the run exits 0" test "$rc" = 0
-check "the damaged copy is not counted as the verified one: this run's copy survives" test "$(find "$OUT" -maxdepth 1 -name 'butler-backup-2026122*' | wc -l | tr -d ' ')" = 1
+check "the damaged copy is not counted as the verified one: this run's copy survives" test "$(find "$OUT" -maxdepth 1 -name "butler-backup-$(date -u +%Y%m%d)*" | wc -l | tr -d ' ')" = 1
 check "the older valid copy was pruned" test ! -e "$OUT/butler-backup-20260102T020000Z"
 check "the damaged newest copy is left for a person, not deleted" test -d "$OUT/butler-backup-20991231T235959Z"
 for bad in 0 abc -3 1.5; do
