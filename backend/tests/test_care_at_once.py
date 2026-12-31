@@ -2,7 +2,6 @@
 
 # ruff: noqa: F811  (the ``world`` and ``clock`` fixtures are imported from test_care_journal)
 import uuid
-from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
@@ -16,13 +15,17 @@ NOW = {"precision": "exact"}
 WET = {"type": "diaper", "occurrence": NOW, "values": {"kind": "wet"}}
 
 
-def at_once(actor, world, items, key=None, save_by=None, **more):
+def once(world, seconds=30):
+    """A key as the server makes it, that ends so many seconds from now."""
+    return f"once-{int(world.clock.now.timestamp()) + seconds}-{uuid.uuid4().hex}"
+
+
+def at_once(actor, world, items, key=None, **more):
     body = {
         "journal_id": world.ids["main"],
-        "submission_key": key or uuid.uuid4().hex,
+        "submission_key": key or once(world),
         "items": items,
         "at_once": True,
-        "save_by": save_by or care_journal.iso(world.clock.now + timedelta(seconds=30)),
         **more,
     }
     return actor.post("/confirm", body)
@@ -94,7 +97,7 @@ def test_the_other_parents_event_is_asked_about_not_saved_twice(world):
 
 
 def test_a_lost_answer_does_not_save_twice(world):
-    a, key = world.actor("parent-a"), uuid.uuid4().hex
+    a, key = world.actor("parent-a"), once(world)
     first = at_once(a, world, [WET], key)
     again = at_once(a, world, [WET], key)
     assert (first.status_code, again.status_code) == (201, 200)
@@ -102,9 +105,8 @@ def test_a_lost_answer_does_not_save_twice(world):
 
 
 def test_a_save_can_be_looked_up_by_its_key_and_only_by_who_made_it(world):
-    a, b, key = world.actor("parent-a"), world.actor("parent-b"), uuid.uuid4().hex
-    until = care_journal.iso(world.clock.now + timedelta(seconds=30))
-    body = {"journal_id": world.ids["main"], "submission_key": key, "save_by": until}
+    a, b, key = world.actor("parent-a"), world.actor("parent-b"), once(world)
+    body = {"journal_id": world.ids["main"], "submission_key": key}
     saved = at_once(a, world, [WET], key).json()
     found = a.post("/receipt", body)
     assert found.status_code == 200 and found.json()["entries"] == saved["entries"]
@@ -153,39 +155,53 @@ def test_a_number_only_the_model_read_waits_for_the_parent(world, monkeypatch):
 
 def test_a_request_that_arrives_after_the_question_is_never_told_wrongly(world):
     """The page asks first, the save comes later: "not yet" while it can still be made, "not saved" only afterwards."""
-    a, key = world.actor("parent-a"), uuid.uuid4().hex
-    until = care_journal.iso(world.clock.now + timedelta(seconds=30))
-    body = {"journal_id": world.ids["main"], "submission_key": key, "save_by": until}
+    a, key = world.actor("parent-a"), once(world)
+    body = {"journal_id": world.ids["main"], "submission_key": key}
     assert a.post("/receipt", body).json()["wait_seconds"] > 0
-    assert at_once(a, world, [WET], key, until).status_code == 201  # the delayed request
+    assert at_once(a, world, [WET], key).status_code == 201  # the delayed request
     assert a.post("/receipt", body).json()["receipt"]["submission_key"] == key
 
-    late = {**body, "submission_key": uuid.uuid4().hex}
+    late = {**body, "submission_key": once(world)}
     world.clock.advance(seconds=31)
     assert a.post("/receipt", late).json() == {"saved": False, "wait_seconds": 0}
-    refused = at_once(a, world, [WET], late["submission_key"], until)
+    refused = at_once(a, world, [WET], late["submission_key"])
     assert refused.status_code == 422 and refused.json()["code"] == "too_late"
     assert a.post("/receipt", late).json() == {"saved": False, "wait_seconds": 0}
     assert count(world, CareEntry) == 1
     # A save that was done is still told, and repeated safely, long after.
     assert a.post("/receipt", body).json()["replayed"] is True
-    assert at_once(a, world, [WET], key, until).status_code == 200
+    assert at_once(a, world, [WET], key).status_code == 200
 
 
-def test_the_end_comes_with_the_draft_and_cannot_be_moved_away(world):
+def test_the_end_is_part_of_the_key(world):
+    """Asking with another end than the save has says nothing about that save, and frees nothing."""
+    a, key = world.actor("parent-a"), once(world, 50)
+    journal = {"journal_id": world.ids["main"]}
+    passed = f"once-{int(world.clock.now.timestamp()) - 1}-{key[-32:]}"
+    assert a.post("/receipt", {**journal, "submission_key": passed}).json()["wait_seconds"] == 0
+    # The real one is still open, is told so, and is saved.
+    assert a.post("/receipt", {**journal, "submission_key": key}).json()["wait_seconds"] == 51
+    assert at_once(a, world, [WET], passed).json()["code"] == "too_late"
+    assert at_once(a, world, [WET], key).status_code == 201
+    assert a.post("/receipt", {**journal, "submission_key": key}).json()["replayed"] is True
+    # No end can be given beside the key.
+    late = {**journal, "submission_key": key, "save_by": "2026-12-22T15:00:00Z"}
+    assert a.post("/receipt", late).status_code == 422
+
+
+def test_only_the_server_s_kind_of_key_saves_at_once_and_nothing_else_uses_it(world):
     a = world.actor("parent-a")
     body = {"journal_id": world.ids["main"], "text": "wet diaper", "language": "en"}
-    given = a.post("/draft", body).json()["save_by"]
-    assert at_once(a, world, [WET], save_by=given).status_code == 201
-    far = care_journal.iso(world.clock.now + timedelta(hours=1))
-    assert at_once(a, world, [WET], save_by=far).json()["code"] == "too_late"
-    open_ended = {
-        "journal_id": world.ids["main"],
-        "submission_key": uuid.uuid4().hex,
-        "items": [WET],
-    }
-    assert a.post("/confirm", {**open_ended, "at_once": True}).status_code == 422
-    assert a.post("/confirm", {**open_ended, "save_by": given}).status_code == 422
+    given = a.post("/draft", body).json()["at_once_key"]
+    plain = {"journal_id": world.ids["main"], "items": [WET]}
+    # A later save by hand with this key would make "not saved" untrue.
+    assert a.post("/confirm", {**plain, "submission_key": given}).status_code == 422
+    assert at_once(a, world, [WET], uuid.uuid4().hex).status_code == 422
+    assert at_once(a, world, [WET], once(world, 3600)).json()["code"] == "too_late"
+    note = {"journal_id": world.ids["main"], "submission_key": given, "choices": []}
+    assert a.post("/import/confirm", {**note, "content_base64": "AAAA"}).status_code == 422
+    assert count(world, CareEntry) == 0
+    assert at_once(a, world, [WET], given).status_code == 201
 
 
 def test_only_members_can_save_at_once(world):

@@ -26,7 +26,9 @@ export type Followup = { field: string; kind: "number" | "choice" | "text"; labe
 export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>>; at_once?: boolean };
 /** Who read the text (spec 143). `reason` says why the rules did it when a local model was expected. */
 export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "restored" | "busy" | "slow" | "failed" | null; seconds: number | null };
-export type Draft = { proposals: Proposal[]; reader: Reader | null; save_by: string | null };
+/** The key of a save without a tap (spec 145): the server makes it, and its end is part of it. */
+export const onceKey = /^once-\d{10}-[a-f0-9]{32}$/;
+export type Draft = { proposals: Proposal[]; reader: Reader | null; at_once_key: string | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -249,17 +251,17 @@ export async function loadVaccines(journal: string, csrf: string, signal?: Abort
 export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model"): Promise<Draft> {
   const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
-  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, save_by: object(json) && when(json.save_by) ? json.save_by : null };
+  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, at_once_key: object(json) && typeof json.at_once_key === "string" && onceKey.test(json.at_once_key) ? json.at_once_key : null };
 }
 /** Whether a save with this key was done, after its answer was lost. A number: not yet, ask again after so many seconds; 0: it was not saved, and no longer can be. */
-export async function findSaved(journal: string, key: string, saveBy: string, csrf: string, signal?: AbortSignal): Promise<Saved | number> {
-  const { status, json } = await careRequest("/receipt", { journal_id: journal, submission_key: key, save_by: saveBy }, csrf, signal);
+export async function findSaved(journal: string, key: string, csrf: string, signal?: AbortSignal): Promise<Saved | number> {
+  const { status, json } = await careRequest("/receipt", { journal_id: journal, submission_key: key }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   if (object(json) && json.saved === false) return Number.isSafeInteger(json.wait_seconds) && (json.wait_seconds as number) >= 0 ? json.wait_seconds as number : invalid();
   return parseSaved(json, journal);
 }
-export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal, saveBy: string | null = null): Promise<Saved | Review> {
-  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items, ...(saveBy ? { at_once: true, save_by: saveBy } : {}) }, csrf, signal);
+export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal): Promise<Saved | Review> {
+  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items, ...(onceKey.test(key) ? { at_once: true } : {}) }, csrf, signal);
   if (status === 201 || status === 200) return parseSaved(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, items.length);
   throw new CareError(status, json);

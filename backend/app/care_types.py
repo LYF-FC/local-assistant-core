@@ -424,7 +424,28 @@ def future_problem(
     return (resolved.at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
 
 
-SubmissionKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+# Spec 145: the key of a save without a tap is made by the server and carries its end, in seconds since 1970. The end
+# is part of the key, so nobody can ask about one end and save with another: another end is another key.
+ONCE_KEY = re.compile(r"once-([0-9]{10})-[a-f0-9]{32}")
+
+
+def once_key(now: datetime) -> str:
+    return f"once-{int(now.timestamp()) + AT_ONCE_SECONDS}-{uuid.uuid4().hex}"
+
+
+def seconds_left(key: str, now: datetime) -> float:
+    return int(ONCE_KEY.fullmatch(key)[1]) - now.timestamp()
+
+
+def ordinary(key: str) -> str:
+    if key.startswith("once-"):
+        raise ValueError("This key belongs to a save at once")
+    return key
+
+
+AnyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+SubmissionKey = Annotated[AnyKey, AfterValidator(ordinary)]
+OnceKey = Annotated[str, StringConstraints(pattern=rf"^{ONCE_KEY.pattern}$")]
 FIELD_NAME = re.compile(r"^[a-z_]{1,24}$")
 
 
@@ -484,17 +505,17 @@ class ConfirmItem(BaseModel):
 class ConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     journal_id: uuid.UUID
-    submission_key: SubmissionKey
+    submission_key: AnyKey
     items: list[ConfirmItem] = Field(min_length=1, max_length=20)
     # Spec 145: saved without a tap on Save. Only everyday entries qualify; the server decides again.
     at_once: StrictBool = False
-    # Given with the draft. After it, a save without a tap is refused, so "not saved" is final once it has passed.
-    save_by: AwareDatetime | None = None
 
     @model_validator(mode="after")
-    def with_an_end(self):
-        if self.at_once != (self.save_by is not None):
-            raise ValueError("A save at once has an end, another save has none")
+    def with_its_own_key(self):
+        if self.at_once != (ONCE_KEY.fullmatch(self.submission_key) is not None):
+            raise ValueError("Only a save at once has a key with an end")
+        if not self.at_once:
+            ordinary(self.submission_key)
         return self
 
 
@@ -515,8 +536,7 @@ class JournalOnly(BaseModel):
 class ReceiptRequest(JournalOnly):
     """Spec 145: was the save with this key done? Asked after the answer to it was lost."""
 
-    submission_key: SubmissionKey
-    save_by: AwareDatetime
+    submission_key: OnceKey
 
 
 class AskRequest(JournalOnly):

@@ -919,7 +919,7 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
             "journal_id": str(journal.id),
             "proposals": proposals,
             "reader": reader,
-            "save_by": iso(now + timedelta(seconds=t.AT_ONCE_SECONDS)),
+            "at_once_key": t.once_key(now),
         },
     )
 
@@ -979,7 +979,7 @@ def replay(db, session, user, journal_id, key: str, digest: str, now):
 def find_receipt(db, token, csrf, body: t.ReceiptRequest):
     """Whether this parent's save with this key was done, and if not, whether it still can be.
 
-    Both this and ``confirm`` read the clock while they hold the journal's lock. Once ``save_by`` has passed here, a
+    Both this and ``confirm`` read the clock while they hold the journal's lock. Once the end in the key has passed here, a
     request that comes later is refused there: "not saved" is then final. Before that it is only "not yet".
     """
     current = authority(db, token, csrf, body.journal_id, write=True)
@@ -990,7 +990,7 @@ def find_receipt(db, token, csrf, body: t.ReceiptRequest):
     now = session.last_seen_at = identity.now_utc()
     audit(db, user, "care.save_checked", body.journal_id, found=receipt is not None)
     if receipt is None:
-        left = min((body.save_by - now).total_seconds(), t.AT_ONCE_SECONDS)
+        left = min(t.seconds_left(body.submission_key, now), t.AT_ONCE_SECONDS)
         # Rounded up, and never zero while the save can still be made.
         return identity.Result(200, {"saved": False, "wait_seconds": max(0, int(left) + 1)})
     return identity.Result(200, receipt_payload(db, receipt, replayed=True))
@@ -1010,7 +1010,7 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
         return apply_items(
             db, user, session, body.journal_id, body.submission_key, digest, body.items, now
         )
-    if now > body.save_by or (body.save_by - now).total_seconds() > t.AT_ONCE_SECONDS:
+    if not 0 <= t.seconds_left(body.submission_key, now) <= t.AT_ONCE_SECONDS:
         return identity.Result(
             422, {"detail": "This took too long. Check before saving", "code": "too_late"}
         )

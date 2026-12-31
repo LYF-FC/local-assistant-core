@@ -138,7 +138,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       }
       const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode);
       if (!live.current || controller.signal.aborted) return;
-      const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals, draft.save_by) : { attempt: null, rest: draft.proposals };
+      const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals, draft.at_once_key) : { attempt: null, rest: draft.proposals };
       setItems(rest.map(toItem)); setReader(draft.reader); attempt.current = null;
       if (now) await sendAtOnce(now, rest.length === 0);
     } catch (err) { if (!controller.signal.aborted) fail(err); }
@@ -146,10 +146,10 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }
   /** Spec 145. A refusal or a possible duplicate goes to the review; a lost answer is tried again with the same key. */
   async function sendAtOnce(now: Attempt, all: boolean) {
-    rememberOpen(me, { journal: journalId, key: now.key, save_by: now.save_by });
+    rememberOpen(me, { journal: journalId, key: now.key });
     const toReview = () => setItems(list => [...now.proposals.map(toItem), ...list]);
     try {
-      const result = await confirmEntries(journalId, now.key, now.items, csrf, undefined, now.save_by);
+      const result = await confirmEntries(journalId, now.key, now.items, csrf);
       forgetOpen(me);
       if (!live.current) return;
       setUnsure(null);
@@ -173,7 +173,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     if (!lost) return;
     setChecking(true);
     try {
-      const done = await findSaved(lost.journal, lost.key, lost.save_by, csrf);
+      const done = await findSaved(lost.journal, lost.key, csrf);
       if (typeof done === "number" && done > 0) {
         // It may still arrive. Nothing is said about it until it no longer can.
         if (live.current) again.current = setTimeout(() => setRound(n => n + 1), done * 1000);
