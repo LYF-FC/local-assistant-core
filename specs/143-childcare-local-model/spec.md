@@ -39,7 +39,7 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 - **R17** Access to the journal is checked before the text leaves the API and again before the result is shown. No transaction is open in between.
 - **R18** The choice is kept in the relay's own volume. It is not in the database backup.
 - **R18b** After a restore the rules read until the owner chooses again, also when the relay's volume was not touched. Each choice carries a stamp of the database it was made with: PostgreSQL's own numbers for the installation, the database and two of its tables, hashed. A dump does not carry them, so a restored database has another stamp and the relay refuses. Rebuilding those tables also asks for a new choice; that is the safe side. Limit: a copy of PostgreSQL's files, which is not a supported backup here, keeps the numbers.
-- **R18c** When the answer to a change is lost, Butler reads back what the relay holds before it says what happened. If that fails too, it says that it does not know, never "not changed".
+- **R18c** Each change has its own number. When the answer to a change is lost, Butler asks the relay what became of that number. Asking also ends it: a change that was not made by then is refused if it arrives later, so "not changed" stays true. If the relay cannot be asked, Butler says that it does not know, never "not changed".
 
 **No migration, grant or role.** New: one host-facing network for the relay, one volume, one switch.
 
