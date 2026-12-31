@@ -166,7 +166,62 @@ def test_a_model_cannot_ask_for_what_the_parent_did_not_name():
     )
     assert questions.checked({"want": "ever", "type": "feeding", "name": "peanut"}, asked) == {}
     assert questions.checked({}, asked) == {}
-    assert questions.checked({"want": "usual", "type": "diaper"}, asked)["want"] == "list"
+    assert questions.checked({"want": "usual", "type": "diaper"}, "diapers?")["want"] == "list"
+
+
+@pytest.mark.parametrize(
+    ("asked", "model", "kept"),
+    [
+        # The period, the kind and the medicine the parent named stand, whatever the model says.
+        ("roughly how much milk went down yesterday", {"want": "total", "type": "feeding", "period": "today"}, {"period": "yesterday"}),
+        ("combien de lait environ cette semaine", {"want": "total", "type": "feeding"}, {"period": "7_days"}),
+        ("roughly how many dirty diapers today", {"want": "count", "type": "diaper", "kind": "wet"}, {"kind": "dirty"}),
+        ("any idea when the last doliprane was", {"want": "last", "type": "medicine"}, {"name": "Doliprane"}),
+        ("any idea when the last vitamin D was", {"want": "last", "type": "medicine"}, {"name": "vitamin D"}),
+        ("any idea when the last cough was", {"want": "last", "type": "symptom"}, {"name": "cough"}),
+        # A kind the parent did not say is not looked for alone.
+        ("roughly how many diapers so far", {"want": "count", "type": "diaper", "kind": "wet"}, {"want": "count", "type": "diaper"}),
+        ("any idea when the last tylenol was", {"want": "last", "type": "medicine", "name": "tylenol"}, {"name": "tylenol"}),
+    ],
+)  # fmt: skip
+def test_what_the_parent_said_stands_over_the_model(asked, model, kept):
+    found = questions.checked(model, asked)
+    assert found and {k: found.get(k) for k in kept} == kept
+    assert "kind" not in found or found["kind"] in kept.values()
+
+
+@pytest.mark.parametrize(
+    ("asked", "model"),
+    [
+        ("roughly how much milk since Monday", {"want": "total", "type": "feeding", "period": "7_days"}),
+        ("how much milk went down this morning", {"want": "total", "type": "feeding", "period": "today"}),
+        ("how many diapers in the last 3 days", {"want": "count", "type": "diaper", "period": "7_days"}),
+        ("combien de couches avant-hier", {"want": "count", "type": "diaper", "period": "yesterday"}),
+        ("milk today compared with yesterday", {"want": "total", "type": "feeding", "period": "today"}),
+        ("roughly how many wet diapers today", {"want": "count", "type": "feeding", "period": "today"}),
+        ("any idea when the last bottle was", {"want": "first", "type": "feeding"}),
+        ("last doliprane or ibuprofen", {"want": "last", "type": "medicine", "name": "doliprane"}),
+        ("any idea when the last doliprane was", {"want": "last", "type": "medicine", "name": "last"}),
+    ],
+)  # fmt: skip
+def test_a_model_that_answers_another_question_is_not_used(asked, model):
+    assert questions.checked(model, asked) == {}
+
+
+def test_what_was_not_looked_at_is_never_told_as_first_or_never():
+    day = date(2026, 12, 1)
+    period = facts.Period("since 2026-12-01", datetime(2026, 12, 1, tzinfo=UTC), NOW)
+
+    def told(**request):
+        return facts.answer(request, JOURNAL, period, NOW, PARIS, day).text
+
+    assert told(want="first", type="feeding", name="pear").startswith(
+        "First pear since 2026-12-01: "
+    )
+    assert told(want="ever", type="feeding", name="kiwi") == (
+        "Nothing recorded under the name “kiwi” since 2026-12-01."
+    )
+    assert "First since 2026-12-01 " in told(want="ever", type="feeding")
 
 
 # --- handover and the doctor's page ---
