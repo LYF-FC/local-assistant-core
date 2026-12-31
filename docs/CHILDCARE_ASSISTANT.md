@@ -21,9 +21,9 @@ Asked by the owner on 31 December 2026: look at the whole use of childcare in Bu
 | 1 | A local model reads what is written | [143](https://github.com/LYF-FC/local-assistant-core/pull/204) | Yes to the relay's host access and the merge |
 | 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Built on a branch. Yes to the merge |
 | 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Built on a branch. Yes to the merge |
-| 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Decided: yes |
+| 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Built on a branch. Yes to the merge |
 | 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Nothing more |
-| 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Nothing |
+| 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Built on a branch. A try on a real phone, then yes to the merge |
 | 7 | Appointments in the agenda (part A) | [150](../specs/150-childcare-links/spec.md) | Nothing |
 | 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | Decided: yes. Then the check on a real phone |
 | 9 | Speak and put the phone away (step B) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided: yes |

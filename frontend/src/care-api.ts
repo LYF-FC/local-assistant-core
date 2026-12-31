@@ -23,7 +23,7 @@ export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
-export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>> };
+export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>>; at_once?: boolean };
 /** Who read the text (spec 143). `reason` says why the rules did it when a local model was expected. */
 export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "busy" | "slow" | "failed" | null; seconds: number | null };
 export type Draft = { proposals: Proposal[]; reader: Reader | null };
@@ -34,7 +34,7 @@ export type ReviewItem = { index: number; ref: string | null; code: ReviewCode; 
 export type ReviewCode = "decision_required" | "stale_decision" | "conflicts_require_review";
 export type Saved = { kind: "saved"; replayed: boolean; entries: Entry[]; receipt: { submission_key: string; confirmed_at: string; entry_ids: string[] } };
 export type Review = { kind: "review"; code: ReviewCode; items: ReviewItem[] };
-export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null };
+export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null; saved_at_once: boolean };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -153,7 +153,7 @@ export function parseProposals(v: unknown, journal: string): Proposal[] {
   return v.proposals.map(p => {
     if (!object(p) || !/^p\d{1,2}$/.test(String(p.ref)) || !text(p.source_text, 500) || !(p.type === null || entryTypes.includes(p.type as EntryType)) || !["clear", "needs_decision"].includes(p.status as string) || !Array.isArray(p.followups) || p.followups.length > 4) invalid();
     const note = p.note === null ? null : invalid();
-    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate), ...(p.values_by_type === undefined ? {} : { values_by_type: valuesByType(p.values_by_type) }) };
+    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate), ...(p.values_by_type === undefined ? {} : { values_by_type: valuesByType(p.values_by_type) }), ...(p.at_once === true ? { at_once: true } : {}) };
   });
 }
 function valuesByType(v: unknown): Partial<Record<EntryType, Values>> {
@@ -196,8 +196,8 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
   return v.revisions.map((r, i) => {
     if (!object(r) || r.revision !== i + 1 || !text(r.source, 24) || !when(r.revised_at) || !(r.note === null || text(r.note, 500))) invalid();
     const proof = r.provenance === null || r.provenance === undefined ? null : r.provenance;
-    if (proof !== null && (!object(proof) || proof.kind !== "note_import" || !(proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))) invalid();
-    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
+    if (proof !== null && (!object(proof) || !(proof.kind === "saved_at_once" || (proof.kind === "note_import" && (proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))))) invalid();
+    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph?: number | null }).paragraph ?? null), saved_at_once: object(proof) && proof.kind === "saved_at_once" };
   });
 }
 
@@ -251,8 +251,8 @@ export async function draftEntries(journal: string, textValue: string, language:
   if (status !== 200) throw new CareError(status, json);
   return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null };
 }
-export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal): Promise<Saved | Review> {
-  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items }, csrf, signal);
+export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal, atOnce = false): Promise<Saved | Review> {
+  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items, ...(atOnce ? { at_once: true } : {}) }, csrf, signal);
   if (status === 201 || status === 200) return parseSaved(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, items.length);
   throw new CareError(status, json);

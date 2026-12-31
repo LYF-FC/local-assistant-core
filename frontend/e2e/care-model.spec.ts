@@ -107,3 +107,32 @@ test("a parent asks a question, reads the handover and prepares the doctor's pag
   await expect(printed).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Local records" })).toBeHidden();
 });
+
+test("everyday entries are saved at once with Undo, medicines wait, and a text from the address always waits (specs 145 and 148)", async ({ page }) => {
+  await signIn(page, "browser-care-parent-a");
+  await go(page, "Childcare journal");
+  const saved = page.getByRole("region", { name: "Saved at once", exact: true });
+  await journal(page).getByRole("checkbox", { name: /^Save milk, meals, diapers/ }).check();
+  await write(page, "bottle 37 ml");
+  await expect(saved).toContainText("37 ml");
+  await expect(reviewing(page)).toHaveCount(0);
+  await saved.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(saved).toContainText("Undone: Feeding");
+  await write(page, "doliprane 2.5 ml");
+  await expect(reviewing(page)).toBeVisible();
+  await expect(saved).toHaveCount(0);
+
+  // Butler is already open when the phone opens the address: the box is empty again, so the text is read alone.
+  await journal(page).getByLabel("What happened?", { exact: true }).fill("");
+  await page.evaluate(() => { location.hash = "#say=bottle%2041%20ml"; });
+  await expect(reviewing(page)).toContainText("41 ml");
+  await expect(saved).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+
+  // Butler is opened by the address, with the session of this phone.
+  await page.goto("about:blank");
+  await page.goto("/#say=bottle%2043%20ml");
+  await expect(reviewing(page)).toContainText("43 ml", { timeout: 30000 });
+  await expect(saved).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+});

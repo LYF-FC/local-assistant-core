@@ -389,6 +389,23 @@ def resolve_occurrence(
     )
 
 
+# Spec 145: what may be saved without a tap, by the owner's decision of 31 December 2026. Never health or medicine.
+AT_ONCE_TYPES = frozenset({"feeding", "diaper", "sleep", "hygiene"})
+AT_ONCE_HOURS = 24
+
+
+def fits_at_once(entry_type: str, resolved: Resolved, now: datetime) -> bool:
+    """An everyday entry with a known time in the last day."""
+    return (
+        entry_type in AT_ONCE_TYPES
+        and resolved.precision == "exact"
+        and resolved.at is not None
+        and -FUTURE_TOLERANCE_MINUTES * 60
+        <= (now - resolved.at).total_seconds()
+        <= AT_ONCE_HOURS * 3600
+    )
+
+
 def is_planned(entry_type: str, values: dict) -> bool:
     return entry_type == "vaccine" and values.get("status") == "planned"
 
@@ -468,6 +485,8 @@ class ConfirmRequest(BaseModel):
     journal_id: uuid.UUID
     submission_key: SubmissionKey
     items: list[ConfirmItem] = Field(min_length=1, max_length=20)
+    # Spec 145: saved without a tap on Save. Only everyday entries qualify; the server decides again.
+    at_once: StrictBool = False
 
 
 class DraftRequest(BaseModel):

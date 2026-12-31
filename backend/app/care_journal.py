@@ -189,8 +189,14 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
     ]
 
 
+# Kept as "how", not as a "kind": a kind says that the entry was imported (see ``imported_among``).
+AT_ONCE = "saved_at_once"
+
+
 def public_provenance(value) -> dict | None:
     """The part of an import provenance record a parent sees: where in the note, never the line key."""
+    if isinstance(value, dict) and value.get("how") == AT_ONCE:
+        return {"kind": AT_ONCE}
     if not isinstance(value, dict) or value.get("kind") != "note_import":
         return None
     return {
@@ -888,6 +894,8 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
         proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
     for proposal in proposals:
         proposal["possible_duplicate"] = None
+        unconfirmed = proposal.pop("model_only", False)
+        proposal["at_once"] = False
         if proposal["status"] != "clear":
             continue
         resolved = t.resolve_occurrence(
@@ -898,6 +906,10 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
         )
         if found:
             proposal["possible_duplicate"] = one_view(db, journal.id, found)
+        # Spec 145: ready for a save without a tap, if this parent switched that on.
+        proposal["at_once"] = (
+            not found and not unconfirmed and t.fits_at_once(proposal["type"], resolved, now)
+        )
     session.last_seen_at = now
     reader = reading.get("reader")
     audit(db, user, "care.draft_proposed", journal.id, **({"reader": reader} if reader else {}))
@@ -968,8 +980,33 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     stored = replay(db, session, user, body.journal_id, body.submission_key, digest, now)
     if stored is not None:
         return stored
+    if not body.at_once:
+        return apply_items(
+            db, user, session, body.journal_id, body.submission_key, digest, body.items, now
+        )
+    for index, item in enumerate(body.items):
+        resolved = t.resolve_occurrence(item.occurrence, now)
+        if item.duplicate_decision or item.note or not t.fits_at_once(item.type, resolved, now):
+            return identity.Result(
+                422,
+                {
+                    "detail": "This entry has to be checked before saving",
+                    "code": "check_first",
+                    "index": index,
+                },
+            )
+    # A possible duplicate still comes back as a question, as for any entry.
     return apply_items(
-        db, user, session, body.journal_id, body.submission_key, digest, body.items, now
+        db,
+        user,
+        session,
+        body.journal_id,
+        body.submission_key,
+        digest,
+        body.items,
+        now,
+        provenance=[{"how": AT_ONCE}] * len(body.items),
+        extra={"at_once": True},
     )
 
 

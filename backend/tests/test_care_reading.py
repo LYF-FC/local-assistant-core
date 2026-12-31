@@ -89,6 +89,17 @@ def test_a_medicine_amount_the_model_reads_differently_never_replaces_what_is_wr
     assert item["status"] == "needs_decision" and "2.5" in item["question"]["prompt"]
 
 
+def test_what_only_the_model_read_is_marked():
+    (item,) = read(
+        "bottle 120 ml", event("bottle 120 ml", "feeding", kind="bottle", amount=120, unit="ml")
+    )
+    assert item["model_only"] is False
+    (item,) = read("bottle of 120", event("bottle of 120", "feeding", kind="bottle", amount=120))
+    assert item["status"] == "clear" and item["model_only"] is True
+    (item,) = read("had a wash", event("had a wash", "hygiene", kind="bath"))
+    assert item["model_only"] is True
+
+
 def test_an_amount_only_the_model_read_is_asked():
     (item,) = read(
         "Smecta one sachet at 8am",
@@ -276,7 +287,7 @@ def test_every_proposal_has_the_shape_the_page_accepts():
         event("he laughed", "milestone"),
     )
     for item in items:
-        assert set(item) - {"values_by_type"} == {
+        assert set(item) - {"values_by_type", "model_only"} == {
             "ref", "source_text", "note", "followups", "when_question",
             "type", "occurrence", "values", "status", "question",
         }  # fmt: skip
