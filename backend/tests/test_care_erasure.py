@@ -210,11 +210,11 @@ def test_a_journal_an_older_backup_brought_back_is_found_and_erased_again(world,
     main = uuid.UUID(world.ids["main"])
     erasure.add_to_record(record, main, identity.now_utc())
     code, said = cli("check")
-    assert code == 3 and "Run reconcile first" in said and str(main) not in said
+    assert code == 3 and "then run reconcile" in said and str(main) not in said
     assert cli("reconcile")[0] == 0
     assert set(rows_of(world, str(main)).values()) == {0} and cli("check")[0] == 0
     code, said = cli("reconcile")
-    assert code == 0 and "Nothing to erase again" in said
+    assert code == 0 and "Nothing to erase again" in said and "Keep Butler stopped" in said
     with world.store() as db:
         assert db.scalar(select(func.count()).select_from(CareEntry)) == 0
         events = db.scalars(select(AuditEvent.event_type).where(AuditEvent.entity_id == str(main)))
@@ -347,7 +347,7 @@ class Stopped(Exception):
         ([0], True, 0),
         ([4, 4, 0], True, 2),  # the database came up later
         ([2], False, 0),
-        ([3, 0], False, 0),  # the reason goes away: still closed until the operator starts it
+        ([3, 0], False, 0),  # the reason goes away: this process does not ask again
         ([4, 3, 0], False, 1),
     ],
 )
@@ -377,6 +377,31 @@ def test_the_api_starts_only_after_a_clean_check(monkeypatch, record, codes, sta
     assert set(asked) == {
         (record, False)
     }  # never the audit trail, which the API's role cannot read
+
+
+def test_a_new_start_after_a_repair_opens_so_the_refusal_says_to_stop_first(
+    monkeypatch, record, capsys
+):
+    """The refusal is no lock. The order "stop, repair, other recovery steps, start" is what protects a restore."""
+    runs = []
+
+    def closed():
+        raise Stopped
+
+    def becomes(*command):
+        runs.append(command)
+        raise Stopped
+
+    monkeypatch.setattr(erasure_gate.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(erasure_gate.signal, "pause", closed)
+    monkeypatch.setattr(erasure_gate.os, "execvp", becomes)
+    for code, opened in ((3, 0), (0, 1)):  # before the repair, then a restart after it
+        monkeypatch.setattr(erasure, "check", lambda path, trail, code=code: (code, "synthetic"))
+        with pytest.raises(Stopped):
+            erasure_gate.main([str(record), "uvicorn"])
+        assert len(runs) == opened
+        if not opened:
+            assert "Stop Butler before you repair anything" in capsys.readouterr().err
 
 
 def test_every_start_of_the_api_container_checks_and_gets_no_new_access():

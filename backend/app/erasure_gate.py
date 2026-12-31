@@ -5,8 +5,10 @@
 It is the container's entrypoint, so it also runs when Docker itself starts the container again, after a crash or a
 restart of the computer, where Compose's start order does not apply. It uses the API's own restricted database role.
 
-After a refusal it stays closed until the operator starts the container again, even when the reason has gone. A restored
-database needs more than ``reconcile`` before anyone may sign in, such as the end of the restored sessions.
+After a refusal this process does not ask again: it stays closed until its container starts anew. That is no lock. Any new
+start, by the operator or by Docker, checks again and opens the API when the reason has gone. A restored database needs
+more than ``reconcile`` before anyone may sign in, such as the end of the restored sessions. So the operator stops the
+container before any repair: a stopped container also stays stopped when Docker restarts.
 """
 
 import os
@@ -19,6 +21,10 @@ from app import care_erasure
 from app.db import engine
 
 UNREACHABLE = 4  # the one answer worth asking again: after a restart the database may come up later
+CLOSED = (
+    "Closed. Stop Butler before you repair anything: a restart checks again and can open it. "
+    "Start it only after the last recovery step."
+)
 
 
 def main(argv: list[str]) -> int:
@@ -36,7 +42,7 @@ def main(argv: list[str]) -> int:
             print(said, file=sys.stderr, flush=True)
             told = said
         if code != UNREACHABLE:
-            print("Closed until the operator starts Butler again.", file=sys.stderr, flush=True)
+            print(CLOSED, file=sys.stderr, flush=True)
             while True:
                 signal.pause()
         time.sleep(2)

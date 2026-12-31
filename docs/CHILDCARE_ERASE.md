@@ -71,4 +71,8 @@ Never create a new, empty record to get past the check.
 
 ## If the API does not start
 
-`butler logs api` gives the reason. The API makes the same check at each of its starts, also when the Mac restarts and Docker starts Butler by itself. After a refusal it stays closed until you start it, even when the reason has gone. If an erased journal is back, the database is a restored one: run `butler --profile '*' stop` and follow the steps above from step 1, without restoring again.
+`butler logs api` gives the reason. The API makes the same check at each of its starts, also when the Mac restarts and Docker starts Butler by itself.
+
+**Stop Butler before you repair anything**, also before `erasure reconcile`: `butler --profile '*' stop`. A refused API stays closed only while its container keeps running. If the container or the Mac restarts after the repair, the check passes and Butler opens, even when other recovery steps are not done. A container you stopped stays stopped.
+
+If an erased journal is back, the database is a restored one: follow the steps above from step 1, without restoring again.

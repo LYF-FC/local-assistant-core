@@ -317,15 +317,17 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
   guarded_start
   stays_closed 'on a backup older than the erase' 'erased journal(s) are back'
   # Docker starts a container again by itself after a restart of the computer: no Compose, no start order. The same
-  # container that ran before the restore refuses too, and does not open by itself once the erase is repeated: the
-  # restored sessions have to end first.
+  # container that ran before the restore refuses too. It says to stop Butler before any repair, because a new start
+  # after the repair would open it while the restored sessions are still valid.
   docker restart "$API_CONTAINER"
   stays_closed 'restarted on a backup older than the erase' 'erased journal(s) are back'
-  erasure reconcile
-  stays_closed 'by itself after reconcile, before the other recovery steps' 'Closed until the operator starts Butler again'
+  api_said 'Stop Butler before you repair anything'
   # docs/CHILDCARE_ERASE.md, "After restoring a backup": the API is stopped, then every step, then the start.
+  stopped() { [[ "$(docker inspect --format '{{.State.Running}}' "$API_CONTAINER")" == false ]] && ! api_answers; }
   compose stop api
+  erasure reconcile
   erasure check
+  stopped
   butler_sql() { compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh "$1"; }
   sessions() { compose run --rm -T migrate python -m app.restore_sessions --environment test --restored-database "$BUTLER_POSTGRES_DB" --operator "$OPERATOR" "$@"; }
   OPERATOR=$(butler_sql "SELECT id FROM users WHERE slug='browser-care-admin'")
@@ -334,7 +336,7 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
     sessions --issued-at "$(jq -r .issued_at <<<"$PLAN")" --reviewed-hash "$(jq -r .reviewed_hash <<<"$PLAN")" --decision revoke_restored_sessions >/dev/null
   done
   [[ "$(butler_sql 'SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL')" == 0 ]]
-  [[ "$(docker inspect --format '{{.State.Running}}' "$API_CONTAINER")" == false ]]
+  stopped
   guarded_start
   opens 'after the recovery steps'
   # The database comes up after the API, as it can after a restart of the computer: the API waits and then opens.

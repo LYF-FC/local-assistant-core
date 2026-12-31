@@ -347,7 +347,7 @@ def check(record: Path, trail: bool = True) -> tuple[int, str]:
     if found:
         return 3, (
             f"{len(found)} erased journal(s) are back, as after an older backup. "
-            "Butler must not start. Run reconcile first."
+            "Butler must not start. Stop it, then run reconcile."
         )
     return 0, "No erased journal is in this database."
 
@@ -413,6 +413,10 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 4
+    if args.action == "reconcile":
+        print(
+            "Keep Butler stopped until every other recovery step is done, such as ending the restored sessions."
+        )
     if not done:
         print("Nothing to erase again.")
         return 0
