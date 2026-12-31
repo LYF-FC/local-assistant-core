@@ -35,6 +35,8 @@ JOINING = re.compile(
     r"|et|puis|ensuite|aussi|apres|avant|il|elle|on|nous|son|sa|ses|lui|un|une|le|la|les|l|a|au|du|de|des|est|etait|eu"
     r"|y|luego|despues|tambien|el|ella|su|sus|una|los|las|del|al|en|fue|ha|baby|bebe)\b"
 )
+# A kind that says nothing without a value. A bath or a bare "wet diaper" does.
+EMPTY_SAYS_NOTHING = {"mood", "growth", "temperature", "symptom", "vaccine", "hygiene"}
 HALVES = {"half", "demi", "demie", "media"}
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 
@@ -87,7 +89,11 @@ def suggested(event: dict, entry_type: str, quote: str) -> tuple[dict, list[str]
             values["meal"] = event["meal"]
         if number is not None and unit in (None, "ml"):
             values["amount_ml"] = number
-            if not number_written(amount, quote) or not rules.ML.search(rules.spoken(quote)):
+            usual = kind == "bottle" and 10 <= amount <= rules.CHECK_BOTTLE_ABOVE_ML
+            # "Biberon 150" is millilitres: a number the parent wrote beside a bottle, in the usual range.
+            if not number_written(amount, quote) or not (
+                usual or rules.ML.search(rules.spoken(quote))
+            ):
                 check.append(f"Read as {number} ml. Is that right?")
     elif entry_type == "sleep":
         for key in ("part", "phase"):
@@ -303,6 +309,21 @@ def one(event: dict, quote: str, *, asked: bool, text: str, now: datetime, zone:
                 "label": "How long, in minutes? (optional)",
             }
         )
+    if (
+        question is None
+        and entry_type in EMPTY_SAYS_NOTHING
+        and not (set(item["values"]) - {"kind"})
+    ):
+        # The model named a kind and nothing that the parent's words support: never ready to save.
+        if entry_type != "hygiene" or not item["values"]:
+            question = rules.ask_question(
+                None,
+                item["occurrence"],
+                [],
+                [],
+                f"Read as {entry_type}, without any detail. Keep it?",
+                "Yes, keep it",
+            )
     item["question"] = question
     seen = rules.classify(folded)
     unsure = event.get("happened", "yes") != "yes"

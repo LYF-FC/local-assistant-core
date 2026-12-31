@@ -112,7 +112,15 @@ def test_an_amount_only_the_model_read_is_asked():
         "bottle of 180 at 9:30",
         event("bottle of 180 at 9:30", "feeding", kind="bottle", amount=180),
     )
-    assert bottle["values"]["amount_ml"] == "180" and "180 ml" in bottle["question"]["prompt"]
+    assert bottle["values"]["amount_ml"] == "180" and bottle["status"] == "clear"
+    # In words, far from the usual, or not beside a bottle: asked.
+    for text, amount, kind in (
+        ("a bottle of one eighty", 180, "bottle"),
+        ("bottle of 800", 800, "bottle"),
+        ("drank 180", 180, "other"),
+    ):
+        (item,) = read(text, event(text, "feeding", kind=kind, amount=amount))
+        assert item["status"] == "needs_decision", text
 
 
 def test_a_medicine_name_the_parent_did_not_write_is_not_used():
@@ -136,6 +144,28 @@ def test_what_may_not_have_happened_is_never_ready_to_save(text, happened):
     assert item["type"] is None and item["status"] == "needs_decision"
     assert labels(item)[0] == "observation"
     assert item["values_by_type"]["medicine"]["name"] == "Doliprane"
+
+
+@pytest.mark.parametrize(
+    ("quote", "entry_type"),
+    [
+        ("de bonne humeur", "mood"),
+        ("a bit strange", "symptom"),
+        ("went to the clinic", "vaccine"),
+        ("washed", "hygiene"),
+    ],
+)
+def test_a_kind_without_any_detail_is_never_ready_to_save(quote, entry_type):
+    items = read(
+        f"réveillé à 6h50 {quote}",
+        event("réveillé à 6h50", "sleep", phase="ended", time="06:50"),
+        event(quote, entry_type),
+    )
+    assert items[0]["status"] == "clear"
+    assert (
+        items[1]["status"] == "needs_decision"
+        and "without any detail" in items[1]["question"]["prompt"]
+    )
 
 
 def test_a_question_mark_after_the_quote_counts():

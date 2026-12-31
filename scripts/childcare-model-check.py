@@ -7,8 +7,9 @@ Without a model name it runs every usable local model, one after another. It use
 45 invented sentences in English, French and Spanish at a fixed invented time. It writes nothing, chooses nothing and
 prints counts, times and the sentences that went wrong. ``rules`` in the table is Butler without a model.
 
-- right: every event is there with its kind, values and time, and none is extra.
-- asked: something is open for the parent to answer. That is safe, and one more tap.
+- right: every event is there with its kind, values and time, and none is extra. For the 9 sentences about something that
+  did not happen, right means that nothing is ready to save.
+- asked: something is open for the parent to answer. That is safe, and one more tap. ``--asked`` prints these too.
 - WRONG: ready to save, and not what was written. This is the number that matters.
 """
 
@@ -63,7 +64,7 @@ CASES = [
     ("il a recraché son doliprane", None),
     ("il faut lui donner sa vitamine D ce soir", None),
     ("dodo à 13h", [(S, {}, "13:00")]),
-    ("réveillé à 6h50 de bonne humeur", [(S, {"phase": "ended"}, "06:50")]),
+    ("réveillé à 6h50 de bonne humeur", [(S, {"phase": "ended"}, "06:50"), (G, {"mood": "happy"}, None)]),
     ("bain et crème à 11h", [(H, {}, "11:00")]),
     ("couche sale vers 10h", [(D, {"kind": "dirty"}, "10:00")]),
     ("nez qui coule", [(Y, {}, None)]),
@@ -97,18 +98,23 @@ def fits(expected, proposals):
 
 
 def verdict(expected, proposals):
+    if expected is None:
+        return "WRONG" if any(p["status"] == "clear" for p in proposals) else "right"
     if any(p["status"] != "clear" for p in proposals):
         return "asked"
-    return "right" if expected is not None and fits(expected, proposals) else "WRONG"
+    return "right" if fits(expected, proposals) else "WRONG"
 
 
-def report(name, results, times):
+def report(name, results, times, asked=False):
     count = {k: sum(r == k for _, r, _ in results) for k in ("right", "asked", "WRONG", "failed")}
     speed = f"{statistics.median(times):5.1f} s typical, {max(times):5.1f} s longest" if times else ""
     print(f"\n{name}\n  {count['right']} right, {count['asked']} asked, {count['WRONG']} WRONG, {count['failed']} failed of {len(results)}   {speed}")
     for text, result, items in results:
-        if result in ("WRONG", "failed"):
-            read = [(p["type"], p["values"], p["occurrence"].get("at", "")[11:16]) for p in items]
+        if result in ("WRONG", "failed") or (asked and result == "asked"):
+            read = [
+                (p["type"], p["values"], p["occurrence"].get("at", "")[11:16], (p["question"] or {}).get("prompt", ""))
+                for p in items
+            ]
             print(f"    {result}: {text}\n        read as {read}")
 
 
@@ -117,9 +123,10 @@ def main():
     parser.add_argument("models", nargs="*")
     parser.add_argument("--url", default="http://127.0.0.1:11434")
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--asked", action="store_true", help="also print what was asked, and why")
     args = parser.parse_args()
     results = [(text, verdict(want, items), items) for text, want in CASES for items in [care_proposals.propose(text, NOW, ZONE)]]
-    report("rules", results, [])
+    report("rules", results, [], args.asked)
     with tempfile.TemporaryDirectory() as folder, relay.Relay(("127.0.0.1", 0), args.url, Path(folder) / "none.json") as server:
         installed = server.listing()["models"]
         wanted = [m for m in installed if not args.models or m["name"] in args.models]
@@ -146,7 +153,7 @@ def main():
                         times.append(value["seconds"])
                     except (OSError, ValueError, TypeError, wire.Unavailable):
                         results.append((text, "failed", []))
-            report(f"{model['name']}  (first answer after {first:.1f} s)", results, times)
+            report(f"{model['name']}  (first answer after {first:.1f} s)", results, times, args.asked)
             wrong = wrong or any(r == "WRONG" for _, r, _ in results)
     return 1 if wrong else 0
 
