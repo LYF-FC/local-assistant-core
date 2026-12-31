@@ -16,6 +16,7 @@ import type { Item } from "./care-review";
 import { askJournal, isQuestion } from "./care-questions";
 import type { Answer } from "./care-questions";
 import CareChange from "./CareChange";
+import { ToCalendar } from "./PhoneApps";
 import { atOnceOn, forgetOpen, openSave, rememberOpen, setAtOnce, split } from "./care-at-once";
 import type { Attempt, SavedAtOnce } from "./care-at-once";
 import { clearSpoken, fit, MOST_SPOKEN, onSpoken, spokenText } from "./spoken";
@@ -412,6 +413,7 @@ function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, 
     <p>{describeValues(entry.values) || "No details recorded."} · Voided: {entry.void_reason ?? "no reason given"} · entered by {person(entry)}</p>{shown}</article>;
   return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · revision {entry.revision}</h3>
     <p>{describeValues(entry.values) || "No details recorded."} · entered by {person(entry)}</p>
+    {(entry.type === "appointment" || entry.values.status === "planned") && <ToCalendar id={entry.id} revision={entry.revision} at={entry.occurrence.at} day={entry.occurrence.on} />}
     <form aria-label="Correct entry" onSubmit={(e: FormEvent) => { e.preventDefault(); onCorrect(entry, { note, ...when, values }); }}><fieldset disabled={busy}>
       {correctable[entry.type].map(f => <label key={f.name}>{f.label}{f.kind === "choice" ? <select aria-label={f.label} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })}><option value="">Not recorded</option>{f.options?.map(o => <option key={o} value={o}>{o}</option>)}</select> : <input aria-label={f.label} type={f.kind === "number" ? "number" : "text"} inputMode={f.kind === "number" ? "decimal" : undefined} step={f.kind === "number" ? "any" : undefined} value={values[f.name]} onChange={e => setValues({ ...values, [f.name]: e.target.value })} />}</label>)}
       <label>Date<input aria-label="Date" type="date" value={when.date} onChange={e => setWhen({ ...when, date: e.target.value })} /></label>

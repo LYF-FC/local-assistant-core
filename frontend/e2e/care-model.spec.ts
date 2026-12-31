@@ -201,3 +201,24 @@ test("a parent corrects by saying it, sees before and after, and removes an entr
   await expect(journal(page)).toContainText("Removed. It stays in the history.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("an appointment is handed to the iPhone calendar with a neutral title (spec 150 A)", async ({ page }) => {
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  await write(page, "doctor appointment on 2027-03-04");
+  await expect(reviewing(page)).toContainText("Appointment", { timeout: 40000 });
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.isVisible().catch(() => false)) await different.click();
+  const saving = page.waitForResponse(r => r.url().endsWith("/api/v1/care/confirm"));
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  expect((await saving).status()).toBe(201);
+  await write(page, "delete the last appointment");
+  await page.getByRole("region", { name: "Correction", exact: true }).getByRole("button", { name: "Open", exact: true }).click();
+  const entry = page.getByRole("article", { name: "Selected entry", exact: true });
+  await entry.getByText("Add to the iPhone calendar", { exact: true }).click();
+  const link = await entry.getByRole("link", { name: "Add to the calendar", exact: true }).getAttribute("href");
+  expect(link).toContain("shortcuts://run-shortcut?name=Butler%20to%20iPhone&input=text&text=");
+  expect(decodeURIComponent(link!)).toContain('"title":"Appointment","start":"2027-03-04"');
+  expect(decodeURIComponent(link!)).not.toContain("doctor");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
