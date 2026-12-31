@@ -484,6 +484,37 @@ class JournalOnly(BaseModel):
     journal_id: uuid.UUID
 
 
+class AskRequest(JournalOnly):
+    """Spec 144. "rules" skips the local model, as for a draft."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    reader: Literal["model", "rules"] = "model"
+
+
+class HandoverRequest(JournalOnly):
+    since: AwareDatetime
+
+
+class DoctorRequest(JournalOnly):
+    days: Annotated[int, Field(strict=True, ge=1, le=90)]
+    parts: Annotated[
+        list[
+            Literal[
+                "symptoms",
+                "temperatures",
+                "medicines",
+                "growth",
+                "vaccines",
+                "notes",
+                "moods",
+                "feeding",
+                "sleep",
+            ]
+        ],
+        Field(min_length=1, max_length=9),
+    ]
+
+
 class TimelineRequest(JournalOnly):
     day: date | None = Field(default=None, ge=EARLIEST_DAY, le=LATEST_DAY)
 

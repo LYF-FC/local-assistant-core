@@ -21,8 +21,8 @@ The owner's yes of 31 December 2026 covers the purpose of each update and buildi
 | Order | Update | Spec | Before building | Before the merge, each its own yes | Before it is switched on |
 |---|---|---|---|---|---|
 | 1 | A local model reads what is written | [143](https://github.com/LYF-FC/local-assistant-core/pull/204) | Decided | The merge. The relay's way to the home computer and its volume | Yes to activation, after a model is clearly better than the rules |
-| 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Decided | The merge | Comes with the journal |
-| 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Decided | The merge | Comes with the journal |
+| 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Decided. Built on a branch | The merge | Comes with the journal |
+| 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Decided. Built on a branch | The merge | Comes with the journal |
 | 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Decided | The merge | Each parent, on their own phone |
 | 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Decided | The merge | Comes with the journal |
 | 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided | A try on a real phone. The merge | Each parent makes the Shortcut |

@@ -523,6 +523,18 @@ group(
                 "test_care_journal.py::test_the_day_follows_the_journal_timezone_and_precisions_stay_explicit",
             ),
         ),
+        *(
+            (
+                "POST",
+                path,
+                credited(
+                    CARE_REASON,
+                    CARE_ACCESS,
+                    "test_care_answers.py::test_everyone_else_is_refused_alike",
+                ),
+            )
+            for path in ("/ask", "/handover", "/doctor")
+        ),
         (
             "POST",
             "/draft",

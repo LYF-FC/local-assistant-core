@@ -306,6 +306,24 @@ def test_the_request_to_the_model_is_the_relays_own(url, host):
     )  # the owner's own Ollama setting decides how long it stays in memory
 
 
+def test_a_question_gets_its_own_fixed_request_and_only_known_answers(url, host):
+    change(url, choosing("small:4b", B))
+    assert ask(url, "POST", "/ask", reading("x", stamp=OTHER)) == (503, {"reason": "restored"})
+    host.content = json.dumps(
+        {"want": "last", "type": "medicine", "name": " doliprane ", "period": "ever", "x": 1}
+    )
+    status, value = ask(url, "POST", "/ask", reading("When was the last doliprane?"))
+    assert status == 200
+    assert value["request"] == {"want": "last", "type": "medicine", "name": "doliprane"}
+    (sent,) = host.chats
+    assert (
+        sent["messages"][0]["content"] == relay.ASK_SYSTEM and sent["options"]["num_predict"] == 200
+    )
+    for other in ('{"want": "none"}', '{"want": "last"}', '{"want": "delete", "type": "sleep"}'):
+        host.content = other
+        assert ask(url, "POST", "/ask", reading("x"))[1]["request"] == {}
+
+
 def test_thinking_is_switched_off_only_where_that_is_possible(url, host):
     host.tags.append(model("thinker:20b", C))
     host.can["thinker:20b"] = ["completion", "thinking"]

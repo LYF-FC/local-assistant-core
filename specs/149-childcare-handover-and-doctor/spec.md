@@ -1,12 +1,12 @@
 # Spec 149: a handover for the other parent and a page for the doctor
 
-**Status:** design, 31 December 2026. Nothing is built. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
+**Status:** branch engineering on synthetic data, 31 December 2026. Not merged. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
 
 **Approval needed to build:** none. No migration, grant, role or model.
 
 ## Handover
 
-- **R1** "Since I left" shows what happened since a time the parent picks: 2 hours, this morning, last night, or a clock time.
+- **R1** "Since I left" shows what happened in the last 2, 4, 8, 12 or 24 hours.
 - **R2** It fits one phone screen: last meal and milk, last diaper, sleep so far and whether the child is asleep now, every medicine with its time and amount, temperature, symptoms, and what is due next.
 - **R3** Medicines are always complete, never summed up. If a list is cut, it says how many are missing.
 - **R4** What is not recorded is named: "No diaper recorded since 11:20". It is never "no diaper".

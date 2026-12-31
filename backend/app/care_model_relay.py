@@ -1,8 +1,8 @@
 """Opt-in spec 143 relay: the API's only route to the models on this computer for the childcare journal.
 
 A sibling of the spec 116 answers relay that shares nothing with it. The API stays on internal networks; this process
-alone also joins a host-facing one. It offers four things: the list of local models as Ollama has them now, the choice
-of one, one reading of a short text, and nothing else. It writes the prompt itself, so a caller cannot use it as a
+alone also joins a host-facing one. It offers the list of local models as Ollama has them now, the choice
+of one, one reading of a short text, one reading of a question (spec 144), and nothing else. It writes the prompt itself, so a caller cannot use it as a
 general way to a model. A model that would run anywhere but on this computer is never listed and never used.
 
 The choice is one small file in the relay's own volume: a name, a digest and the stamp of the database it was made with.
@@ -90,6 +90,49 @@ EXAMPLES = (
 )
 
 
+ASK_SYSTEM = """A parent asks about their baby's journal. Turn the question into one lookup. Return only the JSON. You do not know the journal and never answer the question.
+
+- want: last (when was the last one), first, count (how many), total (how much milk, how long asleep today or last night), list (what or which ones), usual (how did they sleep over several nights), ever (has it happened).
+- type: feeding (milk, meals, foods), diaper, sleep, hygiene, medicine (also vitamins), temperature, symptom, mood, growth, milestone, vaccine, appointment, observation.
+- name: the medicine, food, symptom or product, in the parent's words, only if they name one.
+- kind: only for bottle, breast, wet, dirty, bath, nails, night or nap.
+- period: today, yesterday, last_night, 7_days (this week), 28_days (this month), all. Leave it out if the parent gives none.
+- If the question fits none of these, use want "none"."""
+ASK_EXAMPLES = (
+    (
+        "2026-03-04 14:30",
+        "When did he last have doliprane?",
+        {"want": "last", "type": "medicine", "name": "doliprane"},
+    ),
+    (
+        "2026-03-04 14:30",
+        "combien de lait aujourd'hui ?",
+        {"want": "total", "type": "feeding", "period": "today"},
+    ),
+    (
+        "2026-03-04 09:00",
+        "¿ha comido pera?",
+        {"want": "ever", "type": "feeding", "name": "pera", "period": "all"},
+    ),
+    ("2026-03-04 09:00", "what should I cook tonight?", {"want": "none"}),
+)
+
+
+def ask_schema() -> dict:
+    text = {"type": "string"}
+    return {
+        "type": "object",
+        "required": ["want"],
+        "properties": {
+            "want": {"type": "string", "enum": [*wire.WANTS, "none"]},
+            "type": {"type": "string", "enum": wire.CHOICES["type"]},
+            "name": text,
+            "kind": text,
+            "period": {"type": "string", "enum": list(wire.PERIODS)},
+        },
+    }
+
+
 def schema() -> dict:
     text = {"type": "string"}
     return {
@@ -128,20 +171,29 @@ def asked(now: str, text: str) -> str:
     return wire.dumps({"now": f"{day:%A} {now}", "text": text}).decode()
 
 
-def reading_request(model: str, now: str, text: str, *, context: int, think: bool | None) -> dict:
-    """The only generation this relay asks for. Without ``keep_alive`` the computer's own Ollama setting decides."""
+TASKS = {
+    "/read": (SYSTEM, [(n, t, {"events": e}) for n, t, e in EXAMPLES], schema(), MOST_TOKENS),
+    "/ask": (ASK_SYSTEM, list(ASK_EXAMPLES), ask_schema(), 200),
+}
+
+
+def reading_request(
+    model: str, now: str, text: str, *, context: int, think: bool | None, task: str = "/read"
+) -> dict:
+    """One of the two generations this relay asks for. Without ``keep_alive`` the computer's own Ollama setting decides."""
+    system, examples, form, tokens = TASKS[task]
     shown = []
-    for example_now, example, events in EXAMPLES:
+    for example_now, example, wanted in examples:
         shown.append({"role": "user", "content": asked(example_now, example)})
-        shown.append({"role": "assistant", "content": wire.dumps({"events": events}).decode()})
+        shown.append({"role": "assistant", "content": wire.dumps(wanted).decode()})
     return {
         "model": model,
         "stream": False,
         **({} if think is None else {"think": think}),
-        "format": schema(),
-        "options": {"temperature": 0, "num_predict": MOST_TOKENS, "num_ctx": context},
+        "format": form,
+        "options": {"temperature": 0, "num_predict": tokens, "num_ctx": context},
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system},
             *shown,
             {"role": "user", "content": asked(now, text)},
         ],
@@ -309,7 +361,7 @@ class Relay(ThreadingHTTPServer):
 
     # --- one reading ---
 
-    def read(self, body) -> dict:
+    def read(self, body, task: str = "/read") -> dict:
         started = time.monotonic()
         trying = body["model"] is not None
         chosen = body["model"] if trying else self.selected()
@@ -328,7 +380,7 @@ class Relay(ThreadingHTTPServer):
             context = size if CONTEXT <= size <= MOST_CONTEXT else CONTEXT
             think = self.abilities(entry, deadline)["think"]
             payload = reading_request(
-                entry["name"], body["now"], body["text"], context=context, think=think
+                entry["name"], body["now"], body["text"], context=context, think=think, task=task
             )
             answer = self.ask("POST", "/api/chat", ANSWER_LIMIT, deadline, payload)
         finally:
@@ -342,9 +394,15 @@ class Relay(ThreadingHTTPServer):
             or not isinstance(message.get("content"), str)
         ):
             raise ValueError("Incomplete answer")
+        content = wire.strict_json(message["content"].encode())
+        told = (
+            {"events": wire.clean_events(content)}
+            if task == "/read"
+            else {"request": wire.clean_request(content)}
+        )
         return {
             "model": entry["name"],
-            "events": wire.clean_events(wire.strict_json(message["content"].encode())),
+            **told,
             "seconds": round(time.monotonic() - started, 1),
         }
 
@@ -439,7 +497,12 @@ class Handler(BaseHTTPRequestHandler):
         self.answer("models", self.server.listing)
 
     def do_POST(self):
-        checks = {"/read": reading_body, "/select": choice_body, "/settle": settle_body}
+        checks = {
+            "/read": reading_body,
+            "/ask": reading_body,
+            "/select": choice_body,
+            "/settle": settle_body,
+        }
         try:
             length = self.headers.get("Content-Length", "")
             if self.path not in checks or self.headers.get("Transfer-Encoding"):
@@ -449,8 +512,8 @@ class Handler(BaseHTTPRequestHandler):
             body = checks[self.path](wire.strict_json(self.rfile.read(int(length))))
         except (OSError, ValueError, TypeError, RecursionError):
             return self.reply("refused", 403, {})
-        if self.path == "/read":
-            return self.answer("read", lambda: self.server.read(body))
+        if self.path in TASKS:
+            return self.answer(self.path[1:], lambda: self.server.read(body, self.path))
         if self.path == "/settle":  # needs no Ollama, so it also answers when Ollama does not
             return self.answer("settle", lambda: self.server.settle(body["attempt"]))
         self.answer("select", lambda: self.server.select(**body))

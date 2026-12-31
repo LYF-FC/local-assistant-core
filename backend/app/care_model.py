@@ -116,6 +116,31 @@ def read(text: str, now: datetime, zone: ZoneInfo, stamp: str, model: dict | Non
         raise wire.Unavailable("failed") from None
 
 
+def read_question(text: str, now: datetime, zone: ZoneInfo, stamp: str) -> dict:
+    """Spec 144: the model's reading of a question. It gets the question and the local time, nothing recorded."""
+    if not _slots.acquire(blocking=False):
+        raise wire.Unavailable("busy")
+    try:
+        local = now.astimezone(zone).strftime("%Y-%m-%d %H:%M")
+        body = {"now": local, "text": text, "model": None, "stamp": stamp}
+        value = ask("POST", "/ask", body, 65536, wire.READ_SECONDS + 2)
+    finally:
+        _slots.release()
+    try:
+        taken = value.get("seconds")
+        return {
+            "request": wire.clean_request(value.get("request")),
+            "reader": {
+                "mode": "model",
+                "model": model_name(value.get("model")),
+                "reason": None,
+                "seconds": taken if type(taken) in (int, float) and 0 <= taken < 1000 else None,
+            },
+        }
+    except TypeError:
+        raise wire.Unavailable("failed") from None
+
+
 def rules_reader(reason: str | None) -> dict:
     return {"mode": "rules", "model": None, "reason": reason, "seconds": None}
 
