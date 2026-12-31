@@ -16,19 +16,21 @@ Asked by the owner on 31 December 2026: look at the whole use of childcare in Bu
 
 ## The updates, in build order
 
-| Order | Update | Spec | Needs from the owner first |
-|---|---|---|---|
-| 1 | A local model reads what is written | [143](https://github.com/LYF-FC/local-assistant-core/pull/204) | Yes to the relay's host access and the merge |
-| 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Nothing more |
-| 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Nothing |
-| 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Decided: yes |
-| 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Nothing more |
-| 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Nothing |
-| 7 | Appointments in the agenda (part A) | [150](../specs/150-childcare-links/spec.md) | Nothing |
-| 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | Decided: yes. Then the check on a real phone |
-| 9 | Speak and put the phone away (step B) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided: yes |
-| 10 | A photo becomes entries (part B) | [150](../specs/150-childcare-links/spec.md) | Decided: yes |
-| 11 | Things that run out (part C) | [150](../specs/150-childcare-links/spec.md) | Its own spec for the shopping list |
+The owner's yes of 31 December 2026 covers the purpose of each update and building it on a branch with invented data. It is not a yes to a merge, to a new right or to switching anything on. Each of those is asked separately, on the exact change.
+
+| Order | Update | Spec | Before building | Before the merge, each its own yes | Before it is switched on |
+|---|---|---|---|---|---|
+| 1 | A local model reads what is written | [143](https://github.com/LYF-FC/local-assistant-core/pull/204) | Decided | The merge. The relay's way to the home computer and its volume | Yes to activation, after a model is clearly better than the rules |
+| 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Decided | The merge | Comes with the journal |
+| 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Decided | The merge | Comes with the journal |
+| 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Decided | The merge | Each parent, on their own phone |
+| 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Decided | The merge | Comes with the journal |
+| 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided | A try on a real phone. The merge | Each parent makes the Shortcut |
+| 7 | Appointments in the agenda (part A) | [150](../specs/150-childcare-links/spec.md) | Decided | The merge | Comes with the journal |
+| 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | Decided. The Home Screen icon must first pass its check on a real phone | The merge. The new table. The new right. The sender's way out to Apple | Yes to activation, then each parent on their own phone |
+| 9 | Speak and put the phone away (step B) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided | The merge. The new table. The new right. The route that accepts a phone's key | Yes to activation, then each parent makes a key |
+| 10 | A photo becomes entries (part B) | [150](../specs/150-childcare-links/spec.md) | Decided | The merge. Any new table or right | Yes to text recognition on the family installation |
+| 11 | Things that run out (part C) | [150](../specs/150-childcare-links/spec.md) | **Not decided.** Its own spec for the shopping list, then a yes to that design | The merge. The new table. The new right | Yes to activation |
 
 Updates 2 and 3 share their calculations. Updates 4 and 5 share Undo.
 

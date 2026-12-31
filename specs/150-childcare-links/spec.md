@@ -15,7 +15,7 @@ Three separate parts. Each can be built or left out alone.
 
 ## Part B: a photo becomes entries (second)
 
-**Owner approval needed:** the text recognition is an isolated candidate today and is not allowed on the family installation.
+**Owner approval:** reading photos of prescriptions was approved in purpose on 31 December 2026. The text recognition is an isolated candidate today; running it on the family installation still needs its own yes, and so does any new table or right.
 
 - **R5** A photo of a prescription or a vaccine page is read on the Mac mini. Butler proposes a medicine plan (spec 140) or vaccines (spec 138), with the part of the photo beside each value.
 - **R6** Every value waits for the parent. An amount, an interval or a lot number that is not clearly readable is left empty, never completed.
@@ -23,7 +23,7 @@ Three separate parts. Each can be built or left out alone.
 
 ## Part C: things that run out (third)
 
-**Owner approval needed:** a migration and a grant. Butler has no shopping list today (HOME-06 is planned).
+**Not approved yet:** the shopping list needs its own design first, then a yes to its migration and grant. Butler has no shopping list today (HOME-06 is planned).
 
 - **R8** "Last pack of diapers" or "almost out of vitamin D" proposes a line on a household shopping list.
 - **R9** The list shows the thing to buy and who asked, nothing about the child. Household members who cannot see the journal can see the list.
