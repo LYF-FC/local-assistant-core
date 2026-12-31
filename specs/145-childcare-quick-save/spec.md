@@ -2,7 +2,7 @@
 
 **Status:** design, 31 December 2026. Nothing is built. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
 
-**The owner decides first.** Until now nothing has been saved without a tap on Save. No migration, grant or role.
+**The owner decided on 31 December 2026: yes.** Until then nothing was saved without a tap on Save. No migration, grant or role.
 
 ## What the parent sees
 
