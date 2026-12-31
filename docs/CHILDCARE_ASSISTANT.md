@@ -25,9 +25,9 @@ Asked by the owner on 31 December 2026: look at the whole use of childcare in Bu
 | 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Nothing more |
 | 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Nothing |
 | 7 | Appointments in the agenda (part A) | [150](../specs/150-childcare-links/spec.md) | Nothing |
-| 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | **Decision 2** |
+| 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | Decided: yes. Then the check on a real phone |
 | 9 | Speak and put the phone away (step B) | [148](../specs/148-childcare-capture-anywhere/spec.md) | **Decision 3** |
-| 10 | A photo becomes entries (part B) | [150](../specs/150-childcare-links/spec.md) | **Decision 4** |
+| 10 | A photo becomes entries (part B) | [150](../specs/150-childcare-links/spec.md) | Decided: yes |
 | 11 | Things that run out (part C) | [150](../specs/150-childcare-links/spec.md) | Its own spec for the shopping list |
 
 Updates 2 and 3 share their calculations. Updates 4 and 5 share Undo.
@@ -37,9 +37,9 @@ Updates 2 and 3 share their calculations. Updates 4 and 5 share Undo.
 ## Decisions for the owner
 
 1. **Quick save.** May clear feeding, diaper, sleep and hygiene entries be saved without a tap, with Undo? Recommended: yes, switched on by each parent. Medicines and anything doubtful always wait.
-2. **Notifications.** May Butler send "a reminder is due" through Apple's push service? Apple sees when and to which phone, not the text. Recommended: yes, after the Home Screen icon passed its check on a real phone.
+2. **Notifications.** May Butler send "a reminder is due" through Apple's push service? Apple sees when and to which phone, not the text. **Decided on 31 December 2026: yes**, after the Home Screen icon passed its check on a real phone. The new table and right are still shown to the owner before the merge.
 3. **A key on each phone** that can only add a text to a list to check. Recommended: only if step A turns out to be too slow in daily use.
-4. **Photos.** May the text recognition run on the family installation, with the photo removed after the review? Recommended: later.
+4. **Photos.** May the text recognition run on the family installation, with the photo removed after the review? **Decided on 31 December 2026: yes**, Butler may read photos of prescriptions. Running the text recognition on the family installation is still shown to the owner before the merge.
 
 ## Lines that stay
 
