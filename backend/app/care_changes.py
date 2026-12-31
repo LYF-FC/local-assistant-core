@@ -216,6 +216,14 @@ def clocks(text: str) -> list[tuple[int, int, bool]]:
     return found
 
 
+def is_time(local: datetime, clock: tuple[int, int, bool]) -> bool:
+    """A time said with "am" or "pm", or on a 24 hour clock, is only that one. "At 7" can be either half of the day."""
+    hour, minute, sure = clock
+    return local.minute == minute and (
+        local.hour == hour or (not sure and local.hour % 12 == hour % 12)
+    )
+
+
 def without_times(text: str) -> str:
     for m in reversed(list(AT.finditer(text))):
         if m["at"] or m["sep"] or m["half"]:
@@ -257,11 +265,7 @@ def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Fo
         if times:
             if i.at is None:
                 return False
-            local = i.at.astimezone(zone)
-            hour, minute, sure = times[0]
-            return local.minute == minute and (
-                local.hour == hour or (not sure and local.hour == hour + 12)
-            )
+            return is_time(i.at.astimezone(zone), times[0])
         return True
 
     found = [i for i in items if fits(i)]
@@ -343,12 +347,15 @@ def read_new(item, text, change, now, zone) -> list[tuple[dict | None, datetime 
         values = checked(item, {**item.values, **more})
         return [] if values is None else [(values, at)]
 
-    if change.old and clocks(text) and item.at is not None:
-        # "It was at 3, not at 2": the old time has to be the entry's.
-        local, was = item.at.astimezone(zone), clocks(change.old) or clocks("at " + change.old)
-        if [w for w in was if w[1] == local.minute and w[0] in (local.hour, local.hour - 12)]:
-            return [(None, at) for at in moved(item, clocks(text)[0], now, zone)]
-        return []
+    if change.old and clocks(text):
+        # "It was at 3, not at 2": one time each and nothing else, and the old one has to be the entry's.
+        was = clocks(change.old) and change.old or f"at {change.old}"
+        new, old = clocks(text), clocks(was)
+        if item.at is None or len(new) != 1 or len(old) != 1 or leftover(text) or leftover(was):
+            return []
+        if not is_time(item.at.astimezone(zone), old[0]):
+            return []
+        return [(None, at) for at in moved(item, new[0], now, zone)]
     if change.old:
         return [(v, None) for v in replaced(item, text, change.old)]
     if item.type == "diaper" and KINDS.get(text, ("",))[0] == "diaper":
@@ -360,7 +367,8 @@ def read_new(item, text, change, now, zone) -> list[tuple[dict | None, datetime 
         if length and not FILLER.sub(" ", length[1]).strip():
             return with_values({"duration_min": length[0]}) if 0 < length[0] <= 16 * 60 else []
         if change.how and not times:
-            times = clocks("at " + text)
+            text = f"at {text}"
+            times = clocks(text)
         if len(times) != 1 or leftover(text):
             return []
         moments = moved(item, times[0], now, zone)
@@ -390,7 +398,7 @@ def read_new(item, text, change, now, zone) -> list[tuple[dict | None, datetime 
 
 
 def leftover(text: str) -> bool:
-    return bool(FILLER.sub(" ", AT.sub(" ", text)).strip())
+    return bool(FILLER.sub(" ", without_times(text)).strip())
 
 
 def ended(item: Item, clock, now: datetime, zone: ZoneInfo) -> list[datetime]:
@@ -429,6 +437,12 @@ def amount(item: Item, found: re.Match) -> dict | None:
     return None
 
 
+def holds(kept, said) -> bool:
+    if kept is None or isinstance(said, str):
+        return kept == said
+    return Decimal(str(kept)) == Decimal(str(said))
+
+
 def replaced(item: Item, new: str, old: str) -> list[dict]:
     """ "It was carrots, not peas": the old word has to be in the entry."""
     new, old = (re.sub(rf"^(?:{_THE}|some|a|an|un|une|una)\s+", "", w) for w in (new, old))
@@ -442,8 +456,8 @@ def replaced(item: Item, new: str, old: str) -> list[dict]:
         more, was = (amount(item, n) for n in numbers)
         if not more or not was:
             return []
-        key = next(iter(more))
-        if key not in item.values or Decimal(str(item.values[key])) != Decimal(str(was[key])):
+        # The same measurement in both, and the old one with its unit is what the entry says: 5 mg is not 5 ml.
+        if set(more) != set(was) or not all(holds(item.values.get(k), v) for k, v in was.items()):
             return []
         values = checked(item, {**item.values, **more})
         return [values] if values else []
@@ -459,7 +473,8 @@ def replaced(item: Item, new: str, old: str) -> list[dict]:
         )
         return [values] if values else []
     if item.type == "medicine" and item.values.get("name"):
-        if t.medicine_identity(item.values["name"]) != t.medicine_identity(old):
+        known = t.medicine_identity(item.values["name"])
+        if known is None or known != t.medicine_identity(old):
             return []
         values = checked(item, {**item.values, "name": new.capitalize()})
         return [values] if values else []
