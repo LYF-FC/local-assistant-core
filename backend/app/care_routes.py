@@ -159,6 +159,11 @@ def confirm(body: t.ConfirmRequest, request: Request, db: Annotated[Session, Dep
     return execute(db, request, lambda token, csrf: care.confirm(db, token, csrf, body))
 
 
+@router.post("/receipt")
+def receipt(body: t.ReceiptRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.find_receipt(db, token, csrf, body))
+
+
 @router.post("/entries/{entry_id}/read")
 def read_entry(
     entry_id: UUID,

@@ -503,6 +503,12 @@ class JournalOnly(BaseModel):
     journal_id: uuid.UUID
 
 
+class ReceiptRequest(JournalOnly):
+    """Spec 145: was the save with this key done? Asked after the answer to it was lost."""
+
+    submission_key: SubmissionKey
+
+
 class AskRequest(JournalOnly):
     """Spec 144. "rules" skips the local model, as for a draft."""
 

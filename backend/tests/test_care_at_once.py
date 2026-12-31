@@ -99,6 +99,19 @@ def test_a_lost_answer_does_not_save_twice(world):
     assert again.json()["replayed"] is True and count(world, CareEntry) == 1
 
 
+def test_a_save_can_be_looked_up_by_its_key_and_only_by_who_made_it(world):
+    a, b, key = world.actor("parent-a"), world.actor("parent-b"), uuid.uuid4().hex
+    body = {"journal_id": world.ids["main"], "submission_key": key}
+    assert a.post("/receipt", body).status_code == 404
+    saved = at_once(a, world, [WET], key).json()
+    found = a.post("/receipt", body)
+    assert found.status_code == 200 and found.json()["entries"] == saved["entries"]
+    assert found.json()["receipt"] == saved["receipt"] and count(world, CareEntry) == 1
+    assert b.post("/receipt", body).status_code == 404
+    for slug in ("household", "admin", "parent-c", "parent-x"):
+        assert world.actor(slug).post("/receipt", body).status_code == 403
+
+
 @pytest.mark.parametrize(
     ("text", "ready"),
     [

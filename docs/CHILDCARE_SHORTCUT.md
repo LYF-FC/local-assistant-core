@@ -25,4 +25,4 @@ Start it by saying "Hey Siri, Butler note", with the Action button, or from an i
 - The text comes after `#`, which Safari does not send to any server. Butler removes it from the address at once.
 - If Butler asks you to sign in through Synology, the text is lost. Sign in and say it again.
 - Dictation is Apple's. Whether it stays on the phone depends on the language and the iPhone.
-- The first 1,000 characters are kept.
+- At most 1,000 characters fit. If you said more, Butler tells you that the end is missing and waits for you before it reads.

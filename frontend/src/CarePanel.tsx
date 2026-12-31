@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, readerNote, shiftDay, submissionKey, voidEntry } from "./care-api";
+import { CareError, confirmEntries, findSaved, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, readerNote, shiftDay, submissionKey, voidEntry } from "./care-api";
 import CareImport from "./CareImport";
 import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Reader, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
@@ -15,9 +15,9 @@ import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toIte
 import type { Item } from "./care-review";
 import { askJournal, isQuestion } from "./care-questions";
 import type { Answer } from "./care-questions";
-import { atOnceOn, setAtOnce, split } from "./care-at-once";
+import { atOnceOn, forgetOpen, openSave, rememberOpen, setAtOnce, split } from "./care-at-once";
 import type { Attempt, SavedAtOnce } from "./care-at-once";
-import { clearSpoken, onSpoken, spokenText } from "./spoken";
+import { clearSpoken, fit, MOST_SPOKEN, onSpoken, spokenText } from "./spoken";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
 const title = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
@@ -62,7 +62,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const [journalId, setJournalId] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [day, setDay] = useState<string | null>(null);
-  const [text, setText] = useState(spokenText);
+  const [text, setText] = useState(() => fit(spokenText()).text);
   const [language, setLanguage] = useState<Language>("en");
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
@@ -74,11 +74,16 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const live = useRef(true);
   const reading = useRef<AbortController | null>(null);
   const entryOnly = useRef(false);
-  const [quick, setQuick] = useState(atOnceOn);
+  const me = session.user.id;
+  const [checking, setChecking] = useState(false);
+  const boxed = useRef("");
+  const [quick, setQuick] = useState(() => atOnceOn(me));
+  const [lost, setLost] = useState(() => openSave(me));
   const [saved, setSaved] = useState<SavedAtOnce | null>(null);
   const [unsure, setUnsure] = useState<Attempt | null>(null);
   const fromAddress = useRef(spokenText() !== "");
-  const [spoken, setSpoken] = useState(() => spokenText() !== "");
+  const [spoken, setSpoken] = useState(() => spokenText() !== "" && !fit(spokenText()).cut);
+  const [tooLong, setTooLong] = useState(() => fit(spokenText()).cut);
   const [waiting, setWaiting] = useState(false);
   const [reader, setReader] = useState<Reader | null>(null);
   const [answer, setAnswer] = useState<(Answer & { question: string }) | null>(null);
@@ -116,7 +121,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const update = (ref: string, change: Partial<Item>) => setItems(list => list.map(item => item.proposal.ref === ref ? { ...item, ...change } : item));
   /** A local model can take some seconds (spec 143). The parent can stop waiting: the rules then read the same text at once. */
   async function review(mode: "model" | "rules", asEntry = false) {
-    if (!text.trim() || !journalId || unsure || (busy && !reading.current)) return;
+    if (!text.trim() || !journalId || unsure || lost || (busy && !reading.current)) return;
     // Another page could open this address too, so a text from the address is never saved without a tap (spec 148).
     const mayGoAtOnce = quick && !fromAddress.current;
     reading.current?.abort();
@@ -139,16 +144,20 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }
   /** Spec 145. A refusal or a possible duplicate goes to the review; a lost answer is tried again with the same key. */
   async function sendAtOnce(now: Attempt, all: boolean) {
+    rememberOpen(me, { journal: journalId, key: now.key });
     const toReview = () => setItems(list => [...now.proposals.map(toItem), ...list]);
     try {
       const result = await confirmEntries(journalId, now.key, now.items, csrf, undefined, true);
+      forgetOpen(me);
       if (!live.current) return;
       setUnsure(null);
       if (result.kind === "saved") { setSaved({ entries: result.entries, undone: [] }); if (all) setText(""); await refresh(); }
       else { toReview(); setMessage("Something similar was already saved. Check before saving."); }
     } catch (err) {
+      const refused = err instanceof CareError && err.status < 500;
+      if (refused) forgetOpen(me);
       if (!live.current) return;
-      if (err instanceof CareError && err.status < 500) { setUnsure(null); toReview(); if (err.status !== 422) fail(err); }
+      if (refused) { setUnsure(null); toReview(); if (err.status !== 422) fail(err); }
       else setUnsure(now);
     }
   }
@@ -157,6 +166,25 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     setBusy(true); setError("");
     try { await sendAtOnce(unsure, items.length === 0); } finally { if (live.current) setBusy(false); }
   }
+  /** After a reload the text is gone, but its key still tells whether it was saved. */
+  const lookUp = useCallback(async () => {
+    if (!lost) return;
+    setChecking(true);
+    try {
+      const done = await findSaved(lost.journal, lost.key, csrf);
+      forgetOpen(me);
+      if (!live.current) return;
+      setLost(null);
+      if (done && !done.entries.length) setMessage("The last text was saved, and its entries were removed since.");
+      else if (done) setSaved({ entries: done.entries, undone: [] });
+      else setMessage("The last text was not saved before the page closed. Say it again.");
+    } catch (err) {
+      if (!live.current) return;
+      if (err instanceof CareError && err.status === 401) fail(err); // The key is kept: it is asked again after signing in.
+      else if (err instanceof CareError && err.status < 500) { forgetOpen(me); setLost(null); fail(err); }
+    } finally { if (live.current) setChecking(false); }
+  }, [lost, csrf, me, fail]);
+  useEffect(() => { void lookUp(); }, []); // Once, when the journal is opened.
   async function undo(entry: Entry) {
     if (busy) return;
     setBusy(true); setError("");
@@ -172,11 +200,14 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   useEffect(() => onSpoken(() => {
     const said = spokenText(); clearSpoken();
     fromAddress.current = true;
-    setText(old => old.trim() ? `${old.trimEnd()}\n${said}`.slice(0, 1000) : said);
-    setSpoken(true);
+    const all = fit(boxed.current.trim() ? `${boxed.current.trimEnd()}\n${said}` : said);
+    // A text that was cut is never read by itself: the parent first sees that something is missing.
+    setText(all.text); setTooLong(all.cut); setSpoken(!all.cut);
   }), []);
-  useEffect(() => { if (!text.trim()) fromAddress.current = false; }, [text]);
-  useEffect(() => { if (spoken && journalId && !busy && text.trim()) { clearSpoken(); setSpoken(false); void review("model"); } }); // Runs review with the current text.
+  useEffect(() => { clearSpoken(); }, []);
+  useEffect(() => { boxed.current = text; }, [text]);
+  useEffect(() => { if (!text.trim()) { fromAddress.current = false; setTooLong(false); } }, [text]);
+  useEffect(() => { if (spoken && journalId && !busy && text.trim()) { setSpoken(false); void review("model"); } }); // Runs review with the current text.
   const addToReview = (proposal: Proposal) => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)]);
   function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
   function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
@@ -283,7 +314,9 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
         <button type="submit" disabled={busy || !text.trim()}>{waiting ? "Reading…" : isQuestion(text) ? "Ask" : "Review entries"}</button>{waiting && <button type="button" onClick={() => void review("rules", entryOnly.current)}>Don't wait</button>}</div>
       {waiting && <p role="status" className="hint">Reading what you wrote. Nothing is saved yet.</p>}
     </form>
-    <label className="hint"><input type="checkbox" checked={quick} onChange={e => { setQuick(e.target.checked); setAtOnce(e.target.checked); }} />Save milk, meals, diapers, sleep and baths at once when they are clear. You can undo.</label>
+    <label className="hint"><input type="checkbox" checked={quick} onChange={e => { setQuick(e.target.checked); setAtOnce(me, e.target.checked); }} />Save milk, meals, diapers, sleep and baths at once when they are clear. You can undo. This is your own choice on this phone.</label>
+    {tooLong && <p role="alert">What was said is too long: only the first {MOST_SPOKEN.toLocaleString("en")} characters are in the box. Check the end, then press Review entries, and say the rest afterwards.</p>}
+    {lost && <div role="alert"><p>The page closed before Butler answered. It is not known yet whether the last text was saved.</p><button type="button" disabled={checking} onClick={() => void lookUp()}>{checking ? "Checking…" : "Check again"}</button></div>}
     {unsure && <div role="alert"><p>The connection was lost. Butler does not know yet whether {unsure.items.length === 1 ? "this entry was" : "these entries were"} saved.</p><button type="button" disabled={busy} onClick={() => void tryAgain()}>Check and finish</button></div>}
     {saved && <section aria-label="Saved at once" className="care-answer"><h3>Saved</h3><ul className="memory-list">{saved.entries.map(e => <li key={e.id}>{saved.undone.includes(e.id) ? <p>Undone: {title(e.type)}</p> : <><p role="status"><strong>{title(e.type)}</strong> · {occurrenceLabel(e.occurrence, timezone)}{describeValues(e.values) && ` · ${describeValues(e.values)}`}</p>
       <button type="button" disabled={busy} onClick={() => void undo(e)}>Undo</button> <button type="button" onClick={() => void open(e)}>Change</button></>}</li>)}</ul><button type="button" onClick={() => setSaved(null)}>Close</button></section>}

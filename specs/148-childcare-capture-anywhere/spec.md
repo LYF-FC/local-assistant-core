@@ -11,6 +11,7 @@ Two steps. The first needs no new access. The second was approved in purpose on 
 - **R3** The parent checks and saves as usual. If they are not signed in, Butler asks for that first and keeps the text only in the open page. Signing in through Synology leaves the page, so the text is then lost and has to be said again.
 - **R4** Butler never saves only because it was opened by an address, also not with spec 145: another page could open that address too.
 - **R5** `docs/` holds the steps to build the Shortcut. Butler offers no Shortcut file to download. See [the steps](../../docs/CHILDCARE_SHORTCUT.md).
+- **R5c** At most 1,000 characters fit. When more was said, Butler says so, puts the first part in the box and does not read it by itself.
 - **R5b** If Butler is already open with text in the box, the new text is added on a new line and never replaces it.
 
 Limit: the Shortcut opens Safari, not the Home Screen icon, so Safari needs its own approved sign-in.

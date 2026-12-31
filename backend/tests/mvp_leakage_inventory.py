@@ -537,6 +537,15 @@ group(
         ),
         (
             "POST",
+            "/receipt",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_at_once.py::test_a_save_can_be_looked_up_by_its_key_and_only_by_who_made_it",
+            ),
+        ),
+        (
+            "POST",
             "/draft",
             credited(
                 CARE_REASON,

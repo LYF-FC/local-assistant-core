@@ -1,12 +1,17 @@
 // Spec 148, step A: an iPhone Shortcut opens Butler with what was said, after the "#" of the address. A browser does not
 // send that part to any server. It is read once, removed from the address, and kept only in this open page.
-const START = "#say=", MOST = 1000;
+export const MOST_SPOKEN = 1000;
+const START = "#say=";
 
+/** The first characters that fit, and whether something did not. */
+export function fit(text: string): { text: string; cut: boolean } {
+  return text.length <= MOST_SPOKEN ? { text, cut: false } : { text: text.slice(0, MOST_SPOKEN).replace(/[\ud800-\udbff]$/, ""), cut: true };
+}
 export function readSpoken(hash: string): string {
   if (!hash.startsWith(START)) return "";
   try {
     // Shortcuts may write a space as "+". Control characters say nothing and are dropped.
-    return decodeURIComponent(hash.slice(START.length).replace(/\+/g, " ")).replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim().slice(0, MOST);
+    return decodeURIComponent(hash.slice(START.length).replace(/\+/g, " ")).replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, " ").trim();
   } catch { return ""; }
 }
 

@@ -251,6 +251,13 @@ export async function draftEntries(journal: string, textValue: string, language:
   if (status !== 200) throw new CareError(status, json);
   return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null };
 }
+/** Whether a save with this key was done, after its answer was lost. ``null``: nothing was saved. */
+export async function findSaved(journal: string, key: string, csrf: string, signal?: AbortSignal): Promise<Saved | null> {
+  const { status, json } = await careRequest("/receipt", { journal_id: journal, submission_key: key }, csrf, signal);
+  if (status === 404) return null;
+  if (status !== 200) throw new CareError(status, json);
+  return parseSaved(json, journal);
+}
 export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal, atOnce = false): Promise<Saved | Review> {
   const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items, ...(atOnce ? { at_once: true } : {}) }, csrf, signal);
   if (status === 201 || status === 200) return parseSaved(json, journal);

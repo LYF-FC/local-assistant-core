@@ -970,6 +970,20 @@ def replay(db, session, user, journal_id, key: str, digest: str, now):
     return identity.Result(200, receipt_payload(db, receipt, replayed=True))
 
 
+def find_receipt(db, token, csrf, body: t.ReceiptRequest):
+    """Whether this parent's save with this key was done. With the journal lock, a save under way is waited for."""
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    receipt = db.get(CareConfirmationReceipt, (body.journal_id, user.id, body.submission_key))
+    session.last_seen_at = identity.now_utc()
+    audit(db, user, "care.save_checked", body.journal_id, found=receipt is not None)
+    if receipt is None:
+        return identity.Result(404, {"detail": "Nothing was saved with this key"})
+    return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+
+
 def confirm(db, token, csrf, body: t.ConfirmRequest):
     current = authority(db, token, csrf, body.journal_id, write=True)
     if isinstance(current, identity.Result):
