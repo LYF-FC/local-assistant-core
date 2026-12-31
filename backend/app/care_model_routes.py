@@ -53,14 +53,16 @@ def select(body: care_model.Choice, request: Request, db: Annotated[Session, Dep
         return send(allowed)
     asked = {**chosen, "stamp": allowed.payload["stamp"]} if chosen else {}
     attempt = uuid.uuid4().hex
-    noted = {}
+    event, noted = "chosen", {}
     try:
         care_model.ask("POST", "/select", {"attempt": attempt, **asked}, 4096, 15)
     except wire.Unavailable as error:
         # The answer can be lost before or after the choice was written. Settling ends the change first, so that "not
         # changed" stays true. The other reasons are the relay's own refusal.
-        now = care_model.settled(attempt, asked) if error.reason in ("slow", "failed") else False
-        if not now:
+        now = (
+            care_model.settled(attempt, asked) if error.reason in ("slow", "failed") else "not_made"
+        )
+        if now in (None, "not_made"):
             event, code, detail = "choice_failed", error.reason, "The model was not changed"
             if now is None:
                 event, code, detail = "choice_unknown", "unknown", "The result is not known"
@@ -68,8 +70,10 @@ def select(body: care_model.Choice, request: Request, db: Annotated[Session, Dep
             if done.status != 200:
                 return send(done)
             return JSONResponse({"detail": detail, "code": code}, status_code=409)
+        # The same choice in use does not prove that this request made it: the audit keeps the two apart.
+        event = "chosen" if now == "made" else "choice_in_force"
         noted = {"confirmed_after": error.reason}
-    done = guarded(db, request, "chosen", **chosen, **noted)
+    done = guarded(db, request, event, **chosen, **noted)
     if done.status != 200:
         return send(done)
     return JSONResponse(care_model.settings_view(done.payload["stamp"]))
