@@ -75,51 +75,16 @@ test("a parent does not have to wait for a slow model", async ({ page }) => {
   await expect(journal(page).getByRole("button", { name: "Review entries", exact: true })).toBeEnabled();
 });
 
-test("a parent asks a question, reads the handover and prepares the doctor's page (specs 144 and 149)", async ({ page }) => {
-  // The slow model of the test before is still reading for up to 25 seconds, and this reading waits for its turn.
-  test.setTimeout(90000);
-  await signIn(page, "browser-care-parent-b");
-  await go(page, "Childcare journal");
-  await write(page, "bottle 90 ml");
-  // The other parent just saved a meal: the question about a possible duplicate comes with the reading.
-  await expect(reviewing(page)).toContainText("90 ml", { timeout: 40000 });
-  const saved = page.waitForResponse(r => r.url().endsWith("/api/v1/care/confirm"));
-  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
-  if (await different.isVisible().catch(() => false)) await different.click();
-  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
-  await saved;
-
-  await journal(page).getByLabel("What happened?", { exact: true }).fill("How much milk today?");
-  await journal(page).getByRole("button", { name: "Ask", exact: true }).click();
-  const answer = page.getByRole("region", { name: "Answer", exact: true });
-  await expect(answer).toContainText(/\d+ ml today/);
-  await expect(answer.getByRole("listitem").first()).toBeVisible();
-  await answer.getByRole("button", { name: "It is an entry, not a question", exact: true }).click();
-  await expect(reviewing(page)).toBeVisible();
-
-  const handover = page.getByRole("region", { name: "Handover", exact: true });
-  await handover.getByRole("button", { name: "Last 2 h", exact: true }).click();
-  await expect(handover.getByRole("group", { name: "What happened" })).toContainText("Medicines");
-  await handover.getByRole("button", { name: "Page for the doctor", exact: true }).click();
-  await handover.getByLabel("Questions to ask", { exact: true }).fill("Synthetic question?");
-  await handover.getByRole("button", { name: "Prepare the page", exact: true }).click();
-  const printed = page.getByRole("article", { name: "Printed page" });
-  await expect(printed).toContainText("As recorded by the parents.");
-  await expect(printed).toContainText("Synthetic question?");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.emulateMedia({ media: "print" });
-  await expect(printed).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Local records" })).toBeHidden();
-});
-
 test("everyday entries are saved at once with Undo, medicines wait, and a text from the address always waits (specs 145 and 148)", async ({ page }) => {
+  // Before the other parent saves a bottle: a feed of the last half hour by the other parent is asked about, not saved.
   test.setTimeout(180000);
   await signIn(page, "browser-care-parent-a");
   await go(page, "Childcare journal");
   const saved = page.getByRole("region", { name: "Saved at once", exact: true });
   await journal(page).getByRole("checkbox", { name: /^Save milk, meals, diapers/ }).check();
   await write(page, "bottle 37 ml");
-  await expect(saved).toContainText("37 ml");
+  // The slow model of the test before is still reading for up to 25 seconds, and this reading waits for its turn.
+  await expect(saved).toContainText("37 ml", { timeout: 40000 });
   await expect(reviewing(page)).toHaveCount(0);
   await saved.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(saved).toContainText("Undone: Feeding");
@@ -168,6 +133,43 @@ test("everyday entries are saved at once with Undo, medicines wait, and a text f
   await expect(reviewing(page)).toContainText("43 ml", { timeout: 30000 });
   await expect(saved).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("");
+});
+
+test("a parent asks a question, reads the handover and prepares the doctor's page (specs 144 and 149)", async ({ page }) => {
+  // The slow model of the test before is still reading for up to 25 seconds, and this reading waits for its turn.
+  test.setTimeout(90000);
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  await write(page, "bottle 90 ml");
+  // The other parent just saved a meal: the question about a possible duplicate comes with the reading.
+  await expect(reviewing(page)).toContainText("90 ml", { timeout: 40000 });
+  const saved = page.waitForResponse(r => r.url().endsWith("/api/v1/care/confirm"));
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.isVisible().catch(() => false)) await different.click();
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  await saved;
+
+  await journal(page).getByLabel("What happened?", { exact: true }).fill("How much milk today?");
+  await journal(page).getByRole("button", { name: "Ask", exact: true }).click();
+  const answer = page.getByRole("region", { name: "Answer", exact: true });
+  await expect(answer).toContainText(/\d+ ml today/);
+  await expect(answer.getByRole("listitem").first()).toBeVisible();
+  await answer.getByRole("button", { name: "It is an entry, not a question", exact: true }).click();
+  await expect(reviewing(page)).toBeVisible();
+
+  const handover = page.getByRole("region", { name: "Handover", exact: true });
+  await handover.getByRole("button", { name: "Last 2 h", exact: true }).click();
+  await expect(handover.getByRole("group", { name: "What happened" })).toContainText("Medicines");
+  await handover.getByRole("button", { name: "Page for the doctor", exact: true }).click();
+  await handover.getByLabel("Questions to ask", { exact: true }).fill("Synthetic question?");
+  await handover.getByRole("button", { name: "Prepare the page", exact: true }).click();
+  const printed = page.getByRole("article", { name: "Printed page" });
+  await expect(printed).toContainText("As recorded by the parents.");
+  await expect(printed).toContainText("Synthetic question?");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.emulateMedia({ media: "print" });
+  await expect(printed).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Local records" })).toBeHidden();
 });
 
 test("a parent corrects by saying it, sees before and after, and removes an entry (spec 146)", async ({ page }) => {
