@@ -21,7 +21,7 @@ export default function CareModelPanel({ session, onUnauthorized }: { session: S
     catch (err) {
       if (controller.signal.aborted) return;
       const told = err instanceof ModelError ? err : null, lost = what === "choose" && (!told || told.status >= 500);
-      setError(lost ? "The connection was lost. The model may have been changed: the list shows which one is in use. If it does not load, reload it." : told?.message ?? "The settings are unavailable. Try again.");
+      setError(lost ? "The connection was lost. The model may still be changed. Wait a minute, then reload the list to see which one is in use." : told?.message ?? "The settings are unavailable. Try again.");
       if (told?.status === 401) onUnauthorized();
       if (lost) setSettings(null); // What was shown before may no longer be true.
       if (lost || told?.status === 409) await readModels(session, controller.signal).then(next => { if (!controller.signal.aborted) setSettings(next); }).catch(() => undefined);

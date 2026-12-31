@@ -127,9 +127,9 @@ def ask(db, token, csrf, body: t.AskRequest, reading: dict | None = None):
         if cut:
             times = [f.at for f in found if f.at is not None]
             start = min(times) if times else now
+            # Entries of this very moment can be left out too, so the answer is partial whatever its period is.
+            seen_from = start.astimezone(zone).date()
             if period.start is None or period.start < start:
-                # What is left out is older than this moment: nothing is said about the time before it.
-                seen_from = start.astimezone(zone).date()
                 said = period.said if period.start else f"since {seen_from}"
                 period = facts.Period(said, start, period.end)
         answer = facts.answer(request, found, period, now, zone, seen_from)
@@ -140,7 +140,8 @@ def ask(db, token, csrf, body: t.AskRequest, reading: dict | None = None):
             text += next_dose(db, body.journal_id, request["name"], now, zone)
         if seen_from:
             text += (
-                f" Older entries than {seen_from} were not looked at, so there may be more before."
+                f" This answer is partial: only the latest {MOST} entries were read, back to {seen_from}."
+                " There may be more."
             )
         entries = care.entry_views(db, body.journal_id, [known[i] for i in ids[-SHOWN:]])
     session.last_seen_at = now

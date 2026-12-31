@@ -14,11 +14,11 @@
 ## How it works
 
 - **R5** The local model only turns the question into one of a fixed set of requests: last, first, count, total, list, usual value or "ever", with a kind, a name and a period. It never sees the journal and never writes the answer.
-- **R5b** What the parent named stands over the model: the period, the kind of entry, its kind and the medicine. If the model names something else, or the parent named a time Butler cannot look up ("since Monday", "this morning"), the answer is R8 and never another question's answer.
+- **R5b** What the parent said stands over the model: how much, how many, first or last, the period, the kind of entry, its kind and the medicine. A question about two things ("bottles and diapers", "kiwi or mango") is not reduced to one of them. If the model names something else, or the parent named a time Butler cannot look up ("since Monday", "this morning"), the answer is R8 and never another question's answer.
 - **R6** Code works out the answer from the saved entries and writes the sentence from a template. The same question on the same entries always gives the same answer.
 - **R7** A name must be in the question. A brand and its substance count as the same medicine, as in spec 129. A food or product is found only under the name it was written with: "pear" does not find "poire", so the answer says "nothing recorded under the name", never "never".
 - **R7b** The last dose of a medicine always says when a later one may exist: an entry without a time or without a name.
-- **R7c** At most 4,000 entries of the asked kind are read. When older ones exist, "first" and "nothing recorded" are said only from the day that was read, and the answer says that there may be more before.
+- **R7c** At most 4,000 entries of the asked kind are read. When older ones exist, "first" and "nothing recorded" are said only from the day that was read, and every such answer says that it is partial, also when only entries of the same moment could be missing.
 - **R8** A request outside the set gets "I can't answer that yet", with three examples.
 - **R9** Word rules answer the common questions at once, without the model. They answer only when they understood every word. The others go to the model, or get R8.
 
