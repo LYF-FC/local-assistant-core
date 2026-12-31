@@ -51,26 +51,40 @@ class Relay:
         self.selected = {"name": NAME, "digest": DIGEST, "stamp": STAMP}
         self.events, self.error, self.during = EVENTS, None, lambda: None
         self.lost = self.unreachable = False  # the answer to a change, or everything after it
+        self.late = None  # a change that is still under way when its answer is given up
+        self.made, self.ended = set(), set()
 
     def ask(self, method, path, payload, limit, seconds):
         if not settings.childcare_model_enabled:
             raise wire.Unavailable("off")
         self.calls.append((path, payload))
         self.during()
-        if path == "/choice":
+        if path == "/settle":
             if self.unreachable:
                 raise wire.Unavailable("failed")
-            return {"selected": self.selected}
+            made = payload["attempt"] in self.made
+            if not made:
+                self.ended.add(payload["attempt"])
+            return {"made": made, "selected": self.selected}
         if self.error:
             raise wire.Unavailable(self.error)
         if path == "/models":
             return {"models": self.models, "selected": self.selected}
         if path == "/select":
-            self.selected = payload or None
+            if self.late is not None:
+                self.late = dict(payload)
+                raise wire.Unavailable("slow")
+            self.change(dict(payload))
             if self.lost:
                 raise wire.Unavailable("slow")
             return {"selected": self.selected}
         return {"model": NAME, "events": self.events, "seconds": 2.4}
+
+    def change(self, payload):
+        attempt = payload.pop("attempt")
+        if attempt not in self.ended:
+            self.made.add(attempt)
+            self.selected = payload or None
 
 
 @pytest.fixture
@@ -273,6 +287,17 @@ def test_a_change_whose_answer_was_lost_is_checked_before_it_is_told(world, rela
     assert outcomes(world) == {("choice_requested", "success"), ("chosen", "success")}
     # Back to the rules only, with a lost answer too.
     assert setting(admin, "/select", name=None, digest=None).json()["state"] == "none"
+
+
+def test_a_change_told_as_not_made_is_not_made_later(world, relay):
+    admin = world.actor("admin")
+    relay.selected, relay.late = None, {}
+    done = setting(admin, "/select", name=NAME, digest=DIGEST)
+    assert done.status_code == 409 and done.json()["code"] == "slow"
+    assert outcomes(world) == {("choice_requested", "success"), ("choice_failed", "failed")}
+    relay.change(relay.late)  # the first request goes on after all
+    assert relay.selected is None
+    assert setting(admin, "/read").json()["state"] == "none"
 
 
 def test_a_change_that_cannot_be_checked_is_told_as_unknown(world, relay):

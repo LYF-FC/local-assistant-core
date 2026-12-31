@@ -4,6 +4,7 @@ import http.client
 import json
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -109,6 +110,10 @@ def choosing(name, digest, stamp=HERE):
     return {"name": name, "digest": digest, "stamp": stamp}
 
 
+def change(url, choice, attempt=None):
+    return ask(url, "POST", "/select", {"attempt": attempt or uuid.uuid4().hex, **choice})
+
+
 def test_the_list_is_what_the_host_has_now(url, host):
     status, value = ask(url, "GET", "/models")
     assert status == 200 and value["selected"] is None
@@ -157,7 +162,7 @@ def test_a_model_that_would_run_elsewhere_or_is_not_described_is_never_offered_o
     }
     assert ask(url, "GET", "/models")[1]["models"] == []
     name = entry["name"] if isinstance(entry, dict) and ":" in entry["name"] else "big:480b"
-    assert ask(url, "POST", "/select", choosing(name, C))[0] == 503
+    assert change(url, choosing(name, C))[0] == 503
     assert ask(url, "POST", "/read", reading(chosen={"name": name, "digest": C}))[0] == 503
     assert host.chats == []
 
@@ -173,7 +178,7 @@ def test_a_model_that_only_makes_embeddings_or_is_remote_by_its_description_is_n
 def test_choosing_reading_and_going_back_to_the_rules(url, host):
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "none"})
     chosen = choosing("qwen4:synthetic", A)
-    assert ask(url, "POST", "/select", chosen) == (200, {"selected": chosen})
+    assert change(url, chosen) == (200, {"selected": chosen})
     status, value = ask(url, "POST", "/read", reading())
     assert (
         status == 200
@@ -181,10 +186,10 @@ def test_choosing_reading_and_going_back_to_the_rules(url, host):
         and value["events"] == EVENTS["events"]
     )
     other = choosing("small:4b", B)
-    assert ask(url, "POST", "/select", other)[1]["selected"] == other
+    assert change(url, other)[1]["selected"] == other
     assert ask(url, "POST", "/read", reading())[1]["model"] == "small:4b"
     assert ask(url, "GET", "/models")[1]["selected"] == other
-    assert ask(url, "POST", "/select", {}) == (200, {"selected": None})
+    assert change(url, {}) == (200, {"selected": None})
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "none"})
 
 
@@ -195,7 +200,7 @@ def test_trying_a_model_does_not_choose_it(url, host):
 
 
 def test_an_updated_or_removed_model_is_not_used_until_it_is_chosen_again(url, host):
-    ask(url, "POST", "/select", choosing("small:4b", B))
+    change(url, choosing("small:4b", B))
     host.tags[1] = model("small:4b", C)
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "changed"})
     assert ask(url, "GET", "/models")[1]["selected"] == choosing("small:4b", B)
@@ -205,12 +210,12 @@ def test_an_updated_or_removed_model_is_not_used_until_it_is_chosen_again(url, h
 
 
 def test_a_choice_made_with_another_database_is_not_used_until_it_is_made_again(url, host):
-    ask(url, "POST", "/select", choosing("small:4b", B, OTHER))
+    change(url, choosing("small:4b", B, OTHER))
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "restored"})
     assert host.chats == []
     # It is still told, so that the settings can say what happened. The restored database is then chosen for.
     assert ask(url, "GET", "/models")[1]["selected"] == choosing("small:4b", B, OTHER)
-    ask(url, "POST", "/select", choosing("small:4b", B))
+    change(url, choosing("small:4b", B))
     assert ask(url, "POST", "/read", reading())[0] == 200
     assert ask(url, "POST", "/read", reading(stamp=OTHER)) == (503, {"reason": "restored"})
 
@@ -225,24 +230,55 @@ def test_a_choice_made_with_another_database_is_not_used_until_it_is_made_again(
     ],
 )
 def test_a_choice_without_the_database_it_is_for_is_refused(url, body):
+    assert change(url, body)[0] == 403
+
+
+@pytest.mark.parametrize("body", [{}, {"attempt": "x"}, {"attempt": "1" * 32, "name": "small:4b"}])
+def test_a_change_needs_its_number(url, body):
     assert ask(url, "POST", "/select", body)[0] == 403
+    assert ask(url, "POST", "/settle", body)[0] == 403
 
 
-def test_the_choice_can_be_read_back_when_ollama_does_not_answer(url, host):
-    ask(url, "POST", "/select", choosing("small:4b", B))
+def test_a_change_that_was_made_is_told_also_when_ollama_does_not_answer(url, host):
+    change(url, choosing("small:4b", B), "1" * 32)
     host.status = 500
-    assert ask(url, "GET", "/models")[0] == 503
-    assert ask(url, "GET", "/choice") == (200, {"selected": choosing("small:4b", B)})
+    told = (200, {"made": True, "selected": choosing("small:4b", B)})
+    assert ask(url, "POST", "/settle", {"attempt": "1" * 32}) == told
+    assert ask(url, "POST", "/settle", {"attempt": "1" * 32}) == told
+    change(url, {}, "2" * 32)
+    assert ask(url, "POST", "/settle", {"attempt": "2" * 32})[1] == {"made": True, "selected": None}
 
 
-def test_a_choice_that_took_too_long_is_not_written_afterwards(tmp_path, monkeypatch):
+def test_a_slow_change_that_was_settled_is_not_made_afterwards(tmp_path, monkeypatch):
+    """The relay still looks for the model when the API gives up and asks. The change then comes too late."""
     with relay.Relay(("127.0.0.1", 0), choice=tmp_path / "choice.json") as server:
-        clock = [0.0]
-        monkeypatch.setattr(relay.time, "monotonic", lambda: clock[0])
-        monkeypatch.setattr(server, "find", lambda *a: clock.__setitem__(0, 11.0))
-        with pytest.raises(TimeoutError):
-            server.select("small:4b", B, HERE)
-        assert server.selected() is None
+        looking, go_on, told = threading.Event(), threading.Event(), []
+
+        def find(*_):
+            looking.set()
+            assert go_on.wait(5)
+
+        def select():
+            try:
+                server.select("1" * 32, "small:4b", B, HERE)
+            except wire.Unavailable as error:
+                told.append(error.reason)
+
+        monkeypatch.setattr(server, "find", find)
+        handler = threading.Thread(target=select)
+        handler.start()
+        assert looking.wait(5)
+        assert server.settle("1" * 32) == {"made": False, "selected": None}
+        go_on.set()
+        handler.join(5)
+        assert told == ["ended"] and server.selected() is None
+        assert server.settle("1" * 32)["made"] is False
+        # A change that only arrives after the question is refused too, also one back to the rules.
+        server.select("2" * 32, "small:4b", B, HERE)
+        server.settle("3" * 32)
+        with pytest.raises(wire.Unavailable):
+            server.select("3" * 32)
+        assert server.selected() == choosing("small:4b", B)
 
 
 def test_the_request_to_the_model_is_the_relays_own(url, host):
@@ -341,7 +377,7 @@ def test_a_cut_off_answer_and_a_host_error_are_failures(url, host):
 
 
 def test_a_slow_model_ends_at_the_limit_and_the_next_request_is_served(url, host, monkeypatch):
-    ask(url, "POST", "/select", choosing("small:4b", B))
+    change(url, choosing("small:4b", B))
     monkeypatch.setattr(wire, "READ_SECONDS", 1)
     host.wait = 3
     started = time.monotonic()
@@ -352,7 +388,7 @@ def test_a_slow_model_ends_at_the_limit_and_the_next_request_is_served(url, host
 
 
 def test_the_second_parent_waits_for_a_turn(url, host):
-    ask(url, "POST", "/select", choosing("small:4b", B))
+    change(url, choosing("small:4b", B))
     host.wait = 0.5
     found = []
     threads = [

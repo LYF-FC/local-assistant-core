@@ -1,5 +1,6 @@
 """Spec 143 settings routes: which local model reads the childcare journal. Technical administrators only."""
 
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -51,13 +52,14 @@ def select(body: care_model.Choice, request: Request, db: Annotated[Session, Dep
     if allowed.status != 200:
         return send(allowed)
     asked = {**chosen, "stamp": allowed.payload["stamp"]} if chosen else {}
+    attempt = uuid.uuid4().hex
     noted = {}
     try:
-        care_model.ask("POST", "/select", asked, 4096, 15)
+        care_model.ask("POST", "/select", {"attempt": attempt, **asked}, 4096, 15)
     except wire.Unavailable as error:
-        # The answer can be lost after the choice was written: then what the relay holds now is what counts. The other
-        # reasons are the relay's own refusal.
-        now = care_model.in_force(asked) if error.reason in ("slow", "failed") else False
+        # The answer can be lost before or after the choice was written. Settling ends the change first, so that "not
+        # changed" stays true. The other reasons are the relay's own refusal.
+        now = care_model.settled(attempt, asked) if error.reason in ("slow", "failed") else False
         if not now:
             event, code, detail = "choice_failed", error.reason, "The model was not changed"
             if now is None:

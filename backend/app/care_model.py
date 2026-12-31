@@ -160,13 +160,19 @@ def pair(value) -> dict | None:
     return None
 
 
-def in_force(chosen: dict) -> bool | None:
-    """Whether this is the choice the relay holds now, or ``None`` when it cannot be asked."""
+def settled(attempt: str, chosen: dict) -> bool | None:
+    """Whether a change was made, once nothing more can come of it. ``None`` when the relay cannot be asked.
+
+    Asking ends the change: if it was not made by now, the relay refuses it when it arrives later. A relay that was
+    started again forgets the numbers, but nothing of a request to the old one is left; then the choice itself tells.
+    """
     try:
-        value = ask("GET", "/choice", None, 4096, 10)
+        value = ask("POST", "/settle", {"attempt": attempt}, 4096, 15)
     except wire.Unavailable:
         return None
-    return "selected" in value and pair(value["selected"]) == (chosen or None)
+    if type(value.get("made")) is not bool or "selected" not in value:
+        return None
+    return value["made"] or pair(value["selected"]) == (chosen or None)
 
 
 def settings_view(stamp: str) -> dict:

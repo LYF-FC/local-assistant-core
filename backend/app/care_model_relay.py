@@ -175,6 +175,7 @@ class Relay(ThreadingHTTPServer):
     def __init__(self, address, upstream: str = UPSTREAM, choice: Path = CHOICE):
         self.upstream, self.choice = upstream, choice
         self.generation = BoundedSemaphore(1)
+        self.settled: dict[str, bool] = {}  # each change by its number: whether it was made
         self.shown: dict[str, dict] = {}  # what a model can do, by digest: it never changes
         self.lock = Lock()
         super().__init__(address, Handler)
@@ -267,23 +268,33 @@ class Relay(ThreadingHTTPServer):
             pass
         return None
 
-    def select(self, name, digest, stamp) -> dict:
+    def settle(self, attempt: str) -> dict:
+        """What became of a change. One that was not made by now is ended here and is refused if it comes later."""
         with self.lock:
-            if name is None and digest is None:
+            if (
+                len(self.settled) > 1000
+            ):  # only an administrator makes changes: the oldest are long over
+                self.settled.pop(next(iter(self.settled)))
+            made = self.settled.setdefault(attempt, False)
+            return {"made": made, "selected": self.selected()}
+
+    def select(self, attempt, name=None, digest=None, stamp=None) -> dict:
+        if name is not None:
+            self.find(name, digest, time.monotonic() + 10)
+        with self.lock:
+            if attempt in self.settled:
+                raise wire.Unavailable("ended")
+            if name is None:
                 self.choice.unlink(missing_ok=True)
+                self.settled[attempt] = True
                 return {"selected": None}
-        # The API waits longer than this. Nothing is written later, so what it then reads back is final.
-        deadline = time.monotonic() + 10
-        self.find(name, digest, deadline)
-        with self.lock:
-            if time.monotonic() > deadline:
-                raise TimeoutError
             fresh = self.choice.with_suffix(".new")
             with open(fresh, "wb") as file:
                 file.write(wire.dumps({"name": name, "digest": digest, "stamp": stamp}))
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(fresh, self.choice)
+            self.settled[attempt] = True
         return {"selected": self.selected()}
 
     def find(self, name, digest, deadline) -> dict:
@@ -368,13 +379,24 @@ def model_body(value) -> dict:
 
 
 def choice_body(value) -> dict:
-    """Nothing for the rules only, or a model with the stamp of the database it is chosen for."""
-    if value == {}:
-        return value
-    if not isinstance(value, dict) or set(value) != {"name", "digest", "stamp"}:
+    """The number of this change. With it a model and the stamp of its database, or nothing for the rules only."""
+    if not isinstance(value, dict) or set(value) not in (
+        {"attempt"},
+        {"attempt", "name", "digest", "stamp"},
+    ):
         raise ValueError("Unlisted request")
+    if not isinstance(value["attempt"], str) or not wire.ATTEMPT.fullmatch(value["attempt"]):
+        raise ValueError("Unlisted request")
+    if len(value) == 1:
+        return value
     model_body({"name": value["name"], "digest": value["digest"]})
     if not isinstance(value["stamp"], str) or not wire.DIGEST.fullmatch(value["stamp"]):
+        raise ValueError("Unlisted request")
+    return value
+
+
+def settle_body(value) -> dict:
+    if set(choice_body(value)) != {"attempt"}:
         raise ValueError("Unlisted request")
     return value
 
@@ -412,14 +434,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(route, 503, {"reason": reason}, f" {reason} {time.monotonic() - started:.1f}s")
 
     def do_GET(self):
-        if self.path == "/models":
-            return self.answer("models", self.server.listing)
-        if self.path == "/choice":  # needs no Ollama, so it also answers when Ollama does not
-            return self.answer("choice", lambda: {"selected": self.server.selected()})
-        self.reply("refused", 403, {})
+        if self.path != "/models":
+            return self.reply("refused", 403, {})
+        self.answer("models", self.server.listing)
 
     def do_POST(self):
-        checks = {"/read": reading_body, "/select": choice_body}
+        checks = {"/read": reading_body, "/select": choice_body, "/settle": settle_body}
         try:
             length = self.headers.get("Content-Length", "")
             if self.path not in checks or self.headers.get("Transfer-Encoding"):
@@ -431,10 +451,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply("refused", 403, {})
         if self.path == "/read":
             return self.answer("read", lambda: self.server.read(body))
-        self.answer(
-            "select",
-            lambda: self.server.select(body.get("name"), body.get("digest"), body.get("stamp")),
-        )
+        if self.path == "/settle":  # needs no Ollama, so it also answers when Ollama does not
+            return self.answer("settle", lambda: self.server.settle(body["attempt"]))
+        self.answer("select", lambda: self.server.select(**body))
 
 
 def main():

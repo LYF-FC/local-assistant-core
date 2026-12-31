@@ -8,7 +8,7 @@ export type ModelSettings = { state: State; models: LocalModel[]; selected: Chos
 export type Trial = { name: string; digest: string; of: number; results: { text: string; right: boolean; seconds: number | null; reason: string | null }[] };
 export class ModelError extends Error {
   constructor(public status: number, public code = "") {
-    super(status === 409 ? (code === "changed" ? "That model was updated or removed. The list below is new: choose again." : code === "unknown" ? "Butler could not check whether the model was changed. Reload the list to see which one is in use." : "The model was not changed. Try again.") : status === 401 ? "Your session has ended. Sign in again." : status === 403 ? "Only an administrator can change this." : "The settings are unavailable. Try again.");
+    super(status === 409 ? (code === "changed" ? "That model was updated or removed. The list below is new: choose again." : code === "unknown" ? "Butler could not check whether the model was changed. Wait a minute, then reload the list to see which one is in use." : "The model was not changed. Try again.") : status === 401 ? "Your session has ended. Sign in again." : status === 403 ? "Only an administrator can change this." : "The settings are unavailable. Try again.");
   }
 }
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 RELAY_URL = "http://childcare-model-relay:11434"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}:[A-Za-z0-9_.-]{1,64}")
 DIGEST = re.compile(r"[a-f0-9]{64}")
+ATTEMPT = re.compile(r"[a-f0-9]{32}")
 LOCAL_TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
 MAX_TEXT = 1000
 MOST_MODELS = 64
