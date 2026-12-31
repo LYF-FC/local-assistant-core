@@ -2,9 +2,10 @@
 
 The development/test commands (`app.restore_sessions`, `app.restore_execution`) are unchanged. This entry point
 reuses their reviewed plan, apply, hash, lock and audit code, and adds only a proof of the target: the operator names
-the environment, the restored database, its OID and the live database it must not be, and the server must hold
-nothing but that restored database with no other client connected. The database name, OID and server content are
-checked, never relabelled.
+the environment, the restored database, its OID and the live database it must not be. The live database must not
+exist on the server, and the server must hold nothing but that restored database with no other client connected.
+These server facts only corroborate: that this is a separate restore server with stopped services is the operator's
+own evidence. A review is bound to the cluster and environment it was made on. Nothing is relabelled.
 """
 
 import argparse
@@ -52,11 +53,17 @@ def check_configuration(identity: Identity) -> None:
 
 
 def target_check(identity: Identity):
-    """The database-side proof, called inside the reviewed plan once the target row is read."""
+    """The database-side check inside the reviewed plan; returns what binds the review to this target."""
 
     def check(db, name, oid):
         if name != identity.database or oid != identity.database_oid:
             raise Rejected("Database name or OID differs from the named target")
+        # Before the exceptions below: the named live database may be `postgres` or a template.
+        live = db.execute(
+            "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=%s)", (identity.live_database,)
+        ).fetchone()[0]
+        if live:
+            raise Rejected("The named live database exists on this server")
         others = db.execute(
             "SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres',current_database())"
         ).fetchone()[0]
@@ -70,6 +77,12 @@ def target_check(identity: Identity):
             raise Rejected(
                 "Another client is connected to the restored database; stop every consumer"
             )
+        cluster = db.execute("SELECT system_identifier::text FROM pg_control_system()").fetchone()[
+            0
+        ]
+        if not cluster:
+            raise Rejected("The database cluster cannot be identified")
+        return {"environment": identity.environment, "cluster_id": cluster}
 
     return check
 

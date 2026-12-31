@@ -57,8 +57,8 @@ def _iso(value):
 
 
 def _plan(db, request, check=None):
-    # `check` is the isolated production-class target proof of app.restore_isolated; without it the
-    # development/test rule is unchanged.
+    # `check` is the isolated production-class target proof of app.restore_isolated, and returns the
+    # fields that bind a review to that target; without it the development/test rule and plan are unchanged.
     if check is None:
         validate_target(settings.env)
     if (
@@ -76,8 +76,7 @@ def _plan(db, request, check=None):
     ).fetchone()
     if request.restored_database != target[0] or target[0] != settings.postgres_db:
         raise ValueError("Explicit restored database must match actual configured target")
-    if check is not None:
-        check(db, target[0], target[1])
+    binding = {} if check is None else check(db, target[0], target[1])
     db.execute("SET LOCAL lock_timeout='2s'")
     db.execute("SET LOCAL statement_timeout='5s'")
     # EXCLUSIVE conflicts with row-locking/INSERT/UPDATE worker and API transactions.
@@ -173,6 +172,7 @@ def _plan(db, request, check=None):
         "mode": "restored_noop_execution_plan",
         "database": target[0],
         "database_oid": target[1],
+        **binding,
         "operator_id": str(request.operator_id),
         "scope": request.scope_key,
         "issued_at": issued.isoformat(),

@@ -18,21 +18,25 @@ After a backup of a production-class installation is restored into a separate, s
 - **R4 Checked before any connection.** The process's configured environment and database must equal the named ones (`BUTLER_ENV`, `BUTLER_POSTGRES_DB`). A refusal leaves no connection behind.
 - **R5 Checked in the database, inside the existing plan transaction,** after the existing owner, isolation and database-name checks and before any lock or read of the data:
   1. the actual database name and OID equal the named ones;
-  2. the server holds no other database than the restored one, `postgres` and templates. This refuses a server that also holds the live database, and any ambiguity about which database is meant;
-  3. no other client is connected to the restored database. A connection whose type cannot be seen counts as a client. This is the check that API, workers and every other consumer are stopped.
+  2. no database with the named live name exists on the server, also when that name is `postgres` or a template. This is checked before the exceptions of the next point;
+  3. the server holds no other database than the restored one, `postgres` and templates. This refuses a server that also holds another database, and any ambiguity about which database is meant;
+  4. no other client is connected to the restored database. A connection whose type cannot be seen counts as a client. This is the check that API, workers and every other consumer are stopped.
   Any failure refuses everything with exit code 2 and a fixed message that holds no data.
 - **R6 Nothing is relabelled or switched.** No database is renamed, copied, flagged or given a marker, and no setting is changed to make a target pass. The check reads; it writes nothing.
-- **R7 Preview and apply stay two different commands.** `--decision preview` (default) writes nothing and cannot carry a hash. Apply needs the exact `--issued-at` and `--reviewed-hash` of a current preview of the same target (the hash covers database name and OID). Their validation is the existing one.
+- **R7 Preview and apply stay two different commands.** `--decision preview` (default) writes nothing and cannot carry a hash. Apply needs the exact `--issued-at` and `--reviewed-hash` of a current preview of the same target. Their validation is the existing one.
+- **R7a A review belongs to one cluster and one environment.** A plan of this entry point also carries `environment` and `cluster_id` (PostgreSQL's `system_identifier`, read from the connected server), and the reviewed hash covers both with the database name and OID. A plan previewed on one cluster or for one environment is refused on another as a changed plan. A cluster identifier that cannot be read refuses everything. The development/test commands keep their plan fields and hashes. Receipts get no new field (open question O3).
 - **R8 Repeatability.** Replaying an apply is refused by the existing hash check (sessions: the batch changed; execution: no outstanding authority) and changes nothing, adds no second receipt and no second audit row.
 - **R9 Scope is what 036 and 037 cover:** all unrevoked platform sessions in batches of at most 100, and selected no-op approvals and jobs (at most 25 IDs). It adds no new kind of record, table, grant, role or migration.
 - **R10 Secrets and state stay outside Git.** The command takes the database address and password from the process environment as the old commands do. It prints plans and receipts that hold no token, hash, password or label (as before). Nothing is written to disk.
-- **R11 API and consumers stay stopped** from before the restore until every recovery check has finished (see the docs sequence). The command cannot start anything. Its output keeps `api_activated: false` and `recovery_complete: false`; a clean session set at commit is not permission to start.
+- **R11 API and consumers stay stopped** from before the restore until every recovery check has finished (see the docs sequence). The command cannot start anything. The session plan and receipt say `api_activated: false`; the execution plan and receipt say `dispatch_activated: false`. Both say `recovery_complete: false`; a clean session set at commit is not permission to start.
+- **R12 One sequence.** The stopped sequence is the one in [CHILDCARE_ERASE.md](../../docs/CHILDCARE_ERASE.md), "After restoring a backup" (spec 142): stop everything, start only the database, restore and migrate, newest erasure record, erase check and any reconcile, then session quarantine, then unfinished actions and the other recovery checks, and only then a deliberate start with the erasure guard.
 
 ## Clarifications
 
-- **Q: Why not allow `production` in `validate_target`?** That would let the old commands touch a live database. The new entry point instead requires four independent facts about one target (R3 to R5).
+- **Q: Why not allow `production` in `validate_target`?** That would let the old commands touch a live database. The new entry point instead requires the operator to name one target and checks it (R3 to R5).
+- **Q: Do these checks prove that the target is a restore?** No. Database topology and current clients only corroborate. That the server is a separate restore endpoint and that its services are stopped is the operator's own evidence.
 - **Q: Why must the server hold only the restored database?** The existing docs say "separate database"; on a server that also holds the live database nothing prevents a typing error from reaching it. A single-database server is also what a restored host looks like. A same-server restore is therefore refused. See open question O1.
-- **Q: Does the connected-client check prove the live API is down?** It proves nobody else is connected to this database at this moment. A consumer started a second later is stopped from running by the operator's procedure and by the existing exclusive table locks (`NOWAIT`) held during the plan and apply. It is not a lock on the server.
+- **Q: Does the connected-client check prove the live API is down?** It proves nobody else is connected to this database at this moment. A consumer started a second later is stopped from running by the operator's procedure and by the existing exclusive table locks (`NOWAIT`) held during the plan and apply. Neither the activity query nor the table locks stop a process, and nothing here guarantees that the server stays isolated.
 - **Q: How does the operator learn the OID?** `SELECT oid FROM pg_database WHERE datname = current_database()` on the isolated server, then it is typed into the command. A mismatch refuses. The OID is already in every plan and receipt.
 - **Q: Which database role runs it?** The one the old commands need: the clean owner of the session, user, approval, job and audit tables. No new role.
 
@@ -52,4 +56,6 @@ The Synology preflight and spec 143. Restoring anything. Reminders and routines 
 - **O3** Should the audit receipt record that the target was an isolated production-class restore (a new field in metadata)? Not added: it would change what the old receipt contains.
 - **O4** Spec number: 151 is provisional (renumbered from 144 to avoid draft #205).
 - **O5** Reminder and routine services and other consumers have their own recovery steps; this slice does not cover them.
-- **O6** The documentation of the sequence (CHILDCARE_ERASE.md step 5 still says no approved command exists) is not changed here; it changes only after the owner decides.
+- **O6** CHILDCARE_ERASE.md step 5 still says no approved command exists. It is not changed here; it changes only after the owner decides.
+- **O7** Is a separate server, verified by the operator, the accepted boundary? The command cannot verify it.
+- **O8** A physical copy of a server (volume or disk clone, base backup) keeps the same cluster identifier, so R7a does not tell such a copy from its source. It tells apart independently initialised servers, as after a logical restore. Is more needed?

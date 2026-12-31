@@ -13,9 +13,17 @@
    - Container (`scripts/test-isolated-recovery.sh` with `scripts/isolated-recovery-fixtures.py`, switched on in `scripts/test-containers.sh`): its own Compose project, server and volume, database `butler_restore_drill`, `BUTLER_ENV=production`, synthetic rows. Refusals (wrong environment, wrong OID, live name equal, configured live database, second database, connected client) leave state unchanged; preview changes nothing; apply once; replay refused; execution likewise.
 4. Documentation: one operator page, `docs/ISOLATED_RECOVERY_QUARANTINE.md`, marked as awaiting the owner. Existing pages are not edited (O6).
 
+## Review fixes (independent review of `5b68dad`)
+
+- F1 (R5.2): `target_check` first asks whether a database with the live name exists, with no exception list.
+- F2 (R7a): `check` returns `{environment, cluster_id}`; `_plan` adds what it returns to the hashed body. Without `check` the body is the old one. Receipts are not changed.
+- F3: the drill takes a random Compose project name per run, refuses if anything already carries it, and only then registers cleanup. Cleanup names that project and also removes the images built for it.
+- F4 (R11, R12): the operator page follows the spec 142 sequence and names the real receipt flags.
+- Tests: unit tests for the live-name refusal, portability between clusters and environments, unchanged legacy plan, and the drill's project handling against a fake `docker`. The drill gains: live name `postgres` and a template, and a second disposable server with a logical copy of the same database under the same name and OID, where the first server's review is refused.
+
 ## Why the smallest path
 
-The hook adds eight lines to the old modules and no copy of their SQL. The new module is about 140 lines. No schema, grant, role, compose or workflow change. The only change to a shared file is one line in `scripts/test-containers.sh`.
+The hook adds a few lines to the old modules and no copy of their SQL. The new module stays small. No schema, grant, role, compose or workflow change. The only change to a shared file is one line in `scripts/test-containers.sh`.
 
 ## Risks
 
