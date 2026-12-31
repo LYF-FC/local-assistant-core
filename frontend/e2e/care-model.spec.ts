@@ -109,6 +109,7 @@ test("a parent asks a question, reads the handover and prepares the doctor's pag
 });
 
 test("everyday entries are saved at once with Undo, medicines wait, and a text from the address always waits (specs 145 and 148)", async ({ page }) => {
+  test.setTimeout(180000);
   await signIn(page, "browser-care-parent-a");
   await go(page, "Childcare journal");
   const saved = page.getByRole("region", { name: "Saved at once", exact: true });
@@ -140,7 +141,9 @@ test("everyday entries are saved at once with Undo, medicines wait, and a text f
   await page.unroute("**/api/v1/care/confirm");
   await page.reload();
   await go(page, "Childcare journal");
-  await expect(journal(page)).toContainText("was not saved before the page closed");
+  await expect(journal(page)).toContainText("It is not known yet");
+  await expect(journal(page)).not.toContainText("was not saved before the page closed");
+  await expect(journal(page)).toContainText("was not saved before the page closed", { timeout: 75000 });
 
   // Butler is already open when the phone opens the address: the box is empty again, so the text is read alone.
   await journal(page).getByLabel("What happened?", { exact: true }).fill("");

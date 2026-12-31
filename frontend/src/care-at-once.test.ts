@@ -1,17 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { atOnceOn, forgetOpen, openSave, rememberOpen, setAtOnce, split } from "./care-at-once";
-import { parseHistory } from "./care-api";
+import { findSaved, parseHistory } from "./care-api";
 import type { Proposal } from "./care-api";
 import { clearSpoken, fit, onSpoken, readSpoken, spokenText, takeFromAddress } from "./spoken";
 
+const END = "2026-12-31T10:01:00Z";
 const base: Proposal = { ref: "p1", source_text: "synthetic", type: "diaper", occurrence: { precision: "exact" }, values: { kind: "wet" }, note: null, status: "clear", question: null, when_question: null, followups: [], possible_duplicate: null, at_once: true };
 it("sends at once only what the server marked and nothing is open for", () => {
   const medicine: Proposal = { ...base, ref: "p2", type: "medicine", at_once: undefined };
   const asked: Proposal = { ...base, ref: "p3", status: "needs_decision", question: { kind: "choose_type", prompt: "?", options: [] } };
-  const { attempt, rest } = split([base, medicine, asked]);
+  const { attempt, rest } = split([base, medicine, asked], END);
   expect(attempt?.items).toEqual([{ ref: "p1", type: "diaper", occurrence: { precision: "exact" }, values: { kind: "wet" } }]);
   expect(rest.map(p => p.ref)).toEqual(["p2", "p3"]);
-  expect(split([medicine]).attempt).toBe(null);
+  expect(attempt?.save_by).toBe(END);
+  expect(split([medicine], END).attempt).toBe(null);
+  expect(split([base], null).attempt).toBe(null);
 });
 it("reads what was said from the address once and leaves nothing there", () => {
   expect(readSpoken("#say=biberon%20180%20%C3%A0%209h30")).toBe("biberon 180 à 9h30");
@@ -43,7 +46,7 @@ it("keeps the switch and an open save for each parent, and never what was writte
   vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } });
   setAtOnce("one", true);
   expect([atOnceOn("one"), atOnceOn("other")]).toEqual([true, false]);
-  const open = { journal: "11111111-1111-4111-8111-111111111111", key: "synthetic-key" };
+  const open = { journal: "11111111-1111-4111-8111-111111111111", key: "synthetic-key", save_by: END };
   rememberOpen("one", { ...open, items: ["bottle"] } as typeof open);
   expect(openSave("one")).toEqual(open);
   expect(openSave("other")).toBe(null);
@@ -52,5 +55,17 @@ it("keeps the switch and an open save for each parent, and never what was writte
   expect(openSave("one")).toBe(null);
   forgetOpen("one"); setAtOnce("one", false);
   expect(kept.size).toBe(0);
+  vi.unstubAllGlobals();
+});
+it("tells a save that can still arrive from one that was not made", async () => {
+  const J = "11111111-1111-4111-8111-111111111111", sent: unknown[] = [];
+  const answer = (body: unknown) => vi.stubGlobal("fetch", vi.fn(async (_: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response(JSON.stringify(body), { status: 200 }); }));
+  answer({ saved: false, wait_seconds: 12 });
+  expect(await findSaved(J, "synthetic-key", END, "c")).toBe(12);
+  expect(sent).toEqual([{ journal_id: J, submission_key: "synthetic-key", save_by: END }]);
+  answer({ saved: false, wait_seconds: 0 });
+  expect(await findSaved(J, "synthetic-key", END, "c")).toBe(0);
+  answer({ saved: false });
+  await expect(findSaved(J, "synthetic-key", END, "c")).rejects.toThrow("Invalid");
   vi.unstubAllGlobals();
 });

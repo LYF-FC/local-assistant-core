@@ -392,6 +392,7 @@ def resolve_occurrence(
 # Spec 145: what may be saved without a tap, by the owner's decision of 31 December 2026. Never health or medicine.
 AT_ONCE_TYPES = frozenset({"feeding", "diaper", "sleep", "hygiene"})
 AT_ONCE_HOURS = 24
+AT_ONCE_SECONDS = 60  # from the reading to the save
 
 
 def fits_at_once(entry_type: str, resolved: Resolved, now: datetime) -> bool:
@@ -487,6 +488,14 @@ class ConfirmRequest(BaseModel):
     items: list[ConfirmItem] = Field(min_length=1, max_length=20)
     # Spec 145: saved without a tap on Save. Only everyday entries qualify; the server decides again.
     at_once: StrictBool = False
+    # Given with the draft. After it, a save without a tap is refused, so "not saved" is final once it has passed.
+    save_by: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def with_an_end(self):
+        if self.at_once != (self.save_by is not None):
+            raise ValueError("A save at once has an end, another save has none")
+        return self
 
 
 class DraftRequest(BaseModel):
@@ -507,6 +516,7 @@ class ReceiptRequest(JournalOnly):
     """Spec 145: was the save with this key done? Asked after the answer to it was lost."""
 
     submission_key: SubmissionKey
+    save_by: AwareDatetime
 
 
 class AskRequest(JournalOnly):

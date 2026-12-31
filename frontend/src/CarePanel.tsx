@@ -77,6 +77,8 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const me = session.user.id;
   const [checking, setChecking] = useState(false);
   const boxed = useRef("");
+  const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [round, setRound] = useState(0);
   const [quick, setQuick] = useState(() => atOnceOn(me));
   const [lost, setLost] = useState(() => openSave(me));
   const [saved, setSaved] = useState<SavedAtOnce | null>(null);
@@ -136,7 +138,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       }
       const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode);
       if (!live.current || controller.signal.aborted) return;
-      const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals) : { attempt: null, rest: draft.proposals };
+      const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals, draft.save_by) : { attempt: null, rest: draft.proposals };
       setItems(rest.map(toItem)); setReader(draft.reader); attempt.current = null;
       if (now) await sendAtOnce(now, rest.length === 0);
     } catch (err) { if (!controller.signal.aborted) fail(err); }
@@ -144,10 +146,10 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }
   /** Spec 145. A refusal or a possible duplicate goes to the review; a lost answer is tried again with the same key. */
   async function sendAtOnce(now: Attempt, all: boolean) {
-    rememberOpen(me, { journal: journalId, key: now.key });
+    rememberOpen(me, { journal: journalId, key: now.key, save_by: now.save_by });
     const toReview = () => setItems(list => [...now.proposals.map(toItem), ...list]);
     try {
-      const result = await confirmEntries(journalId, now.key, now.items, csrf, undefined, true);
+      const result = await confirmEntries(journalId, now.key, now.items, csrf, undefined, now.save_by);
       forgetOpen(me);
       if (!live.current) return;
       setUnsure(null);
@@ -157,7 +159,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       const refused = err instanceof CareError && err.status < 500;
       if (refused) forgetOpen(me);
       if (!live.current) return;
-      if (refused) { setUnsure(null); toReview(); if (err.status !== 422) fail(err); }
+      if (refused) { setUnsure(null); toReview(); if (err.status !== 422) fail(err); else setMessage("This was not saved at once. Check it and save."); }
       else setUnsure(now);
     }
   }
@@ -171,12 +173,17 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     if (!lost) return;
     setChecking(true);
     try {
-      const done = await findSaved(lost.journal, lost.key, csrf);
+      const done = await findSaved(lost.journal, lost.key, lost.save_by, csrf);
+      if (typeof done === "number" && done > 0) {
+        // It may still arrive. Nothing is said about it until it no longer can.
+        if (live.current) again.current = setTimeout(() => setRound(n => n + 1), done * 1000);
+        return;
+      }
       forgetOpen(me);
       if (!live.current) return;
       setLost(null);
-      if (done && !done.entries.length) setMessage("The last text was saved, and its entries were removed since.");
-      else if (done) setSaved({ entries: done.entries, undone: [] });
+      if (typeof done !== "number" && !done.entries.length) setMessage("The last text was saved, and its entries were removed since.");
+      else if (typeof done !== "number") setSaved({ entries: done.entries, undone: [] });
       else setMessage("The last text was not saved before the page closed. Say it again.");
     } catch (err) {
       if (!live.current) return;
@@ -184,7 +191,8 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       else if (err instanceof CareError && err.status < 500) { forgetOpen(me); setLost(null); fail(err); }
     } finally { if (live.current) setChecking(false); }
   }, [lost, csrf, me, fail]);
-  useEffect(() => { void lookUp(); }, []); // Once, when the journal is opened.
+  // When the journal is opened, and again once the save can no longer arrive.
+  useEffect(() => { void lookUp(); return () => clearTimeout(again.current); }, [round]);
   async function undo(entry: Entry) {
     if (busy) return;
     setBusy(true); setError("");
@@ -316,7 +324,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     </form>
     <label className="hint"><input type="checkbox" checked={quick} onChange={e => { setQuick(e.target.checked); setAtOnce(me, e.target.checked); }} />Save milk, meals, diapers, sleep and baths at once when they are clear. You can undo. This is your own choice on this phone.</label>
     {tooLong && <p role="alert">What was said is too long: only the first {MOST_SPOKEN.toLocaleString("en")} characters are in the box. Check the end, then press Review entries, and say the rest afterwards.</p>}
-    {lost && <div role="alert"><p>The page closed before Butler answered. It is not known yet whether the last text was saved.</p><button type="button" disabled={checking} onClick={() => void lookUp()}>{checking ? "Checking…" : "Check again"}</button></div>}
+    {lost && <div role="alert"><p>The page closed before Butler answered. It is not known yet whether the last text was saved. Butler finds out within a minute.</p><button type="button" disabled={checking} onClick={() => void lookUp()}>{checking ? "Checking…" : "Check again"}</button></div>}
     {unsure && <div role="alert"><p>The connection was lost. Butler does not know yet whether {unsure.items.length === 1 ? "this entry was" : "these entries were"} saved.</p><button type="button" disabled={busy} onClick={() => void tryAgain()}>Check and finish</button></div>}
     {saved && <section aria-label="Saved at once" className="care-answer"><h3>Saved</h3><ul className="memory-list">{saved.entries.map(e => <li key={e.id}>{saved.undone.includes(e.id) ? <p>Undone: {title(e.type)}</p> : <><p role="status"><strong>{title(e.type)}</strong> · {occurrenceLabel(e.occurrence, timezone)}{describeValues(e.values) && ` · ${describeValues(e.values)}`}</p>
       <button type="button" disabled={busy} onClick={() => void undo(e)}>Undo</button> <button type="button" onClick={() => void open(e)}>Change</button></>}</li>)}</ul><button type="button" onClick={() => setSaved(null)}>Close</button></section>}
