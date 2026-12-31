@@ -1,0 +1,47 @@
+# Optional spec 143 profile: a model on this computer reads what parents write in the childcare journal. It needs the
+# switch and `--profile childcare-model`; without both, the rules read alone. Which model is chosen in Butler's settings.
+# Independent of the answers and invoice profiles: it shares no relay, network, switch or generation slot with them.
+#   docker compose --env-file .env -f infra/core/compose.yml -f infra/core/childcare-model.override.yml \
+#     --profile childcare-model up -d
+services:
+  api:
+    environment:
+      BUTLER_CHILDCARE_MODEL_ENABLED: "${BUTLER_CHILDCARE_MODEL_ENABLED:-false}"
+    # Internal only: this adds a path to the relay, not egress.
+    networks:
+      - childcare_model
+  # The relay alone also joins a host-facing network. It reads the list of local models, keeps the choice in its own
+  # volume and asks the chosen model for one reading, at a fixed host address. It publishes no port.
+  childcare_model_relay:
+    profiles:
+      - childcare-model
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: [python, -m, app.care_model_relay]
+    environment:
+      BUTLER_CHILDCARE_MODEL_ENABLED: "${BUTLER_CHILDCARE_MODEL_ENABLED:-false}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      childcare_model:
+        aliases:
+          - childcare-model-relay
+      childcare_model_host: {}
+    volumes:
+      - childcare_model_choice:/var/lib/butler-model-choice
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 128m
+networks:
+  childcare_model:
+    internal: true
+  childcare_model_host:
+    internal: false
+volumes:
+  childcare_model_choice:

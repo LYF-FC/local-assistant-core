@@ -475,6 +475,8 @@ class DraftRequest(BaseModel):
     journal_id: uuid.UUID
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
     language: Literal["en", "fr", "es"]
+    # Spec 143: "rules" skips the local model, when the parent does not want to wait for it.
+    reader: Literal["model", "rules"] = "model"
 
 
 class JournalOnly(BaseModel):

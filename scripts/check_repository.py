@@ -117,11 +117,36 @@ ANSWERS_PROFILE = {
     },
     "networks": {"answer_model": {"internal": True}, "answer_model_host": {"internal": False}},
 }
+# Spec 143: the childcare profile, pinned the same way. The model is chosen in the settings, so no pin is given here.
+_CHILDCARE_SWITCH = {"BUTLER_CHILDCARE_MODEL_ENABLED": "${BUTLER_CHILDCARE_MODEL_ENABLED:-false}"}
+CHILDCARE_PROFILE = {
+    "services": {
+        "api": {"environment": _CHILDCARE_SWITCH, "networks": ["childcare_model"]},
+        "childcare_model_relay": {
+            "profiles": ["childcare-model"],
+            "build": {"context": "../../backend", "dockerfile": "Dockerfile"},
+            "restart": "unless-stopped",
+            "command": ["python", "-m", "app.care_model_relay"],
+            "environment": _CHILDCARE_SWITCH,
+            "extra_hosts": ["host.docker.internal:host-gateway"],
+            "networks": {"childcare_model": {"aliases": ["childcare-model-relay"]}, "childcare_model_host": {}},
+            "volumes": ["childcare_model_choice:/var/lib/butler-model-choice"],
+            "read_only": True,
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "pids_limit": 32,
+            "mem_limit": "128m",
+        },
+    },
+    "networks": {"childcare_model": {"internal": True}, "childcare_model_host": {"internal": False}},
+    "volumes": {"childcare_model_choice": None},
+}
 PROFILES = {
     "invoice-drafts.override.yml": ("invoice drafting", DRAFTING_PROFILE),
     "answers-local.override.yml": ("local answers", ANSWERS_PROFILE),
+    "childcare-model.override.yml": ("childcare model", CHILDCARE_PROFILE),
 }
-RELAYS = {"invoice_model_relay", "answer_model_relay"}
+RELAYS = {"invoice_model_relay", "answer_model_relay", "childcare_model_relay"}
 MODEL_NETWORKS = {name for _, profile in PROFILES.values() for name in profile["networks"]}
 
 
@@ -329,6 +354,8 @@ def check(root: Path = ROOT) -> list[str]:
     errors.extend(drafting_errors(drafting))
     answers = load_rules((root / "infra/core/answers-local.override.yml").read_text())
     errors.extend(answers_errors(answers))
+    childcare = load_rules((root / "infra/core/childcare-model.override.yml").read_text())
+    errors.extend(profile_errors("childcare model", CHILDCARE_PROFILE, childcare))
     for path in sorted((root / "infra/core").glob("*.y*ml")):
         strict = path.name in ("compose.yml", *PROFILES)
         loader = load_rules if strict else load_compose

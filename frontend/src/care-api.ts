@@ -23,7 +23,10 @@ export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
-export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
+export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>> };
+/** Who read the text (spec 143). `reason` says why the rules did it when a local model was expected. */
+export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "restored" | "busy" | "slow" | "failed" | null; seconds: number | null };
+export type Draft = { proposals: Proposal[]; reader: Reader | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -150,8 +153,24 @@ export function parseProposals(v: unknown, journal: string): Proposal[] {
   return v.proposals.map(p => {
     if (!object(p) || !/^p\d{1,2}$/.test(String(p.ref)) || !text(p.source_text, 500) || !(p.type === null || entryTypes.includes(p.type as EntryType)) || !["clear", "needs_decision"].includes(p.status as string) || !Array.isArray(p.followups) || p.followups.length > 4) invalid();
     const note = p.note === null ? null : invalid();
-    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
+    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate), ...(p.values_by_type === undefined ? {} : { values_by_type: valuesByType(p.values_by_type) }) };
   });
+}
+function valuesByType(v: unknown): Partial<Record<EntryType, Values>> {
+  if (!object(v) || !Object.keys(v).every(k => entryTypes.includes(k as EntryType))) invalid();
+  return Object.fromEntries(Object.entries(v).map(([k, found]) => [k, values(found)]));
+}
+export function parseReader(v: unknown): Reader | null {
+  if (v === undefined || v === null) return null;
+  if (!object(v) || !["model", "rules"].includes(v.mode as string) || !(v.model === null || text(v.model, 200)) || !(v.reason === null || ["off", "none", "changed", "restored", "busy", "slow", "failed"].includes(v.reason as string)) || !(v.seconds === null || (typeof v.seconds === "number" && v.seconds >= 0))) invalid();
+  return { mode: v.mode as Reader["mode"], model: v.model, reason: v.reason as Reader["reason"], seconds: v.seconds };
+}
+/** One line under the review: what read the text, or why the simple rules did. */
+export function readerNote(reader: Reader | null): string {
+  if (reader === null) return "";
+  if (reader.mode === "model") return `Read by ${reader.model}${reader.seconds === null ? "" : ` in ${reader.seconds} s`}. Check it before saving.`;
+  const why = { off: "The AI model is switched off", none: "No AI model is chosen in the settings", changed: "The chosen AI model was updated or removed: choose it again in the settings", restored: "The database was restored: choose the AI model again in the settings", busy: "The AI model was busy", slow: "The AI model took too long", failed: "The AI model could not read this" };
+  return `${reader.reason ? why[reader.reason] : "The AI model was not used"}. Butler's simple rules read it instead.`;
 }
 const reviewCodes: ReviewCode[] = ["decision_required", "stale_decision", "conflicts_require_review"];
 function parseReview(v: unknown, journal: string, count: number): Review {
@@ -227,10 +246,10 @@ export async function loadVaccines(journal: string, csrf: string, signal?: Abort
   if (status !== 200) throw new CareError(status, json);
   return parseVaccines(json, journal);
 }
-export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal): Promise<Proposal[]> {
-  const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language }, csrf, signal);
+export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model"): Promise<Draft> {
+  const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
-  return parseProposals(json, journal);
+  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null };
 }
 export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal): Promise<Saved | Review> {
   const { status, json } = await request("/confirm", { journal_id: journal, submission_key: key, items }, csrf, signal);

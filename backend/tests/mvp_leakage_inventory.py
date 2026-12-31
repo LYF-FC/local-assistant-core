@@ -325,6 +325,20 @@ group(
     ],
 )
 group(
+    "/api/v1/childcare-model",
+    [
+        (
+            "POST",
+            path,
+            credited(
+                "names of the local models and the choice of one (spec 143): technical_admin only, no journal data",
+                "test_care_model.py::test_only_an_administrator_sees_tries_or_chooses",
+            ),
+        )
+        for path in ("/read", "/select", "/try")
+    ],
+)
+group(
     "/api/v1/invoices",
     [
         ("POST", "/{identifier}/read", swept("invoices", "read")),
