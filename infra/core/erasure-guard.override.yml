@@ -1,0 +1,16 @@
+# Spec 142: Butler does not start while a journal that was erased is in its database again, as after the restore of an
+# older backup, or while the record of erased journals is missing, damaged or older than the database.
+#   docker compose --env-file .env -f infra/core/compose.yml -f infra/core/erasure-guard.override.yml up -d
+# The check is the API container's entrypoint, so it also runs when Docker starts the container again by itself. It uses
+# the API's own restricted database role: no other password, service, port or network.
+# Steps: docs/CHILDCARE_ERASE.md. The folder stays outside the database backups.
+services:
+  api:
+    entrypoint: [python, -m, app.erasure_gate, /erasures/erased-journals.jsonl]
+    volumes:
+      - type: bind
+        source: ${BUTLER_ERASURE_FOLDER:?the folder of the record of erased journals}
+        target: /erasures
+        read_only: true
+        bind:
+          create_host_path: false

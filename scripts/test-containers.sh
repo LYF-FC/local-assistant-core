@@ -30,6 +30,7 @@ pdf_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-
 ocr_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml -f infra/core/pdf-ingestion.override.yml -f infra/core/ocr-background.override.yml --profile ocr-candidate "$@"; }
 oidc_compose() { docker compose -f infra/core/compose.yml -f infra/core/oidc-fake-provider.override.yml "$@"; }
 external_compose() { docker compose -f infra/core/compose.yml -f infra/core/external-access.override.yml -f infra/core/external-access-synthetic.override.yml "$@"; }
+erasure_compose() { docker compose -f infra/core/compose.yml -f infra/core/erasure-guard.override.yml "$@"; }
 answers_compose() { docker compose -f infra/core/compose.yml -f infra/core/answers-synthetic.override.yml "$@"; }
 archive_compose() { docker compose -f infra/core/compose.yml -f infra/core/document-archive.override.yml "$@"; }
 synthetic_compose() { docker compose -f infra/core/compose.yml -f infra/core/work-synthetic.override.yml "$@"; }
@@ -254,6 +255,97 @@ PYLANES
   # race for the same timeline. The .docx files are synthetic and built inside the test.
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
   compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
+  # Full erase and the guard against older backups (spec 142), on the journal the browser tests filled. The guard
+  # refuses to start the API without a record, and when an older backup brings the erased journal back.
+  export BUTLER_ERASURE_FOLDER="$(mktemp -d)"
+  chmod 0777 "$BUTLER_ERASURE_FOLDER"  # the container writes as its own account
+  erasure() { erasure_compose run --rm -T -v "$BUTLER_ERASURE_FOLDER:/erasures" migrate python -m app.care_erasure --environment test "$@" --record /erasures/erased-journals.jsonl; }
+  # `up --wait` can end without an error although the container never became healthy, so its exit status proves
+  # nothing here. What counts is the container itself, its health and whether the endpoint answers.
+  guarded_start() { compose stop api >/dev/null 2>&1; erasure_compose up -d api; API_CONTAINER=$(erasure_compose ps -aq api); }
+  api_health() { docker inspect --format '{{.State.Health.Status}}' "$API_CONTAINER"; }
+  api_answers() { curl --fail --silent --max-time 2 http://127.0.0.1:18080/api/v1/live >/dev/null; }
+  api_said() { docker logs --since "$(docker inspect --format '{{.State.StartedAt}}' "$API_CONTAINER")" "$API_CONTAINER" 2>&1 | grep -cF "$1" >/dev/null; }
+  stays_closed() {
+    for _ in $(seq 1 20); do
+      if [[ "$(api_health)" == healthy ]] || api_answers; then echo "The API opened: $1" >&2; exit 1; fi
+      sleep 1
+    done
+    [[ "$(docker inspect --format '{{.State.Running}}' "$API_CONTAINER")" == true ]] || { echo "The API's container is not running: $1" >&2; exit 1; }
+    api_said "$2" || { echo "The API gave another reason: $1" >&2; exit 1; }
+  }
+  opens() {
+    for _ in $(seq 1 120); do
+      if [[ "$(api_health)" == healthy ]] && api_answers; then return 0; fi
+      sleep 1
+    done
+    echo "The API stayed closed: $1" >&2; exit 1
+  }
+  guarded_start
+  stays_closed 'without a record of erased journals' 'The record of erased journals is missing or unreadable'
+  erasure init
+  guarded_start
+  opens 'with a new record'
+  compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BUTLER_ERASURE_FOLDER/older.dump"
+  CARE_JOURNAL=$(compose run --rm -T migrate python -c 'from sqlalchemy import select
+from app.db import SessionLocal
+from app.models import CareJournal
+with SessionLocal() as db:
+    print(db.scalars(select(CareJournal.id)).one())' | tr -d '\r')
+  compose run --rm -T migrate python -c 'import sys
+from sqlalchemy import select
+from app import care_journal
+from app.db import SessionLocal
+from app.models import CareJournal
+with SessionLocal() as db:
+    document, _ = care_journal.export_document(db, db.scalars(select(CareJournal)).one())
+sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE_FOLDER/export.json"
+  if erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" <<<'{}'; then
+    echo 'A journal was erased without its complete export' >&2; exit 1
+  fi
+  # The API's own account, with the API's own entrypoint: the check passes, and the erase is refused by the database.
+  code=0
+  erasure_compose run --rm -T --no-deps api python -m app.care_erasure --environment test erase \
+    --record /erasures/erased-journals.jsonl --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json" || code=$?
+  [[ "$code" == 4 ]] || { echo "The runtime account could erase a journal, or was refused for another reason ($code)" >&2; exit 1; }
+  erasure erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$BUTLER_ERASURE_FOLDER/export.json"
+  guarded_start
+  opens 'after the erase'
+  compose stop api
+  compose exec -T postgres sh -c 'dropdb --force -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" --maintenance-db=template1 "$POSTGRES_DB"'
+  compose exec -T postgres sh -c 'pg_restore --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$BUTLER_ERASURE_FOLDER/older.dump"
+  guarded_start
+  stays_closed 'on a backup older than the erase' 'erased journal(s) are back'
+  # Docker starts a container again by itself after a restart of the computer: no Compose, no start order. The same
+  # container that ran before the restore refuses too. It says to stop Butler before any repair, because a new start
+  # after the repair would open it while the restored sessions are still valid.
+  docker restart "$API_CONTAINER"
+  stays_closed 'restarted on a backup older than the erase' 'erased journal(s) are back'
+  api_said 'Stop Butler before you repair anything'
+  # docs/CHILDCARE_ERASE.md, "After restoring a backup": the API is stopped, then every step, then the start.
+  stopped() { [[ "$(docker inspect --format '{{.State.Running}}' "$API_CONTAINER")" == false ]] && ! api_answers; }
+  compose stop api
+  erasure reconcile
+  erasure check
+  stopped
+  butler_sql() { compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' sh "$1"; }
+  sessions() { compose run --rm -T migrate python -m app.restore_sessions --environment test --restored-database "$BUTLER_POSTGRES_DB" --operator "$OPERATOR" "$@"; }
+  OPERATOR=$(butler_sql "SELECT id FROM users WHERE slug='browser-care-admin'")
+  [[ "$(butler_sql 'SELECT count(*) > 0 FROM auth_sessions WHERE revoked_at IS NULL')" == t ]]
+  while PLAN=$(sessions) && [[ "$(jq '.items | length' <<<"$PLAN")" != 0 ]]; do
+    sessions --issued-at "$(jq -r .issued_at <<<"$PLAN")" --reviewed-hash "$(jq -r .reviewed_hash <<<"$PLAN")" --decision revoke_restored_sessions >/dev/null
+  done
+  [[ "$(butler_sql 'SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL')" == 0 ]]
+  stopped
+  guarded_start
+  opens 'after the recovery steps'
+  # The database comes up after the API, as it can after a restart of the computer: the API waits and then opens.
+  compose stop postgres
+  docker restart "$API_CONTAINER"
+  stays_closed 'without a database' 'could not be reached'
+  compose start postgres
+  opens 'after the database came back'
+  rm -rf "$BUTLER_ERASURE_FOLDER"
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh
   # test stack rather than clearing counters, waiting or weakening authentication.
