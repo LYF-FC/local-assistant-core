@@ -19,6 +19,10 @@ from app.care_proposals import blank_proposal
 from app.models import CareEntry, CareEntryRevision
 
 MOST = 500
+UNCLEAR = (
+    "Butler did not understand which entry you mean, so nothing was changed. Name one entry with one time, "
+    "or open it in the journal."
+)
 
 
 def recent(db, journal_id, user_id, now, zone):
@@ -73,6 +77,8 @@ def again(db, journal_id, user_id, item: Item, option: changes.Option):
 
 
 def said(change: Change, found: changes.Found, options: list) -> str:
+    if found.unclear:
+        return UNCLEAR
     if change.action == "remove":
         if not found.items:
             return "No entry of the last two days fits. Nothing was changed."
@@ -156,7 +162,7 @@ def propose(db, token, csrf, body: t.DraftRequest, change: Change):
             understood = False
     text = (
         "No entry of the last two days fits. Nothing was copied."
-        if change.action == "copy"
+        if change.action == "copy" and not found.unclear
         else said(change, found, options if understood else [])
     )
     care.audit(
