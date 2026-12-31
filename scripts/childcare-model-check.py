@@ -128,7 +128,11 @@ def main():
     results = [(text, verdict(want, items), items) for text, want in CASES for items in [care_proposals.propose(text, NOW, ZONE)]]
     report("rules", results, [], args.asked)
     with tempfile.TemporaryDirectory() as folder, relay.Relay(("127.0.0.1", 0), args.url, Path(folder) / "none.json") as server:
-        installed = server.listing()["models"]
+        try:
+            installed = server.listing()["models"]
+        except (OSError, ValueError, TypeError):
+            print(f"\nOllama did not answer at {args.url}")
+            return 2
         wanted = [m for m in installed if not args.models or m["name"] in args.models]
         for missing in set(args.models) - {m["name"] for m in installed}:
             print(f"\n{missing}: not a usable local model here")

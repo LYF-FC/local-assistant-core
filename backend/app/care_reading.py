@@ -309,21 +309,11 @@ def one(event: dict, quote: str, *, asked: bool, text: str, now: datetime, zone:
                 "label": "How long, in minutes? (optional)",
             }
         )
-    if (
-        question is None
-        and entry_type in EMPTY_SAYS_NOTHING
-        and not (set(item["values"]) - {"kind"})
-    ):
+    told = set(item["values"]) - (set() if entry_type == "hygiene" else {"kind"})
+    if question is None and entry_type in EMPTY_SAYS_NOTHING and not told:
         # The model named a kind and nothing that the parent's words support: never ready to save.
-        if entry_type != "hygiene" or not item["values"]:
-            question = rules.ask_question(
-                None,
-                item["occurrence"],
-                [],
-                [],
-                f"Read as {entry_type}, without any detail. Keep it?",
-                "Yes, keep it",
-            )
+        sentence = f"Read as {entry_type}, without any detail. Keep it?"
+        question = rules.ask_question(None, item["occurrence"], [], [], sentence, "Yes, keep it")
     item["question"] = question
     seen = rules.classify(folded)
     unsure = event.get("happened", "yes") != "yes"
