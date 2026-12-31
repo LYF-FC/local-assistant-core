@@ -185,11 +185,14 @@ def pair(value) -> dict | None:
     return None
 
 
-def settled(attempt: str, chosen: dict) -> bool | None:
-    """Whether a change was made, once nothing more can come of it. ``None`` when the relay cannot be asked.
+def settled(attempt: str, chosen: dict) -> str | None:
+    """What became of a change, once nothing more can come of it. ``None`` when the relay cannot be asked.
+
+    ``made``: this change was made. ``in_force``: the relay does not know this change as made, but the same choice is
+    in use, for example by another administrator. ``not_made``: another choice is in use.
 
     Asking ends the change: if it was not made by now, the relay refuses it when it arrives later. A relay that was
-    started again forgets the numbers, but nothing of a request to the old one is left; then the choice itself tells.
+    started again forgets the numbers, so a change it had made is then only ``in_force``.
     """
     try:
         value = ask("POST", "/settle", {"attempt": attempt}, 4096, 15)
@@ -197,7 +200,9 @@ def settled(attempt: str, chosen: dict) -> bool | None:
         return None
     if type(value.get("made")) is not bool or "selected" not in value:
         return None
-    return value["made"] or pair(value["selected"]) == (chosen or None)
+    if value["made"]:
+        return "made"
+    return "in_force" if pair(value["selected"]) == (chosen or None) else "not_made"
 
 
 def settings_view(stamp: str) -> dict:
