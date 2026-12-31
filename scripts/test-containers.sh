@@ -38,6 +38,8 @@ cleanup() {
   status=$?
   set +e
   if [[ "$status" != 0 ]]; then compose logs --no-color --tail 80; fi
+  [[ -z "${SYNTHETIC_OLLAMA:-}" ]] || kill "$SYNTHETIC_OLLAMA" 2>/dev/null
+  docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model down --volumes --remove-orphans
   answers_compose down --volumes --remove-orphans
   external_compose down --volumes --remove-orphans
   oidc_compose down --volumes --remove-orphans
@@ -253,6 +255,22 @@ PYLANES
   # Note import (spec 121): a second run in the same fresh journal, after the typed test, so the two do not
   # race for the same timeline. The .docx files are synthetic and built inside the test.
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
+  # Spec 143: the same journal read by a local model, through the real relay and networks, with an invented Ollama.
+  python3 -B scripts/synthetic-ollama.py 11434 & SYNTHETIC_OLLAMA=$!
+  model_compose() { BUTLER_CHILDCARE_MODEL_ENABLED=true docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model "$@"; }
+  model_compose up -d --wait --wait-timeout 180 api childcare_model_relay
+  # The API itself has no way to the host: only the relay does.
+  if model_compose exec -T api python -c "import socket; socket.create_connection(('host.docker.internal', 11434), 3)" 2>/dev/null; then
+    echo 'The API reached the host model without the relay' >&2; exit 1
+  fi
+  BUTLER_CARE_MODEL_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-model.spec.ts
+  # The choice outlives a new relay container, and nothing a parent wrote is in the relay's log.
+  model_compose up -d --force-recreate --no-deps childcare_model_relay
+  sleep 3
+  model_compose exec -T childcare_model_relay python -c "from app.care_model_relay import CHOICE; assert b'someone/brand-new:12b' in CHOICE.read_bytes()"
+  if model_compose logs childcare_model_relay | grep -ciE 'pear|diaper' >/dev/null; then echo 'The relay logged what a parent wrote' >&2; exit 1; fi
+  kill "$SYNTHETIC_OLLAMA"
+  model_compose stop childcare_model_relay
   compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
   # Independent disposable acceptance phases must not consume one shared source's
   # 30-login budget as the suite grows. Preserve the real limiter; create a fresh

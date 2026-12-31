@@ -865,14 +865,27 @@ def nights(db, token, csrf, body: t.JournalOnly):
     )
 
 
-def draft(db, token, csrf, body: t.DraftRequest):
+def draft_allowed(db, token, csrf, body: t.DraftRequest):
+    """Before a local model is asked (spec 143): may this parent use this journal, and in which timezone is it?"""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    return identity.Result(200, {"timezone": load_journal(db, body.journal_id).timezone})
+
+
+def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
+    """Proposals for the text. ``reading`` is what a local model and the rules made of it, or says why the rules alone
+    read it (spec 143)."""
     current = authority(db, token, csrf, body.journal_id)
     if isinstance(current, identity.Result):
         return current
     user, session = current
     journal = load_journal(db, body.journal_id)
     now = identity.now_utc()
-    proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
+    reading = reading or {}
+    proposals = reading.get("proposals")
+    if proposals is None:
+        proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
     for proposal in proposals:
         proposal["possible_duplicate"] = None
         if proposal["status"] != "clear":
@@ -886,8 +899,11 @@ def draft(db, token, csrf, body: t.DraftRequest):
         if found:
             proposal["possible_duplicate"] = one_view(db, journal.id, found)
     session.last_seen_at = now
-    audit(db, user, "care.draft_proposed", journal.id)
-    return identity.Result(200, {"journal_id": str(journal.id), "proposals": proposals})
+    reader = reading.get("reader")
+    audit(db, user, "care.draft_proposed", journal.id, **({"reader": reader} if reader else {}))
+    return identity.Result(
+        200, {"journal_id": str(journal.id), "proposals": proposals, "reader": reader}
+    )
 
 
 def problem_view(db, journal_id, index, item, problem) -> dict:

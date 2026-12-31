@@ -18,10 +18,11 @@ export function ready(item: Item) {
   return !item.left && item.type !== null && item.resolved && !item.whenOpen && !needsName(item) && (item.candidate === null || (item.decision !== null && item.conflicts.every(c => item.decision !== "same" || item.resolutions[c.field] !== undefined)));
 }
 
-/** Choosing a type keeps the time the proposer read; a time that still needs an answer keeps the item not ready (D2). */
+/** Choosing a type keeps the time the proposer read; a time that still needs an answer keeps the item not ready (D2).
+ * What was read for that type comes with it (spec 143). */
 export function chooseType(item: Item, option: string): Partial<Item> {
   const type = option as EntryType;
-  return { type, unnamed: false, values: type === "observation" ? { text: item.proposal.source_text.slice(0, 500) } : {}, resolved: true };
+  return { type, unnamed: false, values: type === "observation" ? { text: item.proposal.source_text.slice(0, 500) } : { ...item.proposal.values_by_type?.[type] }, resolved: true };
 }
 
 /** Answering the time question sets the time and closes the question. */

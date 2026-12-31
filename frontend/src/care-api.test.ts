@@ -79,7 +79,7 @@ it("validates proposals and never accepts a model-written note", async () => {
   const asking = { ...proposal, type: null, status: "needs_decision", question: { kind: "choose_type", prompt: "What should this be saved as?", options: ["observation"] } };
   expect(parseProposals({ journal_id: J, proposals: [asking] }, J)[0].question).toMatchObject({ kind: "choose_type" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ journal_id: J, proposals: [proposal] })));
-  expect(await draftEntries(J, "milk", "en", "c")).toHaveLength(1);
+  expect((await draftEntries(J, "milk", "en", "c")).proposals).toHaveLength(1);
 });
 it("separates a saved result, a review request and a failure when confirming", async () => {
   const item = { type: "feeding" as const, occurrence: { precision: "exact" as const }, values: {} };
