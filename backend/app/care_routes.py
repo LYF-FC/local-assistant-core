@@ -8,7 +8,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import care_answers, care_import, care_model, care_questions, care_reviewed, identity
+from app import (
+    care_answers,
+    care_captures,
+    care_changes,
+    care_corrections,
+    care_import,
+    care_model,
+    care_questions,
+    care_reviewed,
+    identity,
+)
 from app import care_journal as care
 from app import care_reminders as reminders
 from app import care_types as t
@@ -106,6 +116,11 @@ def allowed_to_ask(db, request, body) -> identity.Result:
 
 @router.post("/draft")
 def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    if not body.as_entry and not body.note_id and (change := care_changes.recognise(body.text)):
+        # Spec 146: "no, it was 150". The rules alone read it, and nothing is changed here.
+        return execute(
+            db, request, lambda token, csrf: care_corrections.propose(db, token, csrf, body, change)
+        )
     if body.reader == "rules" or not settings.childcare_model_enabled:
         return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
     allowed = allowed_to_ask(db, request, body)
@@ -114,7 +129,12 @@ def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends
     # No transaction is open while the model reads. Access is checked again before anything is shown.
     try:
         zone = ZoneInfo(allowed.payload["timezone"])
-        reading = care_model.read(body.text, identity.now_utc(), zone, allowed.payload["stamp"])
+        reading = care_model.read(
+            body.text,
+            allowed.payload["said_at"] or identity.now_utc(),
+            zone,
+            allowed.payload["stamp"],
+        )
     except care_model.wire.Unavailable as error:
         reading = {"reader": care_model.rules_reader(error.reason)}
     return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body, reading))
@@ -152,6 +172,45 @@ def handover(body: t.HandoverRequest, request: Request, db: Annotated[Session, D
 @router.post("/doctor")
 def doctor(body: t.DoctorRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care_answers.doctor(db, token, csrf, body))
+
+
+def capture(db, request, operation):
+    """Spec 148 step B. Without its switch these routes are not there."""
+    if not settings.childcare_capture_enabled:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    return execute(db, request, operation)
+
+
+@router.post("/notes")
+def notes(body: t.JournalOnly, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return capture(db, request, lambda token, csrf: care_captures.listing(db, token, csrf, body))
+
+
+@router.post("/notes/close")
+def close_note(body: t.CloseNoteRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return capture(db, request, lambda token, csrf: care_captures.close(db, token, csrf, body))
+
+
+@router.post("/notes/keys")
+def make_key(body: t.NewKeyRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return capture(db, request, lambda token, csrf: care_captures.make_key(db, token, csrf, body))
+
+
+@router.post("/notes/keys/end")
+def end_key(body: t.EndKeyRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return capture(db, request, lambda token, csrf: care_captures.end_key(db, token, csrf, body))
+
+
+@router.post("/note")
+def note(body: t.NoteRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    """The only route that takes a phone's key. It never looks at the session cookie, so a page of another site
+    gains nothing by calling it, and a Shortcut sends no Origin. TLS and the host are checked as everywhere."""
+    if not settings.childcare_capture_enabled:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    outcome = run(
+        db, request, lambda: care_captures.add(db, request.headers.get("authorization"), body)
+    )
+    return JSONResponse(outcome.payload, status_code=outcome.status)
 
 
 @router.post("/confirm")

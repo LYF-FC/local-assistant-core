@@ -36,6 +36,8 @@ from app.db import SessionLocal
 from app.manage import require_owner_connection
 from app.models import (
     AuditEvent,
+    CareCapture,
+    CareCaptureKey,
     CareConfirmationReceipt,
     CareEntry,
     CareEntryRevision,
@@ -52,6 +54,8 @@ LIST = "butler-care-erasures 1 "  # the comment: this, then the ids
 ERASED, AGAIN = "admin.care_journal_erased", "admin.care_journal_erased_again"
 # Children before the rows they point to. The journal itself comes last.
 OWNED = (
+    CareCapture,
+    CareCaptureKey,
     CareReminderMark,
     CareMedicinePlan,
     CareFoodDecision,

@@ -82,7 +82,7 @@ def test_a_damaged_or_missing_record_never_reads_as_empty(tmp_path, content):
 def test_every_childcare_table_is_known():
     """A new table has to be added to the command, or the erase refuses."""
     ours = {name for name in Base.metadata.tables if name.startswith("care_")}
-    assert ours == erasure.TABLES and len(ours) == 8
+    assert ours == erasure.TABLES and len(ours) == 10
     others = {
         table.name
         for table in Base.metadata.tables.values()

@@ -8,11 +8,22 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
 
-from app import care_erasure, care_journal, care_medicines, care_reminders
+from app import (
+    care_captures,
+    care_erasure,
+    care_journal,
+    care_medicines,
+    care_model,
+    care_reminders,
+    identity,
+)
+from app.care_types import NoteRequest
 from app.config import settings
 from app.db import SessionLocal
 from app.manage import set_scope
 from app.models import (
+    CareCapture,
+    CareCaptureKey,
     CareConfirmationReceipt,
     CareEntry,
     CareEntryRevision,
@@ -24,7 +35,10 @@ from app.models import (
     User,
 )
 
-assert settings.env == "test" and settings.postgres_db in {"butler_test", "butler_test_restore"}
+assert settings.env == "test" and settings.postgres_db in {
+    "butler_test",
+    "butler_test_restore",
+}
 assert settings.postgres_user == "postgres"
 phase = sys.argv[1]
 assert phase in {"seed", "check", "export", "gone"}
@@ -35,9 +49,13 @@ def key(name: str):
 
 
 JOURNAL, PARENT, DOSE, PLAN = key("journal"), key("parent"), key("dose"), key("plan")
-FIRST, SECOND = datetime(2026, 1, 1, 8, tzinfo=UTC), datetime(2026, 1, 3, 12, tzinfo=UTC)
+FIRST, SECOND = (
+    datetime(2026, 1, 1, 8, tzinfo=UTC),
+    datetime(2026, 1, 3, 12, tzinfo=UTC),
+)
 GIVEN = datetime(2026, 1, 3, 8, 5, tzinfo=UTC)
 INSTRUCTION = {"source": "leaflet", "min_interval_min": 360}
+PHONE_KEY = "bcap_" + "A" * 43  # synthetic, like everything here
 CONTENTS = [
     {
         "kind": "medicine",
@@ -58,7 +76,9 @@ VALUES = {
     "slot": "2026-01-03 08:00",
 }
 
-if phase == "export":  # the complete file, as a parent would have downloaded it (spec 142)
+if (
+    phase == "export"
+):  # the complete file, as a parent would have downloaded it (spec 142)
     with SessionLocal() as db:
         document, _ = care_journal.export_document(db, db.get(CareJournal, JOURNAL))
     sys.stdout.buffer.write(care_journal.export_bytes(document))
@@ -68,7 +88,11 @@ with SessionLocal.begin() as db:
     if phase == "gone":
         assert db.get(CareJournal, JOURNAL) is None
         for model in care_erasure.OWNED:
-            found = select(func.count()).select_from(model).where(model.journal_id == JOURNAL)
+            found = (
+                select(func.count())
+                .select_from(model)
+                .where(model.journal_id == JOURNAL)
+            )
             assert db.scalar(found) == 0, model.__tablename__
     elif phase == "seed":
         parent = User(
@@ -82,11 +106,23 @@ with SessionLocal.begin() as db:
         db.add(parent)
         db.flush()
         set_scope(db, parent, "parents_child", True)
-        db.add(CareJournal(id=JOURNAL, subject_id=key("child"), timezone="UTC", created_at=FIRST))
+        db.add(
+            CareJournal(
+                id=JOURNAL, subject_id=key("child"), timezone="UTC", created_at=FIRST
+            )
+        )
         db.flush()
-        db.add(CareJournalMember(journal_id=JOURNAL, user_id=PARENT, active=True, granted_at=FIRST))
+        db.add(
+            CareJournalMember(
+                journal_id=JOURNAL, user_id=PARENT, active=True, granted_at=FIRST
+            )
+        )
         db.flush()
-        when = {"occurrence_precision": "exact", "occurred_at": GIVEN, "occurred_on": None}
+        when = {
+            "occurrence_precision": "exact",
+            "occurred_at": GIVEN,
+            "occurred_on": None,
+        }
         db.add(
             CareEntry(
                 journal_id=JOURNAL,
@@ -161,8 +197,46 @@ with SessionLocal.begin() as db:
                     marked_at=SECOND,
                 )
             )
+        # Spec 148 step B: a key made with this database, one that waits and one that was checked.
+        db.add(
+            CareCaptureKey(
+                journal_id=JOURNAL,
+                key_id=key("capture-key"),
+                parent_id=PARENT,
+                label="Synthetic phone",
+                secret_sha256=identity.digest(PHONE_KEY),
+                stamp=care_model.database_stamp(db),
+                created_at=FIRST,
+            )
+        )
+        db.flush()
+        for name, words, state in (
+            ("note", "synthetic-note", "open"),
+            ("checked", None, "saved"),
+        ):
+            db.add(
+                CareCapture(
+                    journal_id=JOURNAL,
+                    capture_id=key(name),
+                    key_id=key("capture-key"),
+                    said_at=GIVEN,
+                    text=words,
+                    state=state,
+                    closed_at=None if state == "open" else SECOND,
+                )
+            )
     else:
         assert settings.postgres_db == "butler_test_restore"
+        # The text that waited is there. The phone's key no longer works in the restored database.
+        assert [n["text"] for n in care_captures.export_rows(db, JOURNAL)] == [
+            "synthetic-note"
+        ]
+        phone = db.get(CareCaptureKey, (JOURNAL, key("capture-key")))
+        assert phone.ended_at is None and phone.stamp != care_model.database_stamp(db)
+        assert (
+            care_captures.add(db, f"Bearer {PHONE_KEY}", NoteRequest(text="x")).status
+            == 401
+        )
         plan = care_reminders.load_plans(db, JOURNAL)[str(PLAN)]
         assert [v.content for v in plan.versions] == CONTENTS
         assert [v.written_at for v in plan.versions] == [FIRST, SECOND]

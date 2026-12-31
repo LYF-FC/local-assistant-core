@@ -28,7 +28,10 @@ export type Proposal = { ref: string; source_text: string; type: EntryType | nul
 export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "restored" | "busy" | "slow" | "failed" | null; seconds: number | null };
 /** The key of a save without a tap (spec 145): the server makes it, and its end is part of it. */
 export const onceKey = /^once-\d{10}-[a-f0-9]{32}$/;
-export type Draft = { proposals: Proposal[]; reader: Reader | null; at_once_key: string | null };
+/** Spec 146: how an entry would look after a spoken correction. `values` are complete; null means that they stay. */
+export type ChangeOption = { entry: Entry; values: Values | null; occurrence: { precision: "exact"; at: string } | null; warning: string | null; again: Entry | null };
+export type Change = { action: "correct" | "remove" | "copy"; duplicate: boolean; text: string; understood: boolean; options: ChangeOption[] };
+export type Draft = { proposals: Proposal[]; reader: Reader | null; at_once_key: string | null; change: Change | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -248,10 +251,20 @@ export async function loadVaccines(journal: string, csrf: string, signal?: Abort
   if (status !== 200) throw new CareError(status, json);
   return parseVaccines(json, journal);
 }
-export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model"): Promise<Draft> {
-  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
+export function parseChange(v: unknown, journal: string): Change | null {
+  if (v === null || v === undefined) return null;
+  if (!object(v) || !["correct", "remove", "copy"].includes(v.action as string) || typeof v.duplicate !== "boolean" || typeof v.understood !== "boolean" || !text(v.text, 300) || !Array.isArray(v.options) || v.options.length > 5) invalid();
+  return { action: v.action as Change["action"], duplicate: v.duplicate, understood: v.understood, text: v.text, options: v.options.map((o): ChangeOption => {
+    if (!object(o) || !(o.warning === null || text(o.warning, 300)) || !(o.occurrence === null || (object(o.occurrence) && o.occurrence.precision === "exact" && when(o.occurrence.at)))) invalid();
+    const entry = parseEntry(o.entry);
+    if (entry.journal_id !== journal) invalid();
+    return { entry, values: o.values === null ? null : values(o.values), occurrence: o.occurrence === null ? null : { precision: "exact", at: (o.occurrence as { at: string }).at }, warning: o.warning, again: o.again === null ? null : parseEntry(o.again) };
+  }) };
+}
+export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model", asEntry = false, note: string | null = null): Promise<Draft> {
+  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader, ...(asEntry ? { as_entry: true } : {}), ...(note ? { note_id: note } : {}) }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
-  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, at_once_key: object(json) && typeof json.at_once_key === "string" && onceKey.test(json.at_once_key) ? json.at_once_key : null };
+  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, at_once_key: object(json) && typeof json.at_once_key === "string" && onceKey.test(json.at_once_key) ? json.at_once_key : null, change: object(json) ? parseChange(json.change, journal) : null };
 }
 /** Whether a save with this key was done, after its answer was lost. A number: not yet, ask again after so many seconds; 0: it was not saved, and no longer can be. */
 export async function findSaved(journal: string, key: string, csrf: string, signal?: AbortSignal): Promise<Saved | number> {

@@ -171,3 +171,70 @@ test("a parent asks a question, reads the handover and prepares the doctor's pag
   await expect(printed).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Local records" })).toBeHidden();
 });
+
+test("a parent corrects by saying it, sees before and after, and removes an entry (spec 146)", async ({ page }) => {
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  const correction = page.getByRole("region", { name: "Correction", exact: true });
+  await write(page, "bottle 61 ml");
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  await expect(reviewing(page)).toContainText("61 ml");
+  if (await different.isVisible().catch(() => false)) await different.click();
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  await expect(journal(page)).toContainText(/Saved 1 entr/);
+
+  await write(page, "no, it was 67");
+  await expect(correction).toContainText("Before:");
+  await expect(correction).toContainText("61 ml");
+  await expect(correction).toContainText("67 ml");
+  await correction.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(journal(page)).toContainText("Changed. Earlier values stay in the history.");
+  await expect(correction).toHaveCount(0);
+
+  await write(page, "delete the last bottle");
+  await expect(correction).toContainText("67 ml");
+  await correction.getByRole("button", { name: "It is a new entry", exact: true }).click();
+  await expect(correction).toHaveCount(0);
+  await expect(reviewing(page)).toBeVisible();
+  await write(page, "delete the last bottle");
+  await correction.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(journal(page)).toContainText("Removed. It stays in the history.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a phone adds a note with its key, a parent checks it, and the key is ended (spec 148 step B)", async ({ page, playwright, baseURL }) => {
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  await journal(page).getByText("Speak without opening Butler", { exact: true }).click();
+  await journal(page).getByLabel("Name of the phone", { exact: true }).fill("Synthetic phone");
+  await journal(page).getByRole("button", { name: "Make a key", exact: true }).click();
+  const key = (await journal(page).locator("code").textContent())!.trim();
+  await journal(page).getByRole("button", { name: "I have copied it", exact: true }).click();
+  await expect(journal(page)).not.toContainText(key);
+
+  // What the Shortcut sends: no session, no Origin, only the key.
+  const phone = await playwright.request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  const note = (text: string) => phone.post("/api/v1/care/note", { headers: { Authorization: `Bearer ${key}` }, data: { text } });
+  expect((await note("wet diaper")).status()).toBe(201);
+  expect((await phone.post("/api/v1/care/journals", { headers: { Authorization: `Bearer ${key}` }, data: {} })).status()).toBeGreaterThanOrEqual(400);
+
+  await page.reload();
+  await go(page, "Childcare journal");
+  const waiting = page.getByRole("region", { name: "To check", exact: true });
+  await expect(waiting).toContainText("wet diaper");
+  await expect(waiting).toContainText("Synthetic phone");
+  await waiting.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(reviewing(page)).toContainText("Diaper", { timeout: 40000 });
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.isVisible().catch(() => false)) await different.click();
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  await expect(journal(page)).toContainText(/Saved 1 entr/);
+  await expect(waiting).toHaveCount(0);
+
+  await journal(page).getByText("Speak without opening Butler", { exact: true }).click();
+  await journal(page).getByRole("button", { name: "End the key of Synthetic phone", exact: true }).click();
+  await expect(journal(page)).toContainText("Synthetic phone can no longer send notes.");
+  expect((await note("dry diaper")).status()).toBe(401);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await phone.dispose();
+});

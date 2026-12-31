@@ -33,7 +33,7 @@ from app.models import AuditEvent, FilingExecution
 pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
-HEAD = "0064_care_medicine_plans"  # the current migration head; the filing change is 0055
+HEAD = "0065_care_capture"  # the current migration head; the filing change is 0055
 PREVIOUS = "0054_filing_alpha_consent"
 ALPHA = "family_alpha"
 SEAL = "Filing requires a current approved plan"

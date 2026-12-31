@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import type { Session } from "./api";
 import { CareError, confirmEntries, findSaved, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, readerNote, shiftDay, submissionKey, voidEntry } from "./care-api";
 import CareImport from "./CareImport";
-import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Reader, Revision, Timeline, Values } from "./care-api";
+import type { Change, ChangeOption, ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Reader, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
 import CareFoods from "./CareFoods";
@@ -15,6 +15,10 @@ import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toIte
 import type { Item } from "./care-review";
 import { askJournal, isQuestion } from "./care-questions";
 import type { Answer } from "./care-questions";
+import CareChange from "./CareChange";
+import CareNotes from "./CareNotes";
+import { closeNote } from "./care-notes";
+import type { Note } from "./care-notes";
 import { atOnceOn, forgetOpen, openSave, rememberOpen, setAtOnce, split } from "./care-at-once";
 import type { Attempt, SavedAtOnce } from "./care-at-once";
 import { clearSpoken, fit, MOST_SPOKEN, onSpoken, spokenText } from "./spoken";
@@ -75,6 +79,9 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const reading = useRef<AbortController | null>(null);
   const entryOnly = useRef(false);
   const me = session.user.id;
+  const [change, setChange] = useState<Change | null>(null);
+  const [note, setNote] = useState<Note | null>(null); // the note from the list that is in the box
+  const [notesRead, setNotesRead] = useState(0);
   const [checking, setChecking] = useState(false);
   const boxed = useRef("");
   const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -129,15 +136,16 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller; entryOnly.current = asEntry;
-    setBusy(true); setWaiting(mode === "model"); setError(""); setMessage(""); setAnswer(null); setSaved(null);
+    setBusy(true); setWaiting(mode === "model"); setError(""); setMessage(""); setAnswer(null); setSaved(null); setChange(null);
     try {
-      if (!asEntry && isQuestion(text)) {
+      if (!asEntry && !note && isQuestion(text)) {
         const question = text.trim(), found = await askJournal(journalId, question, csrf, controller.signal, mode);
         if (live.current && !controller.signal.aborted) setAnswer({ ...found, question });
         return;
       }
-      const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode);
+      const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode, asEntry, note?.id ?? null);
       if (!live.current || controller.signal.aborted) return;
+      if (draft.change) { setChange(draft.change); setItems([]); setReader(null); return; }
       const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals, draft.at_once_key) : { attempt: null, rest: draft.proposals };
       setItems(rest.map(toItem)); setReader(draft.reader); attempt.current = null;
       if (now) await sendAtOnce(now, rest.length === 0);
@@ -193,6 +201,28 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }, [lost, csrf, me, fail]);
   // When the journal is opened, and again once the save can no longer arrive.
   useEffect(() => { void lookUp(); return () => clearTimeout(again.current); }, [round]);
+  /** Spec 146: the existing correction or void, only for the entry as it was shown. */
+  async function applyChange(option: ChangeOption) {
+    if (busy || !change) return;
+    setBusy(true); setError("");
+    const { entry } = option;
+    try {
+      const result = change.action === "remove"
+        ? await voidEntry(entry.journal_id, entry.id, entry.revision, change.duplicate ? "Duplicate" : "Removed by voice or text", csrf)
+        : await correctEntry(entry.journal_id, entry.id, { expected_revision: entry.revision, ...(option.values ? { values: option.values } : {}), ...(option.occurrence ? { occurrence: option.occurrence } : {}) }, csrf);
+      if (!live.current) return;
+      setChange(null);
+      if (result.kind === "conflict") { setSelected(result.current); setMessage("This entry changed in the meantime, so nothing was changed. The current version is shown."); }
+      else { setText(""); setMessage(result.kind === "voided" ? "Removed. It stays in the history." : "Changed. Earlier values stay in the history."); }
+      await refresh();
+    } catch (err) { fail(err); await refresh(); } finally { if (live.current) setBusy(false); }
+  }
+  /** Spec 148 step B: a note is read as of the moment it was said, and always goes through the review. */
+  function checkNote(chosen: Note) {
+    if (text.trim() && text !== note?.text) { setMessage("Finish or clear what is in the box first."); return; }
+    fromAddress.current = true;
+    setItems([]); setNote(chosen); setText(chosen.text); setSpoken(true);
+  }
   async function undo(entry: Entry) {
     if (busy) return;
     setBusy(true); setError("");
@@ -214,7 +244,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }), []);
   useEffect(() => { clearSpoken(); }, []);
   useEffect(() => { boxed.current = text; }, [text]);
-  useEffect(() => { if (!text.trim()) { fromAddress.current = false; setTooLong(false); } }, [text]);
+  useEffect(() => { if (!text.trim()) { fromAddress.current = false; setTooLong(false); setNote(null); } }, [text]);
   useEffect(() => { if (spoken && journalId && !busy && text.trim()) { setSpoken(false); void review("model"); } }); // Runs review with the current text.
   const addToReview = (proposal: Proposal) => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)]);
   function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
@@ -236,7 +266,12 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       if (result.kind === "saved") {
         const saved = new Set(sending.map(i => i.proposal.ref));
         setItems(list => list.filter(i => !saved.has(i.proposal.ref)));
-        if (items.every(i => saved.has(i.proposal.ref) || i.left)) setText("");
+        if (items.every(i => saved.has(i.proposal.ref) || i.left)) {
+          setText("");
+          // The entries are saved whatever happens here. If this fails, the note stays in the list and can be removed there.
+          if (note) await closeNote(journalId, note.id, "saved", csrf).catch(() => undefined);
+          setNotesRead(n => n + 1);
+        }
         attempt.current = null;
         setMessage(`Saved ${result.entries.length} ${result.entries.length === 1 ? "entry" : "entries"}.`);
         await refresh();
@@ -315,6 +350,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} disabled={busy} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
     <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}
       {others.length > 0 && <><h4>Last of each kind</h4><ul className="memory-list">{others.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</section>
+    {journalId && <CareNotes key={`w-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} version={notesRead} busy={busy} onRead={checkNote} onError={fail} />}
     {journalId && <CareReminders key={`r-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} onChanged={() => void refresh()} />}
     <form className="care-capture" aria-label="Add to the journal" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!busy) void review("model"); }}>
       <label>What happened, or what do you want to know?<textarea aria-label="What happened?" value={text} readOnly={waiting} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper. Or: when was the last nap?" /></label>
@@ -328,6 +364,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
     {unsure && <div role="alert"><p>The connection was lost. Butler does not know yet whether {unsure.items.length === 1 ? "this entry was" : "these entries were"} saved.</p><button type="button" disabled={busy} onClick={() => void tryAgain()}>Check and finish</button></div>}
     {saved && <section aria-label="Saved at once" className="care-answer"><h3>Saved</h3><ul className="memory-list">{saved.entries.map(e => <li key={e.id}>{saved.undone.includes(e.id) ? <p>Undone: {title(e.type)}</p> : <><p role="status"><strong>{title(e.type)}</strong> · {occurrenceLabel(e.occurrence, timezone)}{describeValues(e.values) && ` · ${describeValues(e.values)}`}</p>
       <button type="button" disabled={busy} onClick={() => void undo(e)}>Undo</button> <button type="button" onClick={() => void open(e)}>Change</button></>}</li>)}</ul><button type="button" onClick={() => setSaved(null)}>Close</button></section>}
+    {change && <CareChange change={change} timezone={timezone} busy={busy} onApply={option => void applyChange(option)} onOpen={entry => { setChange(null); void open(entry); }} onEntry={() => void review("model", true)} onCancel={() => setChange(null)} />}
     {answer && <section aria-label="Answer" className="care-answer"><h3>{answer.question}</h3><p role="status">{answer.text}</p>
       {answer.entries.length > 0 && <ul className="memory-list">{answer.entries.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>}
       {answer.used > answer.entries.length && answer.entries.length > 0 && <p className="hint">The last {answer.entries.length} of {answer.used} entries are shown.</p>}

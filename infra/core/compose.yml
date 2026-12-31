@@ -76,6 +76,8 @@ services:
       BUTLER_AUTH_ORIGIN: ${BUTLER_AUTH_ORIGIN:-https://localhost:8443}
       # Spec 122: household provider sign-in. Off unless the installation's private environment turns it on; the
       # client secret is read from that environment and is never written in this file.
+      # Spec 148 step B: phones may add a text to check with their own key.
+      BUTLER_CHILDCARE_CAPTURE_ENABLED: ${BUTLER_CHILDCARE_CAPTURE_ENABLED:-false}
       BUTLER_OIDC_ENABLED: ${BUTLER_OIDC_ENABLED:-false}
       BUTLER_OIDC_ISSUER: ${BUTLER_OIDC_ISSUER:-}
       BUTLER_OIDC_CLIENT_ID: ${BUTLER_OIDC_CLIENT_ID:-}

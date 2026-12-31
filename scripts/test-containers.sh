@@ -258,7 +258,7 @@ PYLANES
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
   # Spec 143: the same journal read by a local model, through the real relay and networks, with an invented Ollama.
   python3 -B scripts/synthetic-ollama.py 11434 & SYNTHETIC_OLLAMA=$!
-  model_compose() { BUTLER_CHILDCARE_MODEL_ENABLED=true docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model "$@"; }
+  model_compose() { BUTLER_CHILDCARE_MODEL_ENABLED=true BUTLER_CHILDCARE_CAPTURE_ENABLED=true docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model "$@"; }
   model_compose up -d --wait --wait-timeout 180 api childcare_model_relay
   # The API itself has no way to the host: only the relay does.
   if model_compose exec -T api python -c "import socket; socket.create_connection(('host.docker.internal', 11434), 3)" 2>/dev/null; then
