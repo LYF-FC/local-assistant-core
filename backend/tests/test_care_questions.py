@@ -159,7 +159,7 @@ def test_a_question_is_told_from_an_entry(text, found):
 
 
 def test_a_model_cannot_ask_for_what_the_parent_did_not_name():
-    asked = "Has he eaten kiwi or mango?"
+    asked = "Has he eaten kiwi?"
     assert (
         questions.checked({"want": "ever", "type": "feeding", "name": "kiwi"}, asked)["name"]
         == "kiwi"
@@ -193,6 +193,21 @@ def test_what_the_parent_said_stands_over_the_model(asked, model, kept):
 @pytest.mark.parametrize(
     ("asked", "model"),
     [
+        # How much, how many, first and last are not exchanged.
+        ("roughly how much milk today", {"want": "count", "type": "feeding", "period": "today"}),
+        ("roughly how many bottles today", {"want": "total", "type": "feeding", "period": "today"}),
+        ("roughly how many bottles today", {"want": "last", "type": "feeding", "period": "today"}),
+        ("combien de lait environ aujourd'hui", {"want": "count", "type": "feeding"}),
+        ("has he really had any kiwi", {"want": "last", "type": "feeding", "name": "kiwi"}),
+        ("how much milk was the last bottle", {"want": "last", "type": "feeding"}),
+        # Two things in one question are not reduced to one.
+        ("roughly how many bottles and diapers today", {"want": "count", "type": "diaper", "period": "today"}),
+        ("roughly how many bottles, naps, diapers today", {"want": "count", "type": "sleep", "period": "today"}),
+        ("has he eaten kiwi or mango", {"want": "ever", "type": "feeding", "name": "kiwi"}),
+        ("a-t-il deja mange du kiwi ou de la mangue", {"want": "ever", "type": "feeding", "name": "kiwi"}),
+        ("ha comido kiwi o mango", {"want": "ever", "type": "feeding", "name": "kiwi"}),
+        ("roughly how many wet and dirty diapers today", {"want": "count", "type": "diaper", "kind": "wet"}),
+        ("roughly how many wet diapers plus naps", {"want": "count", "type": "diaper"}),
         ("roughly how much milk since Monday", {"want": "total", "type": "feeding", "period": "7_days"}),
         ("how much milk went down this morning", {"want": "total", "type": "feeding", "period": "today"}),
         ("how many diapers in the last 3 days", {"want": "count", "type": "diaper", "period": "7_days"}),
@@ -206,6 +221,19 @@ def test_what_the_parent_said_stands_over_the_model(asked, model, kept):
 )  # fmt: skip
 def test_a_model_that_answers_another_question_is_not_used(asked, model):
     assert questions.checked(model, asked) == {}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "How many wet and dirty diapers today?",
+        "¿Cuántos pañales mojados y sucios hoy?",
+        "When was the last bottle or nap?",
+        "Combien de biberons et de couches aujourd'hui ?",
+    ],
+)
+def test_the_rules_do_not_reduce_two_things_to_one_either(text):
+    assert questions.by_rules(text) == {}
 
 
 def test_what_was_not_looked_at_is_never_told_as_first_or_never():

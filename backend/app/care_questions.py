@@ -55,6 +55,31 @@ SAID = {
 EXAMPLES = "“When was the last Doliprane?”, “How much milk today?” or “How did he sleep this week?”"
 
 
+# "Bottles and diapers", "pear or kiwi": two questions in one. "Il y a" is not one of them.
+JOINED = re.compile(
+    r"(?<!\w)(?:and|or|et|ou|plus|versus|vs|nor|ni|as well as|compared|than)(?!\w)|[&/+]"
+    r"|(?<![\w'])[ouy](?![\w'])(?! (?:a|avait)\b)|\w\s*,\s*\w[^,]*,"
+)
+AMOUNTS = ("last", "first", "total", "count")
+
+
+def joined(text: str) -> bool:
+    """More than one thing is asked. Butler answers one at a time and never leaves one out silently."""
+    return JOINED.search(rules.fold(text).replace("’", "'")) is not None
+
+
+def said_wants(folded: str) -> list[str]:
+    """The kinds of answer the words ask for. "Combien de lait" is an amount, not also a number of times."""
+    found, rest = [], folded
+    for want, pattern in WANT:
+        if want in AMOUNTS and re.search(pattern, rest):
+            found.append(want)
+            rest = re.sub(pattern, " ", rest)
+    if not found and re.search(dict(WANT)["ever"], folded):
+        found.append("ever")
+    return found
+
+
 def is_question(text: str) -> bool:
     folded = rules.fold(text).replace("’", "'").strip()
     return folded.endswith("?") or folded.startswith("¿") or STARTS.search(folded) is not None
@@ -68,6 +93,8 @@ def by_rules(text: str) -> dict:
     """The request, only when every word was understood. ``{}`` otherwise: then a model may read it."""
     folded = rules.fold(text).replace("’", "'").replace("¿", " ")
     folded = re.sub(r"\s+", " ", folded.replace("?", " ").replace(",", " ")).strip()
+    if joined(text):
+        return {}
     if asks_advice(text):
         # "Can I give another Doliprane?" gets the last one. The answer says that Butler does not advise.
         folded = "last " + ADVICE.sub(" ", folded)
@@ -205,7 +232,7 @@ def checked(request: dict, text: str) -> dict:
     singular = re.sub(r"\b([a-z]{3,})s\b", r"\1", folded)
     found = {k: v for k, v in request.items() if k in ("want", "type", "period")}
     types = {*rules.classify(folded), *rules.classify(singular)}
-    if types and found["type"] not in types:
+    if joined(text) or len(types) > 1 or (types and found["type"] not in types):
         return {}
     spans = [name for name, pattern in SPANS if re.search(pattern, folded)]
     rest = folded
@@ -215,8 +242,14 @@ def checked(request: dict, text: str) -> dict:
         return {}
     if spans:
         found["period"] = spans[0]
-    for want, pattern in WANT[:2]:
-        if re.search(pattern, folded) and found["want"] != want:
+    wants = said_wants(folded)
+    if len(wants) > 1:
+        return {}
+    if wants:
+        allowed = {wants[0]}
+        if wants[0] == "ever":  # "Did he sleep well?" starts like "did he ever"
+            allowed |= {"list"} | ({"usual", "total"} if found["type"] == "sleep" else set())
+        if found["want"] not in allowed:
             return {}
     kind = said_kind(folded, found["type"])
     if kind and found["type"] != "medicine":

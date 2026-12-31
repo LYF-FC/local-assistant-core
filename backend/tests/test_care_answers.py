@@ -3,7 +3,7 @@
 # ruff: noqa: F811  (the ``world`` and ``clock`` fixtures are imported from test_care_journal)
 import pytest
 from sqlalchemy import select
-from test_care_journal import clock, confirm, void_body, world  # noqa: F401
+from test_care_journal import clock, confirm, decision, void_body, world  # noqa: F401
 
 from app import care_answers, care_model
 from app import care_model_wire as wire
@@ -101,14 +101,33 @@ def test_older_entries_that_were_not_read_are_said(world, monkeypatch):
     monkeypatch.setattr(care_answers, "MOST", 2)
     text = ask(a, world, "When was the first pear?").json()["text"]
     assert text.startswith("First pear since 2026-12-20: ") and "2026-12-01" not in text
-    assert text.endswith("so there may be more before.")
+    assert text.endswith("back to 2026-12-20. There may be more.")
     text = ask(a, world, "Has he had kiwi?").json()["text"]
-    assert "since 2026-12-20" in text and text.endswith("so there may be more before.")
+    assert "since 2026-12-20" in text and text.endswith("back to 2026-12-20. There may be more.")
     assert confirm(a, world, [DOSE]).status_code == 201
     # Only entries of the kind that is asked for count towards the limit.
-    assert "not looked at" not in ask(a, world, "When was the last Doliprane?").json()["text"]
+    assert "partial" not in ask(a, world, "When was the last Doliprane?").json()["text"]
     # A day that was read completely needs no warning.
     assert ask(a, world, "How much milk today?").json()["text"].startswith("180 ml today")
+
+
+def test_an_entry_of_the_same_moment_that_was_left_out_makes_the_answer_partial(world, monkeypatch):
+    a = world.actor("parent-a")
+    at = {"precision": "exact", "at": "2026-12-22T09:00:00Z"}
+    three = [
+        {"type": "feeding", "occurrence": at, "values": {"kind": "bottle", "amount_ml": ml}}
+        for ml in (50, 60, 70)
+    ]
+    for one in three:
+        response = confirm(a, world, [one])
+        if response.status_code == 409:  # told apart from the one before, so that all three stay
+            candidate = response.json()["items"][0]["candidate"]
+            told_apart = {**one, "duplicate_decision": decision(candidate, "different")}
+            response = confirm(a, world, [told_apart])
+        assert response.status_code == 201, response.text
+    monkeypatch.setattr(care_answers, "MOST", 2)
+    text = ask(a, world, "How much milk today?").json()["text"]
+    assert "This answer is partial" in text and "back to 2026-12-22" in text
 
 
 def test_the_handover_and_the_doctors_page(world):
