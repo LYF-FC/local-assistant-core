@@ -259,6 +259,7 @@ def find_candidate(
     *,
     any_actor: bool = False,
     reviewed_source: str | None = None,
+    exclude: uuid.UUID | None = None,
 ):
     """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
@@ -270,6 +271,8 @@ def find_candidate(
     import does not ask about the ones it saved before (``reviewed_source``). Another note is always checked.
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
+    if exclude is not None:  # an entry that is being corrected is not its own duplicate
+        base = base.where(CareEntry.entry_id != exclude)
     if reviewed_source is not None:
         base = base.where(~from_reviewed_source(CareEntry.entry_id, reviewed_source))
     others = [] if any_actor else [CareEntry.actor_id != user_id]
