@@ -52,7 +52,7 @@ Repeat with a fresh preview until `items` is empty. For unfinished actions use `
 
 ## Refusals
 
-Exit 2 with a fixed message: wrong configured environment or database, name or OID differs, the named live database exists, another database on the server, another client connected, cluster not identified. Exit 1: invalid input, stale or changed plan (also a review from another cluster or environment), a replayed apply. A refusal changes nothing. Fix the cause; never rename a database or edit a setting to pass.
+Exit 2 with a fixed message: wrong configured environment or database, name or OID differs, the named live database exists, another database on the server, another client connected, the cluster query returns an empty identifier. A SQL error while reading the identifier exits with code 1 before any writes. Other causes of exit 1 include invalid input, stale or changed plan (also a review from another cluster or environment), a replayed apply. A refusal changes nothing. Fix the cause; never rename a database or edit a setting to pass.
 
 ## After success
 
