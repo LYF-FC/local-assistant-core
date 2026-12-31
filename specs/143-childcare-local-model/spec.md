@@ -6,7 +6,7 @@ Requested by the owner on 31 December 2026: include a local model in how childca
 
 ## Why
 
-Capture reads text with keyword rules. They are fast and predictable, and they miss ordinary ways of speaking. On 45 invented sentences in three languages they read 20 fully, asked about 24 and would have saved 1 with a wrong time (`scripts/childcare-model-check.py`). "Lunch: carrots and chicken" was offered as ready to save without its foods.
+Capture reads text with keyword rules. They are fast and predictable, and they miss ordinary ways of speaking. On 45 invented sentences in three languages they handled 27 as they should, asked about 16 more and got 2 wrong (`scripts/childcare-model-check.py`). "Lunch: carrots and chicken" was offered as ready to save without its foods.
 
 ## What a parent sees
 
@@ -25,6 +25,7 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 
 - **R8** The model's quote must be the parent's own words. An event without one is dropped.
 - **R9** The rules read each quote again. What they read stands: a different number from the model becomes a question and never a value.
+- **R9b** A kind without any detail in the parent's words (a mood, a symptom, a temperature) is asked, not saved.
 - **R10** A food, a name or a product counts only if it is written in the quote. An amount that only the model read is asked. In a medicine or a temperature that is always so.
 - **R11** What may not have happened (refused, planned, a question, doubtful) is never ready to save, whether the model or the rules noticed.
 - **R12** The model's time only answers a question the rules have, or raises one. "At 10" said at 14:30 is 10:00 when both agree. At 23:00 it is asked.
@@ -47,7 +48,7 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 
 ## Limits
 
-- No real model has read these sentences yet. Speed and accuracy of any model are unknown until `scripts/childcare-model-check.py` has run on the Mac mini.
+- **First measurement, 31 December 2026, on the Mac mini, before R9b:** qwen3.5:4b (0.8 s typical, 2.7 s longest) and gpt-oss:20b (4.3 s, 24.5 s) did no better than the rules on the 45 sentences, with 4 wrong in 90 each. The 35B model is not measured. No model is recommended yet, and none should be switched on until one is clearly better than the rules with fewer wrong entries.
 - The model and the rules can both misread the same words. The parent's check stays the last one.
 - The model must be able to answer in JSON. One that always reasons first will usually be too slow; the settings say so.
 - Trying a second large model can push the first out of memory.
