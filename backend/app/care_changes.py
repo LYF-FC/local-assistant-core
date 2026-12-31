@@ -159,6 +159,20 @@ def recognise(text: str) -> Change | None:
     return None
 
 
+OPENING = re.compile(rf"(?:{_NO}[ ,.:!]*)+")
+
+
+def without_opening(proposals: list[dict]) -> list[dict]:
+    """The entries of a text the parent calls a new entry, without cards that hold only its opening "no" or "sorry".
+
+    Only at the start and never the last card left: a "no" further on, or alone, is still shown.
+    """
+    start = 0
+    while start < len(proposals) - 1 and OPENING.fullmatch(plain(proposals[start]["source_text"])):
+        start += 1
+    return proposals[start:]
+
+
 def old_and_new(new: str) -> tuple[str, str]:
     parts = re.split(_NOT, new, maxsplit=1)
     return (parts[0].strip(" ,"), parts[1].strip(" ,")) if len(parts) == 2 else (new, "")

@@ -417,3 +417,21 @@ def test_every_word_that_tells_entries_apart_counts(text, ids):
     assert change is not None, text
     found = changes.find(change, APART, NOW, PARIS)
     assert not found.unclear and [i.entry_id for i in found.items] == ids
+
+
+@pytest.mark.parametrize(
+    ("cards", "kept"),
+    [
+        (["no", "bottle 150 ml"], ["bottle 150 ml"]),
+        (["Non", "biberon 150 ml", "couche mouillée"], ["biberon 150 ml", "couche mouillée"]),
+        (["Sorry.", "no", "wet diaper"], ["wet diaper"]),
+        # Only the opening: a "no" further on, alone or with other words stays.
+        (["lunch: peas", "no", "carrots"], ["lunch: peas", "no", "carrots"]),
+        (["no milk", "wet diaper"], ["no milk", "wet diaper"]),
+        (["no"], ["no"]),
+        (["no", "sorry"], ["sorry"]),
+    ],
+)
+def test_the_opening_word_of_a_new_entry_gets_no_card(cards, kept):
+    found = changes.without_opening([{"source_text": c} for c in cards])
+    assert [f["source_text"] for f in found] == kept

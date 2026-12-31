@@ -11,7 +11,7 @@
 - **R1** "No, it was 150", "the last nap ended at 3", "delete the diaper at 10", "it was the other parent's Doliprane, not a new one" work in the same box.
 - **R2** Butler shows the entry it means, before and after, with **Change** and **Cancel**. A correction is never saved at once, even with spec 145.
 - **R3** "Same lunch as yesterday" and "same bottle again" propose a new entry with those values and the time of now. It goes through the usual review.
-- **R3b** One tap says "It is a new entry" when Butler took an entry for a correction.
+- **R3b** One tap says "It is a new entry" when Butler took an entry for a correction. The opening "no" or "sorry" then gets no card of its own, everything else does, and nothing is saved at once.
 - **R4** If two entries fit, both are shown and the parent picks. If none fits, Butler says so and changes nothing.
 
 ## How it works

@@ -141,6 +141,22 @@ def test_a_value_that_was_not_understood_shows_the_entry_and_says_so(world):
     assert "change" not in body and body["proposals"]
 
 
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("no, 150 ml bottle at 15:40", ["150 ml bottle at 15:40"]),
+        ("sorry, wet diaper at 15:40, bottle 150 ml", ["wet diaper at 15:40", "bottle 150 ml"]),
+        ("no", ["no"]),
+    ],
+)
+def test_a_text_kept_as_an_entry_has_no_card_for_its_opening_word(world, text, kept):
+    a = world.actor("parent-a")
+    proposals = say(a, world, text, as_entry=True)["proposals"]
+    assert [p["source_text"] for p in proposals] == kept
+    # It read like a correction, so the parent sees it before anything is saved.
+    assert not any(p["at_once"] for p in proposals)
+
+
 def test_a_correction_never_reaches_the_model(world, monkeypatch):
     monkeypatch.setattr(settings, "childcare_model_enabled", True)
     monkeypatch.setattr(care_model, "ask", lambda *_: pytest.fail("the model was asked"))
