@@ -6,7 +6,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from test_care_journal import clock, confirm, count, world  # noqa: F401
+from test_care_journal import Actor, clock, confirm, count, world  # noqa: F401
 
 from app import care_captures
 from app import care_provisioning as ops
@@ -73,7 +73,7 @@ def test_the_note_is_read_as_of_the_moment_it_was_said(world, phone):
     phone(make(a, world)["key"], "wet diaper")
     (note,) = listed(a, world)["notes"]
     world.clock.advance(hours=1)
-    a = world.actor("parent-a")
+    a = Actor("parent-a")  # the first session has ended meanwhile
     body = {
         "journal_id": world.ids["main"],
         "text": note["text"],
@@ -211,7 +211,7 @@ def test_a_note_nobody_checked_loses_its_words_after_a_week_and_is_counted(world
     assert phone(key, "new").status_code == 201
     with world.store() as db:
         assert "synthetic-old-note" not in [c.text for c in db.scalars(select(CareCapture))]
-    found = listed(world.actor("parent-a"), world)
+    found = listed(Actor("parent-a"), world)
     assert [n["text"] for n in found["notes"]] == ["new"] and found["removed_unchecked"] == 1
 
 

@@ -222,6 +222,7 @@ def test_the_export_audit_row_holds_counts_and_a_digest_never_content(world):
         "food_decision_count": 0,
         "plan_version_count": 0,
         "reminder_mark_count": 0,
+        "note_to_check_count": 0,
         "export_sha256": hashlib.sha256(response.content).hexdigest(),
     }
     assert any(r.event_type == "care.access_denied" for r in rows)
