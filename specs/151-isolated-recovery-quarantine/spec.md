@@ -1,6 +1,6 @@
-# Spec 144: restored-session and no-op execution quarantine on an isolated production-class restore
+# Spec 151: restored-session and no-op execution quarantine on an isolated production-class restore
 
-**Status:** branch engineering, synthetic evidence only. The number 144 is provisional (143 belongs to another slice). Awaiting review and the owner's decision. Nothing was run on the family installation, with real data or against a real backup.
+**Status:** branch engineering, synthetic evidence only. The number 151 is provisional; it replaces 144, which draft #205 had already claimed (it claims 144 to 150). Awaiting review and the owner's decision. Nothing was run on the family installation, with real data or against a real backup.
 **Source:** the slice brief (task t_75c46565), released by standing delegation. It is not an owner approval of a design.
 **Closes the gap named in:** [CHILDCARE_ERASE.md](../../docs/CHILDCARE_ERASE.md), "After restoring a backup", steps 5 and 6: for a production-class installation the two quarantine commands have no approved form.
 
@@ -50,6 +50,6 @@ The Synology preflight and spec 143. Restoring anything. Reminders and routines 
 - **O1** Is a restore into a separate database on the same server acceptable if the live database is stopped? This slice says no (R5.2). Allowing it needs a different proof of what is live.
 - **O2** Should the live database name be taken from a recorded setting instead of being typed? None exists; typing it is only a guard against a slip.
 - **O3** Should the audit receipt record that the target was an isolated production-class restore (a new field in metadata)? Not added: it would change what the old receipt contains.
-- **O4** Spec number: 144 is provisional.
+- **O4** Spec number: 151 is provisional (renumbered from 144 to avoid draft #205).
 - **O5** Reminder and routine services and other consumers have their own recovery steps; this slice does not cover them.
 - **O6** The documentation of the sequence (CHILDCARE_ERASE.md step 5 still says no approved command exists) is not changed here; it changes only after the owner decides.

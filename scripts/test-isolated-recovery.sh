@@ -77,7 +77,7 @@ for _ in $(seq 1 30); do
   [[ "$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname='$BUTLER_POSTGRES_DB' AND query LIKE '%pg_sleep(60)%' AND pid<>pg_backend_pid()")" -ge 1 ]] && break
   sleep 1
 done
-expect_refused 2 'another client is connected' isolated sessions
+expect_refused 2 'Another client is connected to the restored database; stop every consumer' isolated sessions
 sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$BUTLER_POSTGRES_DB' AND query LIKE '%pg_sleep(60)%' AND pid<>pg_backend_pid()" >/dev/null
 wait "$SLEEPER" 2>/dev/null || true
 [[ "$(state)" == "$BEFORE" ]]

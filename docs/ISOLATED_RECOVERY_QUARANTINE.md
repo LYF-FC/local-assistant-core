@@ -1,4 +1,4 @@
-# Quarantine on an isolated production-class restore (spec 144)
+# Quarantine on an isolated production-class restore (spec 151)
 
 **Not yet approved by the owner; branch engineering only.** Until the owner decides, the family installation has no approved form of these steps (see [CHILDCARE_ERASE.md](CHILDCARE_ERASE.md#after-restoring-a-backup)).
 

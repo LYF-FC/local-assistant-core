@@ -5,7 +5,7 @@
 - [x] T3 Unit tests for rejection, no-connection, old entry points, preview/apply (`tests/test_restore_isolated.py`).
 - [x] T4 Container drill and synthetic fixtures; switched on in `scripts/test-containers.sh` (R5, R7, R8).
 - [x] T5 Operator page `docs/ISOLATED_RECOVERY_QUARANTINE.md`.
-- [ ] T6 Run the container drill on a machine with Docker (A5): not run here.
+- [ ] T6 Run the container drill on a machine with Docker (A5): first run stopped at the connected-client assertion (letter case, fixed); rerun pending.
 - [ ] T7 Independent review (A4) and the owner's decision on the open questions.
 - [ ] T8 Status records and generated views: updated in the A6 step.
 
