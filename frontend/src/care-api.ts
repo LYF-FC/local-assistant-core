@@ -261,8 +261,8 @@ export function parseChange(v: unknown, journal: string): Change | null {
     return { entry, values: o.values === null ? null : values(o.values), occurrence: o.occurrence === null ? null : { precision: "exact", at: (o.occurrence as { at: string }).at }, warning: o.warning, again: o.again === null ? null : parseEntry(o.again) };
   }) };
 }
-export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model", asEntry = false): Promise<Draft> {
-  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader, ...(asEntry ? { as_entry: true } : {}) }, csrf, signal);
+export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model", asEntry = false, note: string | null = null): Promise<Draft> {
+  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader, ...(asEntry ? { as_entry: true } : {}), ...(note ? { note_id: note } : {}) }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, at_once_key: object(json) && typeof json.at_once_key === "string" && onceKey.test(json.at_once_key) ? json.at_once_key : null, change: object(json) ? parseChange(json.change, journal) : null };
 }

@@ -544,6 +544,28 @@ group(
                 "test_care_at_once.py::test_a_save_can_be_looked_up_by_its_key_and_only_by_who_made_it",
             ),
         ),
+        *(
+            (
+                "POST",
+                path,
+                credited(
+                    CARE_REASON,
+                    CARE_ACCESS,
+                    "test_care_captures.py::test_everyone_else_is_refused_alike",
+                ),
+            )
+            for path in ("/notes", "/notes/close", "/notes/keys", "/notes/keys/end")
+        ),
+        (
+            "POST",
+            "/note",
+            credited(
+                "takes the key of one phone instead of a session (spec 148 step B); it adds a text to the "
+                "list of that parent's journal and answers with a fixed sentence, never with a record",
+                "test_care_captures.py::test_the_key_opens_nothing_else",
+                "test_care_captures.py::test_an_unknown_key_is_refused_and_leaves_no_row",
+            ),
+        ),
         (
             "POST",
             "/draft",

@@ -879,7 +879,20 @@ def draft_allowed(db, token, csrf, body: t.DraftRequest):
     current = authority(db, token, csrf, body.journal_id)
     if isinstance(current, identity.Result):
         return current
-    return identity.Result(200, {"timezone": load_journal(db, body.journal_id).timezone})
+    said = noted_at(db, body)
+    if said is False:
+        return identity.Result(404, {"detail": "Not found"})
+    zone = load_journal(db, body.journal_id).timezone
+    return identity.Result(200, {"timezone": zone, "said_at": said})
+
+
+def noted_at(db, body):
+    """When a text from the list was said; ``None`` for any other text, ``False`` for a note that is closed."""
+    if getattr(body, "note_id", None) is None:
+        return None
+    from app import care_captures  # it builds on this module
+
+    return care_captures.said_at(db, body.journal_id, body.note_id) or False
 
 
 def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
@@ -891,6 +904,11 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
     user, session = current
     journal = load_journal(db, body.journal_id)
     now = identity.now_utc()
+    said = noted_at(db, body)
+    if said is False:
+        return identity.Result(404, {"detail": "Not found"})
+    # A note is read as of the moment it was said: "just now" and "at 3" mean then.
+    session.last_seen_at, now = now, said or now
     reading = reading or {}
     proposals = reading.get("proposals")
     if proposals is None:
@@ -899,6 +917,11 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
         proposal["possible_duplicate"] = None
         unconfirmed = proposal.pop("model_only", False)
         proposal["at_once"] = False
+        if said and proposal["occurrence"] == {"precision": "exact"}:
+            proposal["occurrence"] = {"precision": "exact", "at": iso(said)}
+        for option in (proposal.get("when_question") or {}).get("options", []) if said else []:
+            if option["occurrence"] == {"precision": "exact"}:
+                option["occurrence"] = {"precision": "exact", "at": iso(said)}
         if proposal["status"] != "clear":
             continue
         resolved = t.resolve_occurrence(
@@ -911,9 +934,11 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
             proposal["possible_duplicate"] = one_view(db, journal.id, found)
         # Spec 145: ready for a save without a tap, if this parent switched that on.
         proposal["at_once"] = (
-            not found and not unconfirmed and t.fits_at_once(proposal["type"], resolved, now)
+            not said
+            and not found
+            and not unconfirmed
+            and t.fits_at_once(proposal["type"], resolved, now)
         )
-    session.last_seen_at = now
     reader = reading.get("reader")
     audit(db, user, "care.draft_proposed", journal.id, **({"reader": reader} if reader else {}))
     return identity.Result(
@@ -922,7 +947,7 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
             "journal_id": str(journal.id),
             "proposals": proposals,
             "reader": reader,
-            "at_once_key": t.once_key(now),
+            "at_once_key": None if said else t.once_key(now),
         },
     )
 
@@ -1445,9 +1470,10 @@ def export_document(db, journal: CareJournal) -> tuple[dict, dict[str, int]]:
         | {r.parent_id for r in receipts}
         | {d.parent_id for d in decisions},
     )
-    from app import care_reminders  # it builds on this module
+    from app import care_captures, care_reminders  # they build on this module
 
     plans, marks = care_reminders.export_rows(db, journal.id)
+    notes = care_captures.export_rows(db, journal.id)
     document = {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -1500,6 +1526,7 @@ def export_document(db, journal: CareJournal) -> tuple[dict, dict[str, int]]:
         ],
         "medicine_plans": plans,
         "reminder_marks": marks,
+        "notes_to_check": notes,
     }
     counts = {
         "entry_count": len(heads),
@@ -1508,6 +1535,7 @@ def export_document(db, journal: CareJournal) -> tuple[dict, dict[str, int]]:
         "food_decision_count": len(decisions),
         "plan_version_count": len(plans),
         "reminder_mark_count": len(marks),
+        "note_to_check_count": len(notes),
     }
     return document, counts
 

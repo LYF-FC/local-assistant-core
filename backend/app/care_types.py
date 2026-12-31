@@ -528,6 +528,8 @@ class DraftRequest(BaseModel):
     reader: Literal["model", "rules"] = "model"
     # Spec 146: the parent said that the text is an entry and no correction.
     as_entry: StrictBool = False
+    # Spec 148 step B: the text waited in the list, and is read as of the moment it was said.
+    note_id: uuid.UUID | None = None
 
 
 class JournalOnly(BaseModel):
@@ -539,6 +541,26 @@ class ReceiptRequest(JournalOnly):
     """Spec 145: was the save with this key done? Asked after the answer to it was lost."""
 
     submission_key: OnceKey
+
+
+class NoteRequest(BaseModel):
+    """Spec 148 step B: what a phone sends with its key. Nothing else can be named, not even the journal."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+
+
+class NewKeyRequest(JournalOnly):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class EndKeyRequest(JournalOnly):
+    key_id: uuid.UUID
+
+
+class CloseNoteRequest(JournalOnly):
+    note_id: uuid.UUID
+    how: Literal["saved", "discarded"]
 
 
 class AskRequest(JournalOnly):

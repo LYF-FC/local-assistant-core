@@ -1900,6 +1900,66 @@ class CareReminderMark(Base):
     marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class CareCaptureKey(Base):
+    """Spec 148 step B: the key of one phone, as a hash. It can add a text to the list and nothing else."""
+
+    __tablename__ = "care_capture_keys"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "parent_id"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_capture_key_member",
+        ),
+        UniqueConstraint("secret_sha256", name="uq_care_capture_key_secret"),
+        CheckConstraint("length(secret_sha256)=64", name="ck_care_capture_key_secret"),
+        CheckConstraint("length(stamp)=64", name="ck_care_capture_key_stamp"),
+        CheckConstraint("length(label) BETWEEN 1 AND 40", name="ck_care_capture_key_label"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    key_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    parent_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    label: Mapped[str] = mapped_column(String(40), nullable=False)
+    secret_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    stamp: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CareCapture(Base):
+    """Spec 148 step B: a text that waits to be checked. Closing it takes the words away."""
+
+    __tablename__ = "care_captures"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["journal_id", "key_id"],
+            ["care_capture_keys.journal_id", "care_capture_keys.key_id"],
+            name="fk_care_capture_key",
+        ),
+        ForeignKeyConstraint(
+            ["journal_id", "closed_by"],
+            ["care_journal_members.journal_id", "care_journal_members.user_id"],
+            name="fk_care_capture_closer",
+        ),
+        CheckConstraint(
+            "state IN ('open','saved','discarded','expired')", name="ck_care_capture_state"
+        ),
+        CheckConstraint(
+            "(state='open' AND text IS NOT NULL AND closed_at IS NULL AND closed_by IS NULL) "
+            "OR (state<>'open' AND text IS NULL AND closed_at IS NOT NULL)",
+            name="ck_care_capture_closed",
+        ),
+        Index("ix_care_capture_said", "journal_id", "said_at"),
+    )
+    journal_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    capture_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    key_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    said_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    text: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    state: Mapped[str] = mapped_column(String(9), nullable=False)
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class OcrJob(Base):
     """One background OCR of one exact document revision (spec 120, provisional number).
 

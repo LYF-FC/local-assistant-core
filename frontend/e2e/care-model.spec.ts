@@ -201,3 +201,40 @@ test("a parent corrects by saying it, sees before and after, and removes an entr
   await expect(journal(page)).toContainText("Removed. It stays in the history.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("a phone adds a note with its key, a parent checks it, and the key is ended (spec 148 step B)", async ({ page, playwright, baseURL }) => {
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  await journal(page).getByText("Speak without opening Butler", { exact: true }).click();
+  await journal(page).getByLabel("Name of the phone", { exact: true }).fill("Synthetic phone");
+  await journal(page).getByRole("button", { name: "Make a key", exact: true }).click();
+  const key = (await journal(page).locator("code").textContent())!.trim();
+  await journal(page).getByRole("button", { name: "I have copied it", exact: true }).click();
+  await expect(journal(page)).not.toContainText(key);
+
+  // What the Shortcut sends: no session, no Origin, only the key.
+  const phone = await playwright.request.newContext({ baseURL, ignoreHTTPSErrors: true });
+  const note = (text: string) => phone.post("/api/v1/care/note", { headers: { Authorization: `Bearer ${key}` }, data: { text } });
+  expect((await note("wet diaper")).status()).toBe(201);
+  expect((await phone.post("/api/v1/care/journals", { headers: { Authorization: `Bearer ${key}` }, data: {} })).status()).toBeGreaterThanOrEqual(400);
+
+  await page.reload();
+  await go(page, "Childcare journal");
+  const waiting = page.getByRole("region", { name: "To check", exact: true });
+  await expect(waiting).toContainText("wet diaper");
+  await expect(waiting).toContainText("Synthetic phone");
+  await waiting.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(reviewing(page)).toContainText("Diaper", { timeout: 40000 });
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  if (await different.isVisible().catch(() => false)) await different.click();
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  await expect(journal(page)).toContainText(/Saved 1 entr/);
+  await expect(waiting).toHaveCount(0);
+
+  await journal(page).getByText("Speak without opening Butler", { exact: true }).click();
+  await journal(page).getByRole("button", { name: "End the key of Synthetic phone", exact: true }).click();
+  await expect(journal(page)).toContainText("Synthetic phone can no longer send notes.");
+  expect((await note("dry diaper")).status()).toBe(401);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await phone.dispose();
+});

@@ -41,7 +41,7 @@ pytestmark = pytest.mark.integration
 
 BACKEND = Path(__file__).resolve().parents[2]
 PREVIOUS = "0056_background_ocr_jobs"
-HEAD = "0064_care_medicine_plans"  # the migration head; the care changes are 0057, 0063 and 0064
+HEAD = "0065_care_capture"  # the migration head; the care changes are 0057, 0063, 0064 and 0065
 TABLES = (
     "care_journals",
     "care_journal_members",
@@ -51,6 +51,8 @@ TABLES = (
     "care_food_decisions",
     "care_medicine_plans",
     "care_reminder_marks",
+    "care_capture_keys",
+    "care_captures",
 )
 EXPECTED = {
     "care_journals": {"SELECT"},
@@ -61,6 +63,8 @@ EXPECTED = {
     "care_food_decisions": {"SELECT", "INSERT"},
     "care_medicine_plans": {"SELECT", "INSERT"},
     "care_reminder_marks": {"SELECT", "INSERT"},
+    "care_capture_keys": {"SELECT", "INSERT"},
+    "care_captures": {"SELECT", "INSERT"},
 }
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
@@ -152,7 +156,7 @@ def world(fresh_database):
 # --- schema, downgrade and grants -------------------------------------------------------------
 
 
-def test_the_migration_creates_the_eight_tables_and_four_guards_and_refuses_a_populated_downgrade(
+def test_the_migration_creates_the_ten_tables_and_six_guards_and_refuses_a_populated_downgrade(
     fresh_database,
 ):
     db_ns = fresh_database()
@@ -174,6 +178,8 @@ def test_the_migration_creates_the_eight_tables_and_four_guards_and_refuses_a_po
         "butler_care_revision_guard",
         "butler_care_pointer_guard",
         "butler_care_receipt_guard",
+        "butler_care_capture_key_guard",
+        "butler_care_capture_guard",
     }
     assert scalar(db_ns, "SELECT version_num FROM alembic_version") == HEAD
     journal = uuid.uuid4()
@@ -226,6 +232,18 @@ def test_the_runtime_role_holds_exactly_the_reviewed_privileges(fresh_database):
             ).scalar()
         }
         assert updatable == {"current_revision"}
+        for table, allowed in (
+            ("care_capture_keys", {"ended_at"}),
+            ("care_captures", {"text", "state", "closed_by", "closed_at"}),
+        ):
+            held = db.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name=:t "
+                    "AND has_column_privilege(:r,:t,column_name,'UPDATE')"
+                ),
+                {"r": ROLE, "t": table},
+            ).scalars()
+            assert set(held) == allowed, table
         for table in (
             "care_entry_revisions",
             "care_confirmation_receipts",
@@ -276,6 +294,51 @@ def test_direct_probes_with_the_runtime_login_cannot_change_membership_or_histor
         with w.db.runtime.begin() as db:  # the one permitted update moves nothing here
             db.execute(text("UPDATE care_entries SET current_revision=current_revision"))
             assert db.execute(text("SELECT count(*) FROM care_journal_members")).scalar() == 5
+
+
+def test_a_captured_text_is_closed_once_and_a_key_is_ended_once(fresh_database):
+    """Spec 148 step B, with the runtime role: the column rights cannot rewrite a text or revive a key."""
+    with world(fresh_database) as w:
+        journal, user, key = w.main, w.ids["a"], uuid.uuid4()
+        notes = [uuid.uuid4(), uuid.uuid4()]
+        with w.db.runtime.begin() as db:
+            db.execute(
+                text(
+                    "INSERT INTO care_capture_keys VALUES (:j,:k,:p,'Phone',repeat('a',64),repeat('b',64),now(),NULL)"
+                ),
+                {"j": journal, "k": key, "p": user},
+            )
+            for note in notes:
+                db.execute(
+                    text(
+                        "INSERT INTO care_captures VALUES (:j,:n,:k,now(),'synthetic','open',NULL,NULL)"
+                    ),
+                    {"j": journal, "n": note, "k": key},
+                )
+        first, second = notes
+        close = (
+            "UPDATE care_captures SET text=NULL,state='saved',closed_at=now() WHERE capture_id='%s'"
+        )
+        with w.db.runtime.begin() as db:
+            db.execute(text(close % first))
+            db.execute(text("UPDATE care_capture_keys SET ended_at=now()"))
+        for statement in (
+            f"UPDATE care_captures SET text='other' WHERE capture_id='{second}'",
+            f"UPDATE care_captures SET state='saved',closed_at=now() WHERE capture_id='{second}'",
+            f"UPDATE care_captures SET text='back',state='open',closed_at=NULL WHERE capture_id='{first}'",
+            f"UPDATE care_captures SET state='discarded' WHERE capture_id='{first}'",
+            f"UPDATE care_captures SET said_at=now() WHERE capture_id='{second}'",
+            "UPDATE care_capture_keys SET ended_at=NULL",
+            "UPDATE care_capture_keys SET ended_at=now()",
+            "UPDATE care_capture_keys SET secret_sha256=repeat('c',64)",
+            "DELETE FROM care_captures",
+            "DELETE FROM care_capture_keys",
+        ):
+            with pytest.raises((ProgrammingError, IntegrityError)), w.db.runtime.begin() as db:
+                db.execute(text(statement))
+        # The guard holds for the owner too.
+        with pytest.raises(IntegrityError), w.db.owner.begin() as db:
+            db.execute(text(f"UPDATE care_captures SET said_at=now() WHERE capture_id='{second}'"))
 
 
 def test_trigger_and_constraint_invariants(fresh_database):

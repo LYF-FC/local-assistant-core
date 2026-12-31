@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     # Spec 143: a local model reads what parents write in the childcare journal. Which model is the owner's choice in the
     # settings, not a variable. The address is fixed in the code.
     childcare_model_enabled: bool = False
+    # Spec 148 step B: phones may add a text to check with their own key. Off: the routes do not exist for anyone.
+    childcare_capture_enabled: bool = False
     # Spec 082 invoice drafting has its own switch and pin; enabling answers never enables it.
     invoice_draft_url: str = "http://host.docker.internal:11434"
     invoice_drafts_enabled: bool = False

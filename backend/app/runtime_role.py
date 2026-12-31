@@ -400,6 +400,23 @@ def configure(connection, password: str) -> None:
                 "public.care_reminder_marks TO {}"
             ).format(sql.Identifier(ROLE))
         )
+        # Spec 148 step B (migration 0065): a key can be made and ended, a text added and closed. Guards in the
+        # database refuse any other change with these columns. No DELETE.
+        cursor.execute(
+            sql.SQL(
+                "GRANT SELECT, INSERT ON public.care_capture_keys, public.care_captures TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
+        cursor.execute(
+            sql.SQL("GRANT UPDATE (ended_at) ON public.care_capture_keys TO {}").format(
+                sql.Identifier(ROLE)
+            )
+        )
+        cursor.execute(
+            sql.SQL(
+                "GRANT UPDATE (text, state, closed_by, closed_at) ON public.care_captures TO {}"
+            ).format(sql.Identifier(ROLE))
+        )
         cursor.execute(
             sql.SQL("GRANT INSERT ON public.audit_events TO {}").format(sql.Identifier(ROLE))
         )
