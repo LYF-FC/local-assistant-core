@@ -24,7 +24,7 @@ The owner's yes of 31 December 2026 covers the purpose of each update and buildi
 | 2 | Ask the journal a question | [144](../specs/144-childcare-questions/spec.md) | Decided. Built on a branch | The merge | Comes with the journal |
 | 3 | Handover and the doctor's page | [149](../specs/149-childcare-handover-and-doctor/spec.md) | Decided. Built on a branch | The merge | Comes with the journal |
 | 4 | Save everyday entries at once, with Undo | [145](../specs/145-childcare-quick-save/spec.md) | Decided. Built on a branch | The merge | Each parent, on their own phone |
-| 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Decided | The merge | Comes with the journal |
+| 5 | Correct by saying it | [146](../specs/146-childcare-spoken-corrections/spec.md) | Decided. Built on a branch, with word rules | The merge | Comes with the journal |
 | 6 | One press to speak (step A) | [148](../specs/148-childcare-capture-anywhere/spec.md) | Decided. Built on a branch | A try on a real phone. The merge | Each parent makes the Shortcut |
 | 7 | Appointments in the agenda (part A) | [150](../specs/150-childcare-links/spec.md) | Decided | The merge | Comes with the journal |
 | 8 | Reminders on both phones | [147](../specs/147-childcare-phone-notifications/spec.md) | Decided. The Home Screen icon must first pass its check on a real phone | The merge. The new table. The new right. The sender's way out to Apple | Yes to activation, then each parent on their own phone |

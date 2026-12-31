@@ -526,6 +526,8 @@ class DraftRequest(BaseModel):
     language: Literal["en", "fr", "es"]
     # Spec 143: "rules" skips the local model, when the parent does not want to wait for it.
     reader: Literal["model", "rules"] = "model"
+    # Spec 146: the parent said that the text is an entry and no correction.
+    as_entry: StrictBool = False
 
 
 class JournalOnly(BaseModel):

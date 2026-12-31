@@ -165,3 +165,33 @@ test("everyday entries are saved at once with Undo, medicines wait, and a text f
   await expect(saved).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("");
 });
+
+test("a parent corrects by saying it, sees before and after, and removes an entry (spec 146)", async ({ page }) => {
+  await signIn(page, "browser-care-parent-b");
+  await go(page, "Childcare journal");
+  const correction = page.getByRole("region", { name: "Correction", exact: true });
+  await write(page, "bottle 61 ml");
+  const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
+  await expect(reviewing(page)).toContainText("61 ml");
+  if (await different.isVisible().catch(() => false)) await different.click();
+  await reviewing(page).getByRole("button", { name: /^Save confirmed entries/ }).click();
+  await expect(journal(page)).toContainText(/Saved 1 entr/);
+
+  await write(page, "no, it was 67");
+  await expect(correction).toContainText("Before:");
+  await expect(correction).toContainText("61 ml");
+  await expect(correction).toContainText("67 ml");
+  await correction.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(journal(page)).toContainText("Changed. Earlier values stay in the history.");
+  await expect(correction).toHaveCount(0);
+
+  await write(page, "delete the last bottle");
+  await expect(correction).toContainText("67 ml");
+  await correction.getByRole("button", { name: "It is a new entry", exact: true }).click();
+  await expect(correction).toHaveCount(0);
+  await expect(reviewing(page)).toBeVisible();
+  await write(page, "delete the last bottle");
+  await correction.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(journal(page)).toContainText("Removed. It stays in the history.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
