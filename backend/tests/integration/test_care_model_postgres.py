@@ -24,7 +24,8 @@ def test_another_database_or_reloaded_tables_have_another_stamp(fresh_database):
         first = database_stamp(db)
         assert database_stamp(other) != first
         # What a restore into the same database does to a table: it is emptied and filled again, or made again.
-        db.execute(text("TRUNCATE audit_events CASCADE"))
+        # The audit table refuses that by itself.
+        db.execute(text("TRUNCATE care_journals CASCADE"))
         assert database_stamp(db) != first
         db.rollback()
         assert database_stamp(db) == first

@@ -79,6 +79,8 @@ test("a parent asks a question, reads the handover and prepares the doctor's pag
   await signIn(page, "browser-care-parent-b");
   await go(page, "Childcare journal");
   await write(page, "bottle 90 ml");
+  // The other parent just saved a meal: the question about a possible duplicate comes with the reading.
+  await expect(reviewing(page)).toContainText("90 ml");
   const saved = page.waitForResponse(r => r.url().endsWith("/api/v1/care/confirm"));
   const different = reviewing(page).getByRole("button", { name: "Different event", exact: true });
   if (await different.isVisible().catch(() => false)) await different.click();
