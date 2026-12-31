@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import care_import, care_model, care_reviewed, identity
+from app import care_answers, care_import, care_model, care_questions, care_reviewed, identity
 from app import care_journal as care
 from app import care_reminders as reminders
 from app import care_types as t
@@ -106,6 +106,39 @@ def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends
     except care_model.wire.Unavailable as error:
         reading = {"reader": care_model.rules_reader(error.reason)}
     return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body, reading))
+
+
+@router.post("/ask")
+def ask(body: t.AskRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    """Spec 144. The rules answer the common questions at once; only the others go to the local model."""
+    if (
+        body.reader == "rules"
+        or not settings.childcare_model_enabled
+        or care_questions.by_rules(body.text)
+    ):
+        return execute(db, request, lambda token, csrf: care_answers.ask(db, token, csrf, body))
+    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
+    allowed = run(db, request, lambda: care.draft_allowed(db, token, csrf, body), unsafe=True)
+    if allowed.status != 200:
+        return JSONResponse(allowed.payload, status_code=allowed.status)
+    try:
+        zone = ZoneInfo(allowed.payload["timezone"])
+        reading = care_model.read_question(body.text, identity.now_utc(), zone)
+    except care_model.wire.Unavailable as error:
+        reading = {"reader": care_model.rules_reader(error.reason)}
+    return execute(
+        db, request, lambda token, csrf: care_answers.ask(db, token, csrf, body, reading)
+    )
+
+
+@router.post("/handover")
+def handover(body: t.HandoverRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care_answers.handover(db, token, csrf, body))
+
+
+@router.post("/doctor")
+def doctor(body: t.DoctorRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care_answers.doctor(db, token, csrf, body))
 
 
 @router.post("/confirm")

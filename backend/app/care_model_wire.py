@@ -166,3 +166,26 @@ def clean_events(value) -> list[dict]:
         if "quote" in kept:
             events.append(kept)
     return events
+
+
+# --- a question (spec 144) ---
+
+WANTS = ("last", "first", "count", "total", "list", "usual", "ever")
+PERIODS = ("today", "yesterday", "last_night", "7_days", "28_days", "all")
+
+
+def clean_request(value) -> dict:
+    """The model's reading of a question: one of the fixed requests, or ``{}`` when it fits none."""
+    if not isinstance(value, dict):
+        raise TypeError("Invalid answer")
+    if value.get("want") not in WANTS or value.get("type") not in TYPES:
+        return {}
+    kept = {"want": value["want"], "type": value["type"]}
+    if value.get("period") in PERIODS:
+        kept["period"] = value["period"]
+    if value.get("kind") in CHOICES["kind"] or value.get("kind") in ("night", "nap"):
+        kept["kind"] = value["kind"]
+    name = value.get("name")
+    if isinstance(name, str) and name.strip():
+        kept["name"] = name.strip()[:64]
+    return kept

@@ -33,7 +33,7 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 ## Privacy and access
 
 - **R14** Only models on this computer are listed or used. A model with a remote host, a `cloud` tag or no size is refused at listing, at choosing and before each reading.
-- **R15** A separate relay is the only way to the host, at one fixed address. It writes the prompt itself and accepts only a text, a local time and a model from the list. It has no download, delete or general chat. The API stays on internal networks.
+- **R15** A separate relay is the only way to the host, at one fixed address. It writes the prompt itself and accepts only a text, a local time and a model from the list, for one of two fixed tasks: reading entries, or reading a question (spec 144). It has no download, delete or general chat. The API stays on internal networks.
 - **R16** The text and the answer are not stored or logged. The audit says which model read and how long it took.
 - **R17** Access to the journal is checked before the text leaves the API and again before the result is shown. No transaction is open in between.
 - **R18** The choice is kept in the relay's own volume. It is not in the database backup: after a restore the rules read until the owner chooses again.

@@ -201,7 +201,7 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
   });
 }
 
-async function request(path: string, body: object, csrf: string, signal?: AbortSignal): Promise<{ status: number; json: unknown }> {
+export async function careRequest(path: string, body: object, csrf: string, signal?: AbortSignal): Promise<{ status: number; json: unknown }> {
   const response = await fetch(`/api/v1/care${path}`, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) });
   let json: unknown = null;
   try { json = await response.json(); } catch { json = null; }
@@ -219,58 +219,58 @@ export async function exportJournal(journal: string, csrf: string, signal?: Abor
   return { blob: new Blob([bytes], { type: "application/json" }), filename: `butler-care-journal-${journal}.json` };
 }
 export async function listJournals(csrf: string, signal?: AbortSignal): Promise<Journal[]> {
-  const { status, json } = await request("/journals", {}, csrf, signal);
+  const { status, json } = await careRequest("/journals", {}, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   if (!object(json) || !Array.isArray(json.journals) || json.journals.length > 8) invalid();
   return json.journals.map(j => { if (!object(j) || !uuid(j.id) || !text(j.timezone, 64)) invalid(); return { id: j.id, timezone: j.timezone }; });
 }
 export async function loadTimeline(journal: string, dayValue: string | null, csrf: string, signal?: AbortSignal): Promise<Timeline> {
-  const { status, json } = await request("/timeline", { journal_id: journal, ...(dayValue ? { day: dayValue } : {}) }, csrf, signal);
+  const { status, json } = await careRequest("/timeline", { journal_id: journal, ...(dayValue ? { day: dayValue } : {}) }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseTimeline(json, journal);
 }
 export async function loadFoods(journal: string, csrf: string, signal?: AbortSignal): Promise<Foods> {
-  const { status, json } = await request("/foods", { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest("/foods", { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseFoods(json, journal);
 }
 /** One parent's decision about a food. "changed" means the food or its symptom moved on since it was shown. */
 export async function decideFood(journal: string, food: { name: string; decision: number; symptom?: { entry_id: string } }, action: FoodAction, csrf: string, signal?: AbortSignal): Promise<"saved" | "changed"> {
-  const { status, json } = await request("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
+  const { status, json } = await careRequest("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
   if (status === 200 || status === 201) return "saved";
   if (status === 404 || (status === 409 && object(json) && json.code === "food_changed")) return "changed";
   throw new CareError(status, json);
 }
 export async function loadVaccines(journal: string, csrf: string, signal?: AbortSignal): Promise<Vaccines> {
-  const { status, json } = await request("/vaccines", { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest("/vaccines", { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseVaccines(json, journal);
 }
 export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model"): Promise<Draft> {
-  const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
+  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null };
 }
 export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal): Promise<Saved | Review> {
-  const { status, json } = await request("/confirm", { journal_id: journal, submission_key: key, items }, csrf, signal);
+  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items }, csrf, signal);
   if (status === 201 || status === 200) return parseSaved(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, items.length);
   throw new CareError(status, json);
 }
 export async function correctEntry(journal: string, entry: string, body: { expected_revision: number; occurrence?: OccurrenceInput; values?: Values; note?: string; clear_values?: string[]; clear_note?: true }, csrf: string, signal?: AbortSignal): Promise<{ kind: "saved"; entry: Entry } | { kind: "conflict"; current: Entry }> {
-  const { status, json } = await request(`/entries/${entry}/correct`, { journal_id: journal, ...body }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/correct`, { journal_id: journal, ...body }, csrf, signal);
   if (status === 200) return { kind: "saved", entry: parseEntry(json) };
   if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
   throw new CareError(status, json);
 }
 export async function voidEntry(journal: string, entry: string, expectedRevision: number, reason: string, csrf: string, signal?: AbortSignal): Promise<{ kind: "voided" } | { kind: "conflict"; current: Entry }> {
-  const { status, json } = await request(`/entries/${entry}/void`, { journal_id: journal, expected_revision: expectedRevision, reason }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/void`, { journal_id: journal, expected_revision: expectedRevision, reason }, csrf, signal);
   if (status === 200 && object(json) && json.voided === true) return { kind: "voided" };
   if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
   throw new CareError(status, json);
 }
 export async function entryHistory(journal: string, entry: string, csrf: string, signal?: AbortSignal): Promise<Revision[]> {
-  const { status, json } = await request(`/entries/${entry}/history`, { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/history`, { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseHistory(json, entry);
 }
@@ -416,12 +416,12 @@ export function parseImportDone(v: unknown, journal: string): ImportDone {
   return { kind: "saved", replayed: v.replayed, imported: imported as number, already_imported: skipped as number, entries: list };
 }
 export async function previewImport(journal: string, content: string, csrf: string, signal?: AbortSignal): Promise<ImportPreview> {
-  const { status, json } = await request("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
+  const { status, json } = await careRequest("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseImportPreview(json, journal);
 }
 export async function confirmImport(journal: string, key: string, content: string, choices: ImportChoice[], csrf: string, signal?: AbortSignal): Promise<ImportDone | Review> {
-  const { status, json } = await request("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
+  const { status, json } = await careRequest("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
   if (status === 201 || status === 200) return parseImportDone(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, choices.length);
   throw new CareError(status, json);

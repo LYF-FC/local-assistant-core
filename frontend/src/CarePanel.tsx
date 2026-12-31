@@ -7,11 +7,14 @@ import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, Occurr
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
 import CareFoods from "./CareFoods";
+import CareHandover from "./CareHandover";
 import CareNights from "./CareNights";
 import CareReminders from "./CareReminders";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
+import { askJournal, isQuestion } from "./care-questions";
+import type { Answer } from "./care-questions";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
 const title = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
@@ -67,8 +70,10 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const live = useRef(true);
   const reading = useRef<AbortController | null>(null);
+  const entryOnly = useRef(false);
   const [waiting, setWaiting] = useState(false);
   const [reader, setReader] = useState<Reader | null>(null);
+  const [answer, setAnswer] = useState<(Answer & { question: string }) | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; reading.current?.abort(); }; }, []);
   const timezone = timeline?.journal.timezone ?? journals?.find(j => j.id === journalId)?.timezone ?? "UTC";
   const today = timeline?.today ?? new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date());
@@ -102,13 +107,18 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
 
   const update = (ref: string, change: Partial<Item>) => setItems(list => list.map(item => item.proposal.ref === ref ? { ...item, ...change } : item));
   /** A local model can take some seconds (spec 143). The parent can stop waiting: the rules then read the same text at once. */
-  async function review(mode: "model" | "rules") {
+  async function review(mode: "model" | "rules", asEntry = false) {
     if (!text.trim() || !journalId || (busy && !reading.current)) return;
     reading.current?.abort();
     const controller = new AbortController();
-    reading.current = controller;
-    setBusy(true); setWaiting(mode === "model"); setError(""); setMessage("");
+    reading.current = controller; entryOnly.current = asEntry;
+    setBusy(true); setWaiting(mode === "model"); setError(""); setMessage(""); setAnswer(null);
     try {
+      if (!asEntry && isQuestion(text)) {
+        const question = text.trim(), found = await askJournal(journalId, question, csrf, controller.signal, mode);
+        if (live.current && !controller.signal.aborted) setAnswer({ ...found, question });
+        return;
+      }
       const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode);
       if (live.current && !controller.signal.aborted) { setItems(draft.proposals.map(toItem)); setReader(draft.reader); attempt.current = null; }
     } catch (err) { if (!controller.signal.aborted) fail(err); }
@@ -215,11 +225,15 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       {others.length > 0 && <><h4>Last of each kind</h4><ul className="memory-list">{others.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</section>
     {journalId && <CareReminders key={`r-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} onChanged={() => void refresh()} />}
     <form className="care-capture" aria-label="Add to the journal" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!busy) void review("model"); }}>
-      <label>What happened?<textarea aria-label="What happened?" value={text} readOnly={waiting} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper" /></label>
+      <label>What happened, or what do you want to know?<textarea aria-label="What happened?" value={text} readOnly={waiting} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper. Or: when was the last nap?" /></label>
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
-        <button type="submit" disabled={busy || !text.trim()}>{waiting ? "Reading…" : "Review entries"}</button>{waiting && <button type="button" onClick={() => void review("rules")}>Don't wait</button>}</div>
+        <button type="submit" disabled={busy || !text.trim()}>{waiting ? "Reading…" : isQuestion(text) ? "Ask" : "Review entries"}</button>{waiting && <button type="button" onClick={() => void review("rules", entryOnly.current)}>Don't wait</button>}</div>
       {waiting && <p role="status" className="hint">Reading what you wrote. Nothing is saved yet.</p>}
     </form>
+    {answer && <section aria-label="Answer" className="care-answer"><h3>{answer.question}</h3><p role="status">{answer.text}</p>
+      {answer.entries.length > 0 && <ul className="memory-list">{answer.entries.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>}
+      {answer.used > answer.entries.length && answer.entries.length > 0 && <p className="hint">The last {answer.entries.length} of {answer.used} entries are shown.</p>}
+      <button type="button" onClick={() => { setAnswer(null); setText(""); }}>Close</button> <button type="button" disabled={busy || text.trim() !== answer.question} onClick={() => void review("model", true)}>It is an entry, not a question</button></section>}
     <CareImport key={`i-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
     {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>{readerNote(reader) && <p className="hint">{readerNote(reader)}</p>}
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
@@ -244,6 +258,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    {journalId && <CareHandover key={`h-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onError={fail} />}
     {journalId && <CareNights key={`n-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} />}
     <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} />
     <CareFoods key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
