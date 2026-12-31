@@ -98,6 +98,28 @@ def test_an_entry_can_be_named_for_removal_and_a_voided_one_is_gone(world):
     assert told["options"] == [] and "Nothing was changed" in told["text"]
 
 
+def test_two_times_in_one_request_change_and_remove_nothing(world):
+    """Through the normal entry point: the first matching entry is not offered in place of a question."""
+    a = world.actor("parent-a")
+    save(a, world, MILK)  # 15:50 in Paris
+    other = {**MILK, "occurrence": {"precision": "exact", "at": "2026-12-22T11:00:00Z"}}
+    second = save(a, world, other)  # 12:00
+    for text in (
+        "delete the bottle at 15:50 and at 12:00",
+        "change the bottle at 15:50 at 12:00 to 160 ml",
+        "delete the bottle from Monday",
+    ):
+        told = say(a, world, text)["change"]
+        assert told["options"] == [] and told["understood"] is False, text
+        assert "which entry you mean" in told["text"] and "nothing was changed" in told["text"]
+    assert count(world, CareEntryRevision) == 2
+    # One time is one entry.
+    (option,) = say(a, world, "delete the bottle at 12:00")["change"]["options"]
+    assert option["entry"]["id"] == second["id"]
+    (option,) = say(a, world, "change the bottle at 12:00 to 160 ml")["change"]["options"]
+    assert option["entry"]["id"] == second["id"] and option["values"]["amount_ml"] == "160"
+
+
 def test_the_same_again_goes_through_the_usual_review_without_the_note(world):
     a = world.actor("parent-a")
     save(a, world, {**MILK, "note": "synthetic note"})

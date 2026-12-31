@@ -152,6 +152,7 @@ def test_already_saved_removes_only_the_last_save():
         ("same bottle again", "milk"),
         ("le même biberon", "milk"),
         ("same lunch as yesterday", "lunch"),
+        ("le même déjeuner qu'hier", "lunch"),
         ("otra vez no", None),
         ("same doliprane", None),
         ("same temperature", None),
@@ -291,6 +292,32 @@ def test_an_entry_named_by_its_time_is_the_one_of_that_half_of_the_day():
     assert [o[0] for o in options("change the 7 pm bottle to 160", both)[1]] == ["milk"]
     assert [o[0] for o in options("change the 7 am bottle to 160", both)[1]] == ["morning"]
     assert {o[0] for o in options("change the bottle at 7 to 160", both)[1]} == {"milk", "morning"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "delete the diaper at 10:00 at 13:00",
+        "delete the diaper at 10 and at 1 pm",
+        "delete the 10:00 or 13:00 diaper",
+        "supprime la couche de 10h et de 13h",
+        "borra el pañal de las 10:00 y las 13:00",
+        "change the bottle at 7:00 at 14:00 to 160 ml",
+        "delete the diaper from today and yesterday",
+        "delete the bottle and the diaper",
+        # A word that was not understood could be what tells the entries apart.
+        "delete the bottle from Monday",
+        "delete the big bottle",
+        "delete the diaper before the nap",
+        "delete the bottle 3",
+        "same bottle as Monday",
+    ],
+)
+def test_more_than_one_target_or_an_unknown_word_never_picks_an_entry(text):
+    change = changes.recognise(text)
+    assert change is not None, text
+    found = changes.find(change, JOURNAL, NOW, PARIS)
+    assert found.unclear and found.items == []
 
 
 def test_an_hour_that_can_be_two_times_is_offered_as_both():
