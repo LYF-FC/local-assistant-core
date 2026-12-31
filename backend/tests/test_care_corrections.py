@@ -108,6 +108,8 @@ def test_two_times_in_one_request_change_and_remove_nothing(world):
         "delete the bottle at 15:50 and at 12:00",
         "change the bottle at 15:50 at 12:00 to 160 ml",
         "delete the bottle from Monday",
+        "delete the lunch dinner bottle",
+        "change the lunch dinner bottle to 160 ml",
     ):
         told = say(a, world, text)["change"]
         assert told["options"] == [] and told["understood"] is False, text

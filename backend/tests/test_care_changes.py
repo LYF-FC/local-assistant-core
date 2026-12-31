@@ -311,6 +311,22 @@ def test_an_entry_named_by_its_time_is_the_one_of_that_half_of_the_day():
         "delete the diaper before the nap",
         "delete the bottle 3",
         "same bottle as Monday",
+        # Two words that cannot both be true of one entry.
+        "delete the lunch and dinner",
+        "delete the lunch dinner",
+        "delete the dinner for lunch",
+        "change the lunch for dinner to 160 ml",
+        "supprime le déjeuner du dîner",
+        "same lunch as dinner",
+        "delete the wet dirty diaper",
+        "delete the wet dry diaper",
+        "delete the breast bottle",
+        "delete the doliprane advil",
+        "delete the vitamin D doliprane",
+        "delete the vitamin D vitamin K",
+        # Understood as food or medicine, but it says more than that.
+        "delete the compote",
+        "delete the drops",
     ],
 )
 def test_more_than_one_target_or_an_unknown_word_never_picks_an_entry(text):
@@ -352,3 +368,52 @@ def test_a_sleep_past_midnight_ends_the_next_day():
     change = changes.recognise("the last sleep ended at 1:30 am")
     (option,) = changes.after(night, change, NOW, PARIS)
     assert option.values["duration_min"] == 150
+
+
+APART = [
+    item("lunch", "feeding", "2026-12-31T11:30", kind="solid", foods=["peas"], meal="lunch"),
+    item("dinner", "feeding", "2026-12-30T18:30", kind="bottle", amount_ml="150", meal="dinner"),
+    item("breast", "feeding", "2026-12-31T09:00", kind="breast"),
+    item("dry", "diaper", "2026-12-31T08:00", kind="dry"),
+    item("both", "diaper", "2026-12-31T07:00", kind="both"),
+    item("wet", "diaper", "2026-12-31T06:00", kind="wet"),
+    item("night", "sleep", "2026-12-30T20:00", phase="slept", duration_min=600, part="night"),
+    item("nap", "sleep", "2026-12-31T12:30", phase="slept", duration_min=40, part="nap"),
+    item("d", "medicine", "2026-12-31T08:10", kind="vitamin", name="Vitamin D"),
+    item("para", "medicine", "2026-12-31T08:20", kind="medicine", name="Paracetamol"),
+    item("weight", "growth", "2026-12-31T08:30", weight_g="9000"),
+    item("length", "growth", "2026-12-31T08:40", length_cm="75"),
+    item("calm", "mood", "2026-12-31T08:50", mood="calm"),
+    item("tired", "mood", "2026-12-31T08:55", mood="tired"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "ids"),
+    [
+        ("delete the lunch", ["lunch"]),
+        ("delete the dinner", ["dinner"]),
+        ("supprime le dîner", ["dinner"]),
+        ("delete the dinner bottle", ["dinner"]),
+        ("delete the lunch bottle", []),
+        ("delete the milk", ["breast", "dinner"]),
+        ("delete the milk bottle", ["dinner"]),
+        ("delete the meal", ["lunch", "breast", "dinner"]),
+        ("delete the dry diaper", ["dry"]),
+        ("delete the both diaper", ["both"]),
+        ("delete the diaper", ["dry", "both", "wet"]),
+        ("delete the nap", ["nap"]),
+        ("delete the sleep", ["nap", "night"]),
+        ("delete the vitamin D", ["d"]),
+        ("delete the vitamin", ["d"]),
+        ("delete the doliprane", ["para"]),
+        ("delete the weight", ["weight"]),
+        ("delete the length", ["length"]),
+        ("delete the last tired", ["tired"]),
+    ],
+)
+def test_every_word_that_tells_entries_apart_counts(text, ids):
+    change = changes.recognise(text)
+    assert change is not None, text
+    found = changes.find(change, APART, NOW, PARIS)
+    assert not found.unclear and [i.entry_id for i in found.items] == ids

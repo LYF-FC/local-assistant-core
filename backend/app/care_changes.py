@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 from app import care_proposals as rules
 from app import care_types as t
 from app.care_foods import food_identity
-from app.care_questions import said_kind, said_name
 
 HOURS = 48
 JUST_SAVED_MINUTES = 10
@@ -238,21 +237,86 @@ TODAY = r"\b(?:today|aujourd'?\s?hui|hoy)\b"
 YESTERDAY = r"\b(?:yesterday|hier|ayer)\b"
 POINTING = re.compile(
     rf"\b(?:{_LAST}|the|my|his|her|baby'?s?|le|la|les|el|los|las|du|de|des|del|this|that|ce|cette|este|esta|a|an|un|une|una"
-    r"|one|entry|entree|entrada|dose|dosis|prise|from|at|of|as|que|comme|como|in|for|wet|dirty|both|dry|cela|again)\b|\bl'|\bd'|\bqu'|[,.;:'-]"
+    r"|one|entry|entree|entrada|dose|dosis|prise|from|at|of|as|que|comme|como|in|for|cela|again)\b|\bl'|\bd'|\bqu'|[,.;:'-]"
 )
 
 
-def told_completely(target: str, entry_type: str, name: str | None) -> bool:
-    """Every word of the target was understood: "the bottle from Monday" is not just any bottle."""
+# Words that say only what sort of entry is meant.
+NAMES = {
+    "diaper": ("diaper", "nappy", "nappies", "couche", "panal", "panales"),
+    "feeding": ("feeding", "feed", "meal", "repas", "comida"),
+    "sleep": ("sleep", "dodo", "sommeil", "sueno"),
+    "medicine": ("medicine", "medication", "medicament", "medicamento"),
+    "temperature": rules.KEYWORDS["temperature"],
+    "vaccine": rules.KEYWORDS["vaccine"],
+    "appointment": rules.KEYWORDS["appointment"],
+}
+RECORDED = frozenset({"recorded"})  # any value, as long as there is one
+# Words that tell entries of one sort apart: the field they speak of and what it can then be.
+TELLS: dict[str, list[tuple[tuple[str, ...], str, frozenset]]] = {
+    "diaper": [
+        (rules.DIAPER_WET, "kind", frozenset({"wet"})),
+        (rules.DIAPER_DIRTY, "kind", frozenset({"dirty"})),
+        (rules.DIAPER_DRY, "kind", frozenset({"dry"})),
+        (("both",), "kind", frozenset({"both"})),
+    ],
+    "feeding": [
+        (("bottle", "biberon", "biberones"), "kind", frozenset({"bottle"})),
+        (("breast", "breastfeed", "tetee", "teta", "pecho"), "kind", frozenset({"breast"})),
+        (("milk", "lait", "leche"), "kind", frozenset({"bottle", "breast"})),
+    ],
+    "sleep": [(("nap", "sieste", "siesta"), "part", frozenset({"nap"}))],
+    "growth": [
+        (("weight", "poids", "peso"), "weight_g", RECORDED),
+        (("length", "taille", "talla"), "length_cm", RECORDED),
+    ],
+    "hygiene": [(words, "kind", frozenset({k})) for k, words in rules.HYGIENE_KIND.items()],
+    "mood": [(words, "mood", frozenset({k})) for k, words in rules.MOOD_WORDS.items()],
+    "symptom": [((word,), "name", frozenset({word})) for word in rules.SYMPTOM_NAME],
+    "medicine": [
+        *(((word,), "name", frozenset({same})) for word, same in t.SAME_MEDICINE.items()),
+        (("vitamin", "vitamine", "vitamina"), "kind", frozenset({"vitamin"})),
+    ],
+}
+
+
+def told(target: str, entry_type: str) -> dict[str, frozenset] | None:
+    """What the words say about the entry, field by field. ``None`` when a word was not understood or two of them
+    cannot both be true: "the bottle from Monday" is not just any bottle, and no meal is both lunch and dinner."""
     rest = without_times(target)
-    for pattern in (TODAY, YESTERDAY, rules.MEAL.pattern, rules.NAP.pattern):
-        rest = re.sub(pattern, " ", rest)
-    words = [*rules.KEYWORDS[entry_type], *rules.DIAPER_WET, *rules.DIAPER_DIRTY, *rules.DIAPER_DRY]
-    if name:
-        words += re.findall(r"[a-z]+", rules.fold(name))
-    for word in sorted({rules.fold(w) for w in words}, key=len, reverse=True):
-        rest = re.sub(rf"(?<![a-z]){re.escape(word)}s?(?![a-z])", " ", rest)
-    return not re.search(r"[a-z0-9]", POINTING.sub(" ", rest))
+    fields: dict[str, frozenset] = {}
+
+    def say(name: str, values: frozenset) -> None:
+        fields[name] = fields[name] & values if name in fields else values
+
+    def take(pattern: str) -> bool:
+        nonlocal rest
+        rest, times = re.subn(pattern, " ", rest)
+        return bool(times)
+
+    take(TODAY)
+    take(YESTERDAY)
+    if entry_type == "feeding":
+        for m in rules.MEAL.finditer(rest):
+            say("meal", frozenset(k for k, v in m.groupdict().items() if v))
+        take(rules.MEAL.pattern)
+    if entry_type == "medicine":
+        for m in rules.VITAMIN.finditer(rest):
+            say("name", frozenset({f"vitamin {m['l'].lower()}"}))
+        take(rules.VITAMIN.pattern)
+    for words, name, values in TELLS.get(entry_type, []):
+        # The longest first: "runny nose" before a shorter word in it.
+        if sum(take(whole(word)) for word in sorted(words, key=len, reverse=True)):
+            say(name, values)
+    for word in NAMES.get(entry_type, ()):
+        take(whole(word))
+    if re.search(r"[a-z0-9]", POINTING.sub(" ", rest)) or not all(fields.values()):
+        return None
+    return fields
+
+
+def whole(word: str) -> str:
+    return rf"(?<![a-z]){re.escape(rules.fold(word))}s?(?![a-z])"
 
 
 def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Found:
@@ -267,8 +331,6 @@ def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Fo
     kinds = kinds_of(target)
     if len(kinds) != 1:
         return Found(unclear=True)
-    kind, name = said_kind(target, kinds[0]), said_name(target, kinds[0])
-    meal = rules.MEAL.search(target) if kinds[0] == "feeding" else None
     today = now.astimezone(zone).date()
     day = None
     if re.search(YESTERDAY, target):
@@ -277,19 +339,22 @@ def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Fo
         day = today
     times = clocks(target)
     days = [bool(re.search(pattern, target)) for pattern in (TODAY, YESTERDAY)]
-    if len(times) > 1 or all(days) or not told_completely(target, kinds[0], name):
+    fields = told(target, kinds[0])
+    if len(times) > 1 or all(days) or fields is None:
         # Never the first of several: the parent has to say which one.
         return Found(unclear=True)
 
     def fits(i: Item) -> bool:
         if i.type != kinds[0] or (day and i.day(zone) != day):
             return False
-        if kind and i.values.get("kind") != kind and i.values.get("part") != kind:
-            return False
-        if name and t.medicine_identity(i.values.get("name")) != t.medicine_identity(name):
-            return False
-        if meal and i.values.get("meal") != next(k for k, v in meal.groupdict().items() if v):
-            return False
+        for name, allowed in fields.items():
+            kept = i.values.get(name)
+            if allowed == RECORDED:
+                if kept is None:
+                    return False
+                continue
+            if (t.medicine_identity(kept) if name == "name" else kept) not in allowed:
+                return False
         if times:
             if i.at is None:
                 return False
