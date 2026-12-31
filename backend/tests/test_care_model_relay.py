@@ -14,6 +14,7 @@ from app import care_model_wire as wire
 
 pytestmark = pytest.mark.enable_socket
 A, B, C = "a" * 64, "b" * 64, "c" * 64
+HERE, OTHER = "1" * 64, "2" * 64  # the stamp of the database in use, and of another one
 EVENTS = {"events": [{"quote": "wet diaper", "type": "diaper", "happened": "yes", "kind": "wet"}]}
 
 
@@ -100,8 +101,12 @@ def ask(url, method, path, payload=None, seconds=10):
     return wire.call(url, method, path, payload, 1024 * 1024, time.monotonic() + seconds)
 
 
-def reading(text="wet diaper", chosen=None, now="2026-03-04 14:30"):
-    return {"now": now, "text": text, "model": chosen}
+def reading(text="wet diaper", chosen=None, now="2026-03-04 14:30", stamp=HERE):
+    return {"now": now, "text": text, "model": chosen, "stamp": stamp}
+
+
+def choosing(name, digest, stamp=HERE):
+    return {"name": name, "digest": digest, "stamp": stamp}
 
 
 def test_the_list_is_what_the_host_has_now(url, host):
@@ -152,7 +157,7 @@ def test_a_model_that_would_run_elsewhere_or_is_not_described_is_never_offered_o
     }
     assert ask(url, "GET", "/models")[1]["models"] == []
     name = entry["name"] if isinstance(entry, dict) and ":" in entry["name"] else "big:480b"
-    assert ask(url, "POST", "/select", {"name": name, "digest": C})[0] == 503
+    assert ask(url, "POST", "/select", choosing(name, C))[0] == 503
     assert ask(url, "POST", "/read", reading(chosen={"name": name, "digest": C}))[0] == 503
     assert host.chats == []
 
@@ -167,7 +172,7 @@ def test_a_model_that_only_makes_embeddings_or_is_remote_by_its_description_is_n
 
 def test_choosing_reading_and_going_back_to_the_rules(url, host):
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "none"})
-    chosen = {"name": "qwen4:synthetic", "digest": A}
+    chosen = choosing("qwen4:synthetic", A)
     assert ask(url, "POST", "/select", chosen) == (200, {"selected": chosen})
     status, value = ask(url, "POST", "/read", reading())
     assert (
@@ -175,7 +180,7 @@ def test_choosing_reading_and_going_back_to_the_rules(url, host):
         and value["model"] == "qwen4:synthetic"
         and value["events"] == EVENTS["events"]
     )
-    other = {"name": "small:4b", "digest": B}
+    other = choosing("small:4b", B)
     assert ask(url, "POST", "/select", other)[1]["selected"] == other
     assert ask(url, "POST", "/read", reading())[1]["model"] == "small:4b"
     assert ask(url, "GET", "/models")[1]["selected"] == other
@@ -190,13 +195,54 @@ def test_trying_a_model_does_not_choose_it(url, host):
 
 
 def test_an_updated_or_removed_model_is_not_used_until_it_is_chosen_again(url, host):
-    ask(url, "POST", "/select", {"name": "small:4b", "digest": B})
+    ask(url, "POST", "/select", choosing("small:4b", B))
     host.tags[1] = model("small:4b", C)
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "changed"})
-    assert ask(url, "GET", "/models")[1]["selected"] == {"name": "small:4b", "digest": B}
+    assert ask(url, "GET", "/models")[1]["selected"] == choosing("small:4b", B)
     host.tags.pop()
     assert ask(url, "POST", "/read", reading()) == (503, {"reason": "changed"})
     assert host.chats == []
+
+
+def test_a_choice_made_with_another_database_is_not_used_until_it_is_made_again(url, host):
+    ask(url, "POST", "/select", choosing("small:4b", B, OTHER))
+    assert ask(url, "POST", "/read", reading()) == (503, {"reason": "restored"})
+    assert host.chats == []
+    # It is still told, so that the settings can say what happened. The restored database is then chosen for.
+    assert ask(url, "GET", "/models")[1]["selected"] == choosing("small:4b", B, OTHER)
+    ask(url, "POST", "/select", choosing("small:4b", B))
+    assert ask(url, "POST", "/read", reading())[0] == 200
+    assert ask(url, "POST", "/read", reading(stamp=OTHER)) == (503, {"reason": "restored"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "small:4b", "digest": B},
+        choosing("small:4b", B, "x"),
+        choosing("small:4b", B, 1),
+        {"stamp": HERE},
+    ],
+)
+def test_a_choice_without_the_database_it_is_for_is_refused(url, body):
+    assert ask(url, "POST", "/select", body)[0] == 403
+
+
+def test_the_choice_can_be_read_back_when_ollama_does_not_answer(url, host):
+    ask(url, "POST", "/select", choosing("small:4b", B))
+    host.status = 500
+    assert ask(url, "GET", "/models")[0] == 503
+    assert ask(url, "GET", "/choice") == (200, {"selected": choosing("small:4b", B)})
+
+
+def test_a_choice_that_took_too_long_is_not_written_afterwards(tmp_path, monkeypatch):
+    with relay.Relay(("127.0.0.1", 0), choice=tmp_path / "choice.json") as server:
+        clock = [0.0]
+        monkeypatch.setattr(relay.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(server, "find", lambda *a: clock.__setitem__(0, 11.0))
+        with pytest.raises(TimeoutError):
+            server.select("small:4b", B, HERE)
+        assert server.selected() is None
 
 
 def test_the_request_to_the_model_is_the_relays_own(url, host):
@@ -216,7 +262,8 @@ def test_the_request_to_the_model_is_the_relays_own(url, host):
 
 
 def test_a_question_gets_its_own_fixed_request_and_only_known_answers(url, host):
-    ask(url, "POST", "/select", {"name": "small:4b", "digest": B})
+    ask(url, "POST", "/select", choosing("small:4b", B))
+    assert ask(url, "POST", "/ask", reading("x", stamp=OTHER)) == (503, {"reason": "restored"})
     host.content = json.dumps(
         {"want": "last", "type": "medicine", "name": " doliprane ", "period": "ever", "x": 1}
     )
@@ -266,6 +313,8 @@ def test_a_model_in_memory_is_asked_with_the_context_it_already_has(url, host, c
         reading(chosen={"name": "small:4b"}),
         reading(chosen={"name": "../etc", "digest": B}),
         reading(chosen="small:4b"),
+        reading(stamp=None),
+        reading(stamp="1"),
         [],
     ],
 )
@@ -310,7 +359,7 @@ def test_a_cut_off_answer_and_a_host_error_are_failures(url, host):
 
 
 def test_a_slow_model_ends_at_the_limit_and_the_next_request_is_served(url, host, monkeypatch):
-    ask(url, "POST", "/select", {"name": "small:4b", "digest": B})
+    ask(url, "POST", "/select", choosing("small:4b", B))
     monkeypatch.setattr(wire, "READ_SECONDS", 1)
     host.wait = 3
     started = time.monotonic()
@@ -321,7 +370,7 @@ def test_a_slow_model_ends_at_the_limit_and_the_next_request_is_served(url, host
 
 
 def test_the_second_parent_waits_for_a_turn(url, host):
-    ask(url, "POST", "/select", {"name": "small:4b", "digest": B})
+    ask(url, "POST", "/select", choosing("small:4b", B))
     host.wait = 0.5
     found = []
     threads = [
@@ -337,10 +386,17 @@ def test_the_second_parent_waits_for_a_turn(url, host):
 
 def test_the_choice_survives_a_restart_and_a_damaged_file_means_the_rules(tmp_path):
     path = tmp_path / "choice.json"
-    path.write_bytes(wire.dumps({"name": "small:4b", "digest": B}))
+    path.write_bytes(wire.dumps(choosing("small:4b", B)))
     with relay.Relay(("127.0.0.1", 0), choice=path) as server:
-        assert server.selected() == {"name": "small:4b", "digest": B}
-        for damaged in (b"", b"{", b'{"name":"x"}', b'{"name":"small:4b","digest":"b"}', b"[1]"):
+        assert server.selected() == choosing("small:4b", B)
+        for damaged in (
+            b"",
+            b"{",
+            b'{"name":"x"}',
+            b'{"name":"small:4b","digest":"b"}',
+            b"[1]",
+            wire.dumps({"name": "small:4b", "digest": B}),
+        ):
             path.write_bytes(damaged)
             assert server.selected() is None
 

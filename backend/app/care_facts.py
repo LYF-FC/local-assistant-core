@@ -275,8 +275,14 @@ def nothing(request: dict, period: Period) -> Answer:
 
 
 def answer(
-    request: dict, facts: list[Fact], period: Period, now: datetime, zone: ZoneInfo
+    request: dict,
+    facts: list[Fact],
+    period: Period,
+    now: datetime,
+    zone: ZoneInfo,
+    seen_from: date | None = None,
 ) -> Answer:
+    """``seen_from``: older entries exist and were not read. "First" and "nothing" then hold only from that day on."""
     want = request["want"]
     if request["type"] == "sleep" and want in ("total", "usual") and "kind" not in request:
         return answer_sleep(want, facts, period, now, zone)
@@ -291,7 +297,8 @@ def answer(
             return Answer(f"{len(found)} recorded, all without a date.", ids)
         one = dated[-1 if want == "last" else 0]
         lead = "Last" if want == "last" else "First"
-        text = f"{lead} {subject(request, False)}: {when(one, now, zone)}{ago(one, now)}. {capital(describe(one))}."
+        limited = f" since {seen_from}" if seen_from and want == "first" else ""
+        text = f"{lead} {subject(request, False)}{limited}: {when(one, now, zone)}{ago(one, now)}. {capital(describe(one))}."
         doubt = doubts(facts, found, one, zone) if want == "last" else []
         if doubt:
             text += f" There may be a later one: {len(doubt)} without a time or a name."
@@ -302,7 +309,7 @@ def answer(
         said = f"Yes, recorded {times}. " + (
             f"{capital(when(first, now, zone))}."
             if len(found) == 1
-            else f"First {when(first, now, zone)}, last {when(last, now, zone)}."
+            else f"First{f' since {seen_from}' if seen_from else ''} {when(first, now, zone)}, last {when(last, now, zone)}."
         )
         return Answer(said, ids)
     if want == "total" and request["type"] == "sleep":

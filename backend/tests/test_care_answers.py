@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 from test_care_journal import clock, confirm, void_body, world  # noqa: F401
 
-from app import care_model
+from app import care_answers, care_model
 from app import care_model_wire as wire
 from app.config import settings
 from app.models import AuditEvent, CareEntry
@@ -72,7 +72,9 @@ def test_the_model_gets_the_question_and_never_the_journal(world, monkeypatch):
     text = "roughly what quantity of milk went down so far"
     body = ask(a, world, text).json()
     assert body["text"].startswith("180 ml today") and body["reader"]["model"] == "qwen4:synthetic"
-    assert calls == [("/ask", {"now": "2026-12-22 16:00", "text": text, "model": None})]
+    ((path, sent),) = calls
+    assert path == "/ask" and len(sent.pop("stamp")) == 64
+    assert sent == {"now": "2026-12-22 16:00", "text": text, "model": None}
     # What the rules understand needs no model.
     ask(a, world, "How much milk today?")
     ask(a, world, text, reader="rules")
@@ -84,6 +86,29 @@ def test_the_model_gets_the_question_and_never_the_journal(world, monkeypatch):
     monkeypatch.setattr(care_model, "ask", down)
     body = ask(a, world, text).json()
     assert body["understood"] is False and body["reader"]["reason"] == "slow"
+
+
+def test_older_entries_that_were_not_read_are_said(world, monkeypatch):
+    a = world.actor("parent-a")
+    pear = {
+        "type": "feeding",
+        "occurrence": {"precision": "exact", "at": "2026-12-01T11:00:00Z"},
+        "values": {"kind": "solid", "foods": ["pear"]},
+    }
+    again = {**pear, "occurrence": {"precision": "exact", "at": "2026-12-20T11:00:00Z"}}
+    assert confirm(a, world, [pear, again, MILK]).status_code == 201
+    assert "2026-12-01" in ask(a, world, "When was the first pear?").json()["text"]
+    monkeypatch.setattr(care_answers, "MOST", 2)
+    text = ask(a, world, "When was the first pear?").json()["text"]
+    assert text.startswith("First pear since 2026-12-20: ") and "2026-12-01" not in text
+    assert text.endswith("so there may be more before.")
+    text = ask(a, world, "Has he had kiwi?").json()["text"]
+    assert "since 2026-12-20" in text and text.endswith("so there may be more before.")
+    assert confirm(a, world, [DOSE]).status_code == 201
+    # Only entries of the kind that is asked for count towards the limit.
+    assert "not looked at" not in ask(a, world, "When was the last Doliprane?").json()["text"]
+    # A day that was read completely needs no warning.
+    assert ask(a, world, "How much milk today?").json()["text"].startswith("180 ml today")
 
 
 def test_the_handover_and_the_doctors_page(world):

@@ -305,6 +305,13 @@ PYLANES
   guarded_start
   opens 'with a new record'
   compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BUTLER_ERASURE_FOLDER/older.dump"
+  # Spec 143: a restore of the database ends the choice of a model, although the relay's own volume survives it.
+  model_stamp() { compose run --rm -T migrate python -c 'from app.care_model import database_stamp
+from app.db import SessionLocal
+with SessionLocal() as db:
+    print(database_stamp(db))' | tr -d '\r'; }
+  STAMP=$(model_stamp)
+  [[ "$STAMP" =~ ^[a-f0-9]{64}$ && "$(model_stamp)" == "$STAMP" ]]
   CARE_JOURNAL=$(compose run --rm -T migrate python -c 'from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import CareJournal
@@ -357,6 +364,7 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
   stopped
   guarded_start
   opens 'after the recovery steps'
+  [[ "$(model_stamp)" =~ ^[a-f0-9]{64}$ && "$(model_stamp)" != "$STAMP" ]] || { echo 'The restored database looks like the old one' >&2; exit 1; }
   # The database comes up after the API, as it can after a restart of the computer: the API waits and then opens.
   compose stop postgres
   docker restart "$API_CONTAINER"

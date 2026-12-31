@@ -20,9 +20,11 @@ export default function CareModelPanel({ session, onUnauthorized }: { session: S
     try { await action(controller.signal); }
     catch (err) {
       if (controller.signal.aborted) return;
-      setError(err instanceof ModelError ? err.message : "The settings are unavailable. Try again.");
-      if (err instanceof ModelError && err.status === 401) onUnauthorized();
-      if (err instanceof ModelError && err.status === 409) await readModels(session, controller.signal).then(next => { if (!controller.signal.aborted) setSettings(next); }).catch(() => undefined);
+      const told = err instanceof ModelError ? err : null, lost = what === "choose" && (!told || told.status >= 500);
+      setError(lost ? "The connection was lost. The model may have been changed: the list shows which one is in use. If it does not load, reload it." : told?.message ?? "The settings are unavailable. Try again.");
+      if (told?.status === 401) onUnauthorized();
+      if (lost) setSettings(null); // What was shown before may no longer be true.
+      if (lost || told?.status === 409) await readModels(session, controller.signal).then(next => { if (!controller.signal.aborted) setSettings(next); }).catch(() => undefined);
     }
     finally { if (active.current === controller) setBusy(""); }
   }, [session, onUnauthorized]);
@@ -37,7 +39,7 @@ export default function CareModelPanel({ session, onUnauthorized }: { session: S
     const result = await tryModel(session, { name: model.name, digest: model.digest }, signal);
     if (!signal.aborted) setTrials(old => ({ ...old, [model.digest]: trialText(result) }));
   });
-  const uses = (m: LocalModel) => settings?.selected?.name === m.name && settings.selected.digest === m.digest;
+  const uses = (m: LocalModel) => settings?.state !== "restored" && settings?.selected?.name === m.name && settings.selected.digest === m.digest;
   const usable = settings !== null && !["off", "slow", "failed", "busy"].includes(settings.state);
 
   return <section className="memory-panel" aria-label="AI model settings"><h2>AI model settings</h2>

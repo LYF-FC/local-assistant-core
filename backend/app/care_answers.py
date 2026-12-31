@@ -19,9 +19,17 @@ MOST = 4000
 SHOWN = 20
 
 
-def load(db, journal_id, since: datetime | None = None, first: date | None = None):
-    """Live entries as facts, newest first, with whether some were left out."""
+def load(
+    db,
+    journal_id,
+    since: datetime | None = None,
+    first: date | None = None,
+    entry_type: str | None = None,
+):
+    """Live entries as facts, newest first, with whether older ones were left out."""
     query = care.pairs(journal_id)
+    if entry_type is not None:
+        query = query.where(CareEntry.entry_type == entry_type)
     if since is not None:
         query = query.where(
             or_(
@@ -32,8 +40,11 @@ def load(db, journal_id, since: datetime | None = None, first: date | None = Non
             )
         )
     rows = db.execute(
+        # Entries without a time come first, so that only older entries with a time can be left out.
         query.order_by(
-            CareEntryRevision.occurred_at.desc(), CareEntry.confirmed_at.desc(), CareEntry.entry_id
+            CareEntryRevision.occurred_at.desc().nulls_first(),
+            CareEntry.confirmed_at.desc(),
+            CareEntry.entry_id,
         ).limit(MOST + 1)
     ).all()
     known = {str(head.entry_id): (head, rev) for head, rev in rows[:MOST]}
@@ -106,16 +117,31 @@ def ask(db, token, csrf, body: t.AskRequest, reading: dict | None = None):
         # A night needs the evening before the period.
         since = period.start - timedelta(days=2) if period.start else None
         found, known, cut = load(
-            db, body.journal_id, since, since.astimezone(zone).date() if since else None
+            db,
+            body.journal_id,
+            since,
+            since.astimezone(zone).date() if since else None,
+            None if request["type"] == "any" else request["type"],
         )
-        answer = facts.answer(request, found, period, now, zone)
+        seen_from = None
+        if cut:
+            times = [f.at for f in found if f.at is not None]
+            start = min(times) if times else now
+            if period.start is None or period.start < start:
+                # What is left out is older than this moment: nothing is said about the time before it.
+                seen_from = start.astimezone(zone).date()
+                said = period.said if period.start else f"since {seen_from}"
+                period = facts.Period(said, start, period.end)
+        answer = facts.answer(request, found, period, now, zone, seen_from)
         text, ids = answer.text, answer.entry_ids
         if advice:
             text = f"Butler does not advise. {text}"
         if request["type"] == "medicine" and request["want"] == "last" and "name" in request:
             text += next_dose(db, body.journal_id, request["name"], now, zone)
-        if cut:
-            text += f" Only the latest {MOST} entries were looked at."
+        if seen_from:
+            text += (
+                f" Older entries than {seen_from} were not looked at, so there may be more before."
+            )
         entries = care.entry_views(db, body.journal_id, [known[i] for i in ids[-SHOWN:]])
     session.last_seen_at = now
     care.audit(db, user, "care.question_answered", body.journal_id, answered=bool(request))

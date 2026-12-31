@@ -91,18 +91,30 @@ def doses(body: t.DoseHistoryRequest, request: Request, db: Annotated[Session, D
     return execute(db, request, lambda token, csrf: reminders.doses(db, token, csrf, body))
 
 
+def allowed_to_ask(db, request, body) -> identity.Result:
+    """Before a text leaves for the model: who asks, the journal's timezone and which database this is."""
+    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
+
+    def operation():
+        found = care.draft_allowed(db, token, csrf, body)
+        if found.status == 200:
+            found.payload["stamp"] = care_model.database_stamp(db)
+        return found
+
+    return run(db, request, operation, unsafe=True)
+
+
 @router.post("/draft")
 def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     if body.reader == "rules" or not settings.childcare_model_enabled:
         return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
-    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
-    allowed = run(db, request, lambda: care.draft_allowed(db, token, csrf, body), unsafe=True)
+    allowed = allowed_to_ask(db, request, body)
     if allowed.status != 200:
         return JSONResponse(allowed.payload, status_code=allowed.status)
     # No transaction is open while the model reads. Access is checked again before anything is shown.
     try:
         zone = ZoneInfo(allowed.payload["timezone"])
-        reading = care_model.read(body.text, identity.now_utc(), zone)
+        reading = care_model.read(body.text, identity.now_utc(), zone, allowed.payload["stamp"])
     except care_model.wire.Unavailable as error:
         reading = {"reader": care_model.rules_reader(error.reason)}
     return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body, reading))
@@ -117,13 +129,14 @@ def ask(body: t.AskRequest, request: Request, db: Annotated[Session, Depends(get
         or care_questions.by_rules(body.text)
     ):
         return execute(db, request, lambda token, csrf: care_answers.ask(db, token, csrf, body))
-    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
-    allowed = run(db, request, lambda: care.draft_allowed(db, token, csrf, body), unsafe=True)
+    allowed = allowed_to_ask(db, request, body)
     if allowed.status != 200:
         return JSONResponse(allowed.payload, status_code=allowed.status)
     try:
         zone = ZoneInfo(allowed.payload["timezone"])
-        reading = care_model.read_question(body.text, identity.now_utc(), zone)
+        reading = care_model.read_question(
+            body.text, identity.now_utc(), zone, allowed.payload["stamp"]
+        )
     except care_model.wire.Unavailable as error:
         reading = {"reader": care_model.rules_reader(error.reason)}
     return execute(

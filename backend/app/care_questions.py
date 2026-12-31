@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from app import care_proposals as rules
 from app.care_facts import Period
-from app.care_types import SAME_MEDICINE
+from app.care_types import SAME_MEDICINE, medicine_identity
 
 STARTS = re.compile(
     r"^\s*(?:when|what|which|how|did|does|has|have|is|was|were|can|could|should|may"
@@ -145,17 +145,97 @@ def by_rules(text: str) -> dict:
     return {} if re.search(r"[a-z0-9]{2,}", rest) else request
 
 
+# A time the fixed periods cannot express. A model may not turn it into one of them.
+OTHER_TIME = re.compile(
+    r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)s?\b"
+    r"|\b(?:lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\b"
+    r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b"
+    r"|\b(?:janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre)\b"
+    r"|\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b"
+    r"|\b(?:morning|afternoon|evening|tonight|matin|apres-midi|soir|manana|tarde|noon|midnight|midi|minuit)\b"
+    r"|\b(?:weekend|week-end|fortnight|year|annee|ano|avant-hier|anteayer|before yesterday|birthday)\b"
+    r"|\b(?:since|before|after|between|depuis|avant|apres|entre|desde|antes|despues)\b"
+    r"|\b(?:\d+|two|three|four|five|six|deux|trois|quatre|cinq|dos|tres|cuatro|cinco)\s*(?:h|hours?|heures?|horas?|days?|jours?|dias?|weeks?|semaines?|semanas?|months?|mois|mes(?:es)?)\b"
+    r"|\b\d{1,2}(?::\d{2}|h\d{0,2}|/\d{1,2})\b|\bin may\b"
+)
+
+
+def said_kind(folded: str, entry_type: str) -> str | None:
+    """The kind the parent's own words name, when they name exactly one."""
+    singular = re.sub(r"\b([a-z]{3,})s\b", r"\1", folded)
+    tables = {
+        "hygiene": rules.HYGIENE_KIND,
+        "mood": rules.MOOD_WORDS,
+        "diaper": {"wet": rules.DIAPER_WET, "dirty": rules.DIAPER_DIRTY},
+        "feeding": {"bottle": ("bottle", "biberon"), "breast": ("breast", "breastfeed", "tetee")},
+        "sleep": {"nap": ("nap", "sieste", "siesta")},
+    }
+    found = [
+        kind
+        for kind, words in tables.get(entry_type, {}).items()
+        if rules.has(folded, words) or rules.has(singular, words)
+    ]
+    if entry_type == "medicine" and rules.VITAMIN.search(folded):
+        found.append("vitamin")
+    return found[0] if len(found) == 1 else None
+
+
+def said_name(folded: str, entry_type: str) -> str | None:
+    if entry_type == "medicine":
+        vitamin = rules.VITAMIN.search(folded)
+        if vitamin:
+            return f"vitamin {vitamin['l'].upper()}"
+        names = {w for w in re.findall(r"[a-z]+", folded) if w in SAME_MEDICINE}
+        return names.pop().capitalize() if len(names) == 1 else None
+    if entry_type == "symptom":
+        names = [w for w in rules.SYMPTOM_NAME if rules.has(folded, (w,))]
+        return names[0] if len(names) == 1 else None
+    return None
+
+
 def checked(request: dict, text: str) -> dict:
-    """A model's request, without what the parent did not say. ``{}`` when that leaves another question."""
+    """A model's request, held to the parent's words. ``{}`` when it asks for something else than they say.
+
+    What the words name stands: the period, the kind of entry, its kind and the medicine. The model only fills in what
+    the rules could not read, and the answer always says what it looked for.
+    """
     if not request:
         return {}
-    found = {k: v for k, v in request.items() if k in ("want", "type", "period", "kind")}
-    name = request.get("name")
+    folded = re.sub(r"\s+", " ", rules.fold(text).replace("’", "'"))
+    singular = re.sub(r"\b([a-z]{3,})s\b", r"\1", folded)
+    found = {k: v for k, v in request.items() if k in ("want", "type", "period")}
+    types = {*rules.classify(folded), *rules.classify(singular)}
+    if types and found["type"] not in types:
+        return {}
+    spans = [name for name, pattern in SPANS if re.search(pattern, folded)]
+    rest = folded
+    for _, pattern in SPANS:
+        rest = re.sub(pattern, " ", rest)
+    if len(spans) > 1 or OTHER_TIME.search(re.sub(r"\bsince when\b|\bdepuis quand\b", " ", rest)):
+        return {}
+    if spans:
+        found["period"] = spans[0]
+    for want, pattern in WANT[:2]:
+        if re.search(pattern, folded) and found["want"] != want:
+            return {}
+    kind = said_kind(folded, found["type"])
+    if kind and found["type"] != "medicine":
+        found["kind"] = kind
+    if found["type"] == "medicine":
+        named = {SAME_MEDICINE[w] for w in re.findall(r"[a-z]+", folded) if w in SAME_MEDICINE}
+        if len(named) + len(rules.VITAMIN.findall(folded)) > 1:
+            return {}
+    name, told = request.get("name"), said_name(folded, found["type"])
     if name is not None:
-        words, said = rules.fold(name).split(), rules.fold(text)
-        if not all(re.search(rf"(?<![a-z]){re.escape(w)}", said) for w in words):
+        if not all(
+            re.search(rf"(?<![a-z]){re.escape(w)}", folded) for w in rules.fold(name).split()
+        ):
             return {}
         found["name"] = name
+    if told and not (name is not None and medicine_identity(name) == medicine_identity(told)):
+        if name is not None and found["type"] == "medicine":
+            return {}  # two medicines, or a name the rules read in another way
+        found["name"] = told
     if found["want"] == "usual" and found["type"] != "sleep":
         found["want"] = "list"
     return found
