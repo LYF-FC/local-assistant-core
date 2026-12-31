@@ -379,6 +379,8 @@ compose run --rm -T migrate python - container_before < scripts/recovery-assessm
 compose run --rm -T migrate python - container < scripts/restored-session-fixtures.py
 compose run --rm -T migrate python - container_after < scripts/recovery-assessment-fixtures.py
 compose run --rm -T migrate python - < scripts/restored-credential-fixtures.py
+# Isolated production-class recovery quarantine (spec 144, number provisional): own project, server and volume.
+bash scripts/test-isolated-recovery.sh
 compose run --rm -T migrate python - container < scripts/work-source-withdrawal-fixtures.py
 compose run --rm -T migrate python - container < scripts/work-source-checkpoint-fixtures.py
 # Nightly backup (spec 125): real pg_dump, pg_restore --list and `alembic heads` against this disposable stack.
