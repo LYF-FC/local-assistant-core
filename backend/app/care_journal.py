@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, exists, or_, select, text
 from sqlalchemy.orm import aliased
 
-from app import care_foods, care_nights, care_proposals, identity
+from app import care_changes, care_foods, care_nights, care_proposals, identity
 from app import care_types as t
 from app.models import (
     AuthSession,
@@ -259,6 +259,7 @@ def find_candidate(
     *,
     any_actor: bool = False,
     reviewed_source: str | None = None,
+    exclude: uuid.UUID | None = None,
 ):
     """Best likely duplicate to ask about (open question Q1, owner decision C9, spec 130).
 
@@ -270,6 +271,8 @@ def find_candidate(
     import does not ask about the ones it saved before (``reviewed_source``). Another note is always checked.
     """
     base = pairs(journal_id).where(CareEntry.entry_type == entry_type)
+    if exclude is not None:  # an entry that is being corrected is not its own duplicate
+        base = base.where(CareEntry.entry_id != exclude)
     if reviewed_source is not None:
         base = base.where(~from_reviewed_source(CareEntry.entry_id, reviewed_source))
     others = [] if any_actor else [CareEntry.actor_id != user_id]
@@ -892,6 +895,8 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
     proposals = reading.get("proposals")
     if proposals is None:
         proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
+    if body.as_entry:
+        proposals = care_changes.without_opening(proposals)
     for proposal in proposals:
         proposal["possible_duplicate"] = None
         unconfirmed = proposal.pop("model_only", False)
@@ -907,8 +912,12 @@ def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
         if found:
             proposal["possible_duplicate"] = one_view(db, journal.id, found)
         # Spec 145: ready for a save without a tap, if this parent switched that on.
+        # Never for a text that read like a correction (spec 146): the parent sees it first.
         proposal["at_once"] = (
-            not found and not unconfirmed and t.fits_at_once(proposal["type"], resolved, now)
+            not body.as_entry
+            and not found
+            and not unconfirmed
+            and t.fits_at_once(proposal["type"], resolved, now)
         )
     session.last_seen_at = now
     reader = reading.get("reader")

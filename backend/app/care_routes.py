@@ -8,7 +8,16 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import care_answers, care_import, care_model, care_questions, care_reviewed, identity
+from app import (
+    care_answers,
+    care_changes,
+    care_corrections,
+    care_import,
+    care_model,
+    care_questions,
+    care_reviewed,
+    identity,
+)
 from app import care_journal as care
 from app import care_reminders as reminders
 from app import care_types as t
@@ -106,6 +115,11 @@ def allowed_to_ask(db, request, body) -> identity.Result:
 
 @router.post("/draft")
 def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    if not body.as_entry and (change := care_changes.recognise(body.text)):
+        # Spec 146: "no, it was 150". The rules alone read it, and nothing is changed here.
+        return execute(
+            db, request, lambda token, csrf: care_corrections.propose(db, token, csrf, body, change)
+        )
     if body.reader == "rules" or not settings.childcare_model_enabled:
         return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
     allowed = allowed_to_ask(db, request, body)
