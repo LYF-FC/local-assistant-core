@@ -105,6 +105,9 @@ class Option:
 class Found:
     items: list[Item] = field(default_factory=list)
     more: bool = False
+    unclear: bool = (
+        False  # the words name more than one thing, or something that was not understood
+    )
 
 
 def plain(text: str) -> str:
@@ -231,6 +234,27 @@ def without_times(text: str) -> str:
     return text
 
 
+TODAY = r"\b(?:today|aujourd'?\s?hui|hoy)\b"
+YESTERDAY = r"\b(?:yesterday|hier|ayer)\b"
+POINTING = re.compile(
+    rf"\b(?:{_LAST}|the|my|his|her|baby'?s?|le|la|les|el|los|las|du|de|des|del|this|that|ce|cette|este|esta|a|an|un|une|una"
+    r"|one|entry|entree|entrada|dose|dosis|prise|from|at|of|as|que|comme|como|in|for|wet|dirty|both|dry|cela|again)\b|\bl'|\bd'|\bqu'|[,.;:'-]"
+)
+
+
+def told_completely(target: str, entry_type: str, name: str | None) -> bool:
+    """Every word of the target was understood: "the bottle from Monday" is not just any bottle."""
+    rest = without_times(target)
+    for pattern in (TODAY, YESTERDAY, rules.MEAL.pattern, rules.NAP.pattern):
+        rest = re.sub(pattern, " ", rest)
+    words = [*rules.KEYWORDS[entry_type], *rules.DIAPER_WET, *rules.DIAPER_DIRTY, *rules.DIAPER_DRY]
+    if name:
+        words += re.findall(r"[a-z]+", rules.fold(name))
+    for word in sorted({rules.fold(w) for w in words}, key=len, reverse=True):
+        rest = re.sub(rf"(?<![a-z]){re.escape(word)}s?(?![a-z])", " ", rest)
+    return not re.search(r"[a-z0-9]", POINTING.sub(" ", rest))
+
+
 def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Found:
     """The recent entries the words fit, newest first. ``items`` are those of the last 48 hours."""
     items = sorted(items, key=lambda i: (i.at or i.saved_at, i.entry_id), reverse=True)
@@ -242,16 +266,20 @@ def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Fo
     target = change.target
     kinds = kinds_of(target)
     if len(kinds) != 1:
-        return Found()
+        return Found(unclear=True)
     kind, name = said_kind(target, kinds[0]), said_name(target, kinds[0])
     meal = rules.MEAL.search(target) if kinds[0] == "feeding" else None
     today = now.astimezone(zone).date()
     day = None
-    if re.search(r"\b(?:yesterday|hier|ayer)\b", target):
+    if re.search(YESTERDAY, target):
         day = today - timedelta(days=1)
-    elif re.search(r"\b(?:today|aujourd'?\s?hui|hoy)\b", target):
+    elif re.search(TODAY, target):
         day = today
     times = clocks(target)
+    days = [bool(re.search(pattern, target)) for pattern in (TODAY, YESTERDAY)]
+    if len(times) > 1 or all(days) or not told_completely(target, kinds[0], name):
+        # Never the first of several: the parent has to say which one.
+        return Found(unclear=True)
 
     def fits(i: Item) -> bool:
         if i.type != kinds[0] or (day and i.day(zone) != day):
