@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, text
 
-from app import care_medicines, care_reminders
+from app import care_erasure, care_journal, care_medicines, care_reminders
 from app.config import settings
 from app.db import SessionLocal
 from app.manage import set_scope
@@ -27,7 +27,7 @@ from app.models import (
 assert settings.env == "test" and settings.postgres_db in {"butler_test", "butler_test_restore"}
 assert settings.postgres_user == "postgres"
 phase = sys.argv[1]
-assert phase in {"seed", "check"}
+assert phase in {"seed", "check", "export", "gone"}
 
 
 def key(name: str):
@@ -58,8 +58,19 @@ VALUES = {
     "slot": "2026-01-03 08:00",
 }
 
+if phase == "export":  # the complete file, as a parent would have downloaded it (spec 142)
+    with SessionLocal() as db:
+        document, _ = care_journal.export_document(db, db.get(CareJournal, JOURNAL))
+    sys.stdout.buffer.write(care_journal.export_bytes(document))
+    raise SystemExit(0)
+
 with SessionLocal.begin() as db:
-    if phase == "seed":
+    if phase == "gone":
+        assert db.get(CareJournal, JOURNAL) is None
+        for model in care_erasure.OWNED:
+            found = select(func.count()).select_from(model).where(model.journal_id == JOURNAL)
+            assert db.scalar(found) == 0, model.__tablename__
+    elif phase == "seed":
         parent = User(
             id=PARENT,
             slug="synthetic-care-restore",

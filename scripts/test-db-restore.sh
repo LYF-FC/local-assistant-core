@@ -343,6 +343,41 @@ done
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/calendar-provider-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/routine-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py check)
+# Spec 142: a journal erased after the dump comes back with the restore. The record, which is not in the dump, finds it.
+ERASURE_FOLDER=$(mktemp -d)
+ERASURES="$ERASURE_FOLDER/erased-journals.jsonl"
+CARE_JOURNAL=dd80d246-75ff-5faf-9385-d7197137d211
+erasure() { (cd backend && BUTLER_POSTGRES_DB="$1" uv run --locked python -m app.care_erasure --environment test "${@:2}" --record "$ERASURES"); }
+erasure butler_test init
+cp "$ERASURES" "$ERASURE_FOLDER/older-record.jsonl"
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py export) > "$ERASURE_FOLDER/export.json"
+erasure butler_test erase --journal-id "$CARE_JOURNAL" --confirm "$CARE_JOURNAL" < "$ERASURE_FOLDER/export.json" | grep '^Erased\. *$'
+(cd backend && uv run --locked python ../scripts/care-restore-fixtures.py gone)
+erasure butler_test check
+# The API's own account reads the erased ids from a comment, which a dump has to carry.
+docker exec "$CONTAINER_ID" pg_dump -U postgres -d butler_test --section=post-data -t care_journals | grep -c "butler-care-erasures 1 $CARE_JOURNAL" >/dev/null
+# A backup made after the erase, restored: the journal is gone, and the ids came along. The API's own account, through the
+# API's own entrypoint, starts with the newest record and stays closed with an older copy of it.
+docker exec "$CONTAINER_ID" createdb -U postgres butler_test_after_erase
+docker exec "$CONTAINER_ID" pg_dump -U postgres -d butler_test --format=custom > "$ERASURE_FOLDER/after.dump"
+docker exec -i "$CONTAINER_ID" pg_restore -U postgres -d butler_test_after_erase --exit-on-error < "$ERASURE_FOLDER/after.dump"
+api_start() {
+  (cd backend && BUTLER_POSTGRES_DB=butler_test_after_erase BUTLER_POSTGRES_USER=butler_runtime \
+    BUTLER_POSTGRES_PASSWORD=synthetic-runtime-password-only-0123456789 \
+    uv run --locked timeout 20 python -m app.erasure_gate "$1" echo 'synthetic API started' 2>&1)
+}
+[[ "$(api_start "$ERASURES")" == *'synthetic API started' ]]
+code=0; SAID=$(api_start "$ERASURE_FOLDER/older-record.jsonl") || code=$?
+[[ "$code" == 124 && "$SAID" == *'The record is an old copy'* && "$SAID" != *'synthetic API started'* ]] || {
+  echo "The API's account accepted an older record on a restored database (exit $code): $SAID" >&2; exit 1; }
+docker exec "$CONTAINER_ID" dropdb -U postgres butler_test_after_erase
+code=0; erasure butler_test_restore check || code=$?
+[[ "$code" == 3 ]] || { echo "The restored older backup was not recognised (exit $code)" >&2; exit 1; }
+erasure butler_test_restore reconcile
+(cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/care-restore-fixtures.py gone)
+erasure butler_test_restore check
+[[ "$(docker exec "$CONTAINER_ID" psql -U postgres -d butler_test -Atc "SELECT has_table_privilege('butler_runtime', 'care_entries', 'DELETE') OR has_table_privilege('butler_runtime', 'care_journals', 'DELETE')")" == f ]]
+rm -rf "$ERASURE_FOLDER"
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/invoice-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/filing-restore-fixtures.py check)
 (cd backend && BUTLER_POSTGRES_DB=butler_test_restore uv run --locked python ../scripts/email-intake-restore-fixtures.py check)

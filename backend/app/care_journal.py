@@ -1331,17 +1331,11 @@ def export_bytes(document: dict) -> bytes:
     return t.canonical_json(document) + b"\n"
 
 
-def export_journal(db, token, csrf, body: t.JournalOnly):
-    """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
-    its full revision history, the confirmation receipts, the food decisions, the medicine plans and the cleared
-    reminders. Draft text is never stored, so it cannot be
-    in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
-    and the audit row is committed before the file is released. The file carries no export time."""
-    current = authority(db, token, csrf, body.journal_id, write=True)
-    if isinstance(current, identity.Result):
-        return current
-    user, session = current
-    journal = load_journal(db, body.journal_id)
+def export_document(db, journal: CareJournal) -> tuple[dict, dict[str, int]]:
+    """The journal's one file and its counts, from the database as it is now. The caller holds the journal lock.
+
+    The operator's full erase (spec 142) builds the same file, to be sure that a parent holds all of it.
+    """
     heads = list(
         db.scalars(
             select(CareEntry)
@@ -1437,19 +1431,36 @@ def export_journal(db, token, csrf, body: t.JournalOnly):
         "medicine_plans": plans,
         "reminder_marks": marks,
     }
+    counts = {
+        "entry_count": len(heads),
+        "revision_count": sum(len(v) for v in revisions.values()),
+        "receipt_count": len(receipts),
+        "food_decision_count": len(decisions),
+        "plan_version_count": len(plans),
+        "reminder_mark_count": len(marks),
+    }
+    return document, counts
+
+
+def export_journal(db, token, csrf, body: t.JournalOnly):
+    """Everything the caller can already read in one journal: every confirmed entry (voided ones too) with
+    its full revision history, the confirmation receipts, the food decisions, the medicine plans and the cleared
+    reminders. Draft text is never stored, so it cannot be
+    in the file. Takes the journal lock, like a write, so a revocation committed first refuses the export
+    and the audit row is committed before the file is released. The file carries no export time."""
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    document, counts = export_document(db, load_journal(db, body.journal_id))
     session.last_seen_at = identity.now_utc()
     # Counts and a digest of the file, never entry ids, values or notes.
     audit(
         db,
         user,
         "care.journal_exported",
-        journal.id,
-        entry_count=len(heads),
-        revision_count=sum(len(v) for v in revisions.values()),
-        receipt_count=len(receipts),
-        food_decision_count=len(decisions),
-        plan_version_count=len(plans),
-        reminder_mark_count=len(marks),
+        body.journal_id,
+        **counts,
         export_sha256=hashlib.sha256(export_bytes(document)).hexdigest(),
     )
     return identity.Result(200, document)
