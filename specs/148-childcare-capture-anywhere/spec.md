@@ -2,7 +2,7 @@
 
 **Status:** design, 31 December 2026. Nothing is built. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
 
-Two steps. The first needs no new access. **The second needs the owner's approval:** a migration, a grant and a key on each phone.
+Two steps. The first needs no new access. The second was approved in purpose on 31 December 2026; **its migration, its grant and the route that accepts a phone's key are each shown to the owner on the exact change before the merge.**
 
 ## Step A: one press to speak
 

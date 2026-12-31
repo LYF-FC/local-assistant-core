@@ -2,7 +2,7 @@
 
 **Status:** design, 31 December 2026. Nothing is built. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
 
-**Owner approval needed before building:** a migration, a grant and new outbound access to Apple's push service.
+**Owner approval:** the purpose and building on a branch were approved on 31 December 2026. Still needed, each on the exact change before the merge: the migration, the grant and the new outbound access to Apple's push service. Then a yes to switching it on.
 
 ## What the parents see
 
@@ -19,7 +19,19 @@
 - **R8** The message is encrypted for the phone. Apple can see that a message was sent, when and to which phone, not its text.
 - **R9** One table holds each phone's push address and keys. They are secrets: never shown, never logged, never in an export.
 - **R10** Revoking a phone's sign-in removes its address. An address that Apple refuses is switched off, not tried again.
-- **R11** The existing delivery record is extended with this channel, so a crash never sends twice.
+- **R11** The existing delivery record is extended with this channel. Before each send the sender records "sending" and commits; after it, what Apple answered.
+
+### When it is not known whether a send arrived
+
+A push service cannot promise exactly one. If the connection breaks or Butler stops after sending and before the answer is stored, the message may or may not have been accepted.
+
+- **R12** Such a send is recorded as **not known**, never as sent or failed. At a restart, every "sending" without an answer becomes "not known".
+- **R13** A "not known" send is tried once more, two minutes later, only if the reminder is still due and nobody cleared it. A missed medicine reminder is worse than a second line on the screen, so **a parent can see the same reminder twice, at most**. After the second try nothing more is sent, whatever its result.
+- **R14** Both tries carry the same topic, so that Apple can replace a message it still holds, and the same tag, so that the phone can replace one already shown. Whether an iPhone does this is checked on a real phone; Butler does not rely on it.
+- **R15** A clear refusal is not "not known". "Busy" or a server error is tried again up to three times, within one hour of the time due. "Gone" switches that phone's address off. Any other refusal ends it.
+- **R16** Every message expires after one hour, so a phone that was off does not show an old reminder as new.
+- **R17** The reminders page says "sent", "not sent" or "not known if it arrived" for each phone. The reminder itself stays open in Butler until a parent clears it, whatever happened to the message.
+- **R18** After a restore of an older backup, every send that was waiting, sending or not known is closed without sending. The reminders show in Butler.
 
 ## Before building
 
@@ -27,4 +39,4 @@ The Home Screen icon must first keep its sign-in on a real phone (`docs/HOME_SCR
 
 ## Proof
 
-A synthetic push service in CI; no private word in any message; a revoked parent gets nothing; restart in the middle of a send; an older backup does not send old reminders; then one real test on each phone with a test account.
+A synthetic push service in CI; no private word in any message; a revoked parent gets nothing; a stop at each point of a send (before it, after it and before the answer is stored, after) with at most two messages; a refusal of each kind; an older backup does not send old reminders; then one real test on each phone with a test account.
