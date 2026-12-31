@@ -72,7 +72,9 @@ def test_the_model_gets_the_question_and_never_the_journal(world, monkeypatch):
     text = "roughly what quantity of milk went down so far"
     body = ask(a, world, text).json()
     assert body["text"].startswith("180 ml today") and body["reader"]["model"] == "qwen4:synthetic"
-    assert calls == [("/ask", {"now": "2026-12-22 16:00", "text": text, "model": None})]
+    ((path, sent),) = calls
+    assert path == "/ask" and len(sent.pop("stamp")) == 64
+    assert sent == {"now": "2026-12-22 16:00", "text": text, "model": None}
     # What the rules understand needs no model.
     ask(a, world, "How much milk today?")
     ask(a, world, text, reader="rules")

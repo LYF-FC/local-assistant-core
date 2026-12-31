@@ -14,7 +14,10 @@ router = APIRouter(prefix="/api/v1/childcare-model", tags=["childcare model"])
 
 
 def guarded(db, request, event, *, outcome="success", **metadata):
-    """Check the administrator now and write one audit row; the row commits before anything is released."""
+    """Check the administrator now and write one audit row; the row commits before anything is released.
+
+    The payload of a success is for this module only: the stamp of the database in use.
+    """
 
     def operation():
         token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
@@ -22,7 +25,7 @@ def guarded(db, request, event, *, outcome="success", **metadata):
         if isinstance(current, identity.Result):
             return current
         care_model.record(db, current[0], event, outcome, **metadata)
-        return identity.Result(200, {})
+        return identity.Result(200, {"stamp": care_model.database_stamp(db)})
 
     return run(db, request, operation, unsafe=True)
 
@@ -34,7 +37,9 @@ def send(result: identity.Result) -> JSONResponse:
 @router.post("/read")
 def read(body: care_model.Admin, request: Request, db: Annotated[Session, Depends(get_db)]):
     allowed = guarded(db, request, "listed")
-    return send(allowed) if allowed.status != 200 else JSONResponse(care_model.settings_view())
+    if allowed.status != 200:
+        return send(allowed)
+    return JSONResponse(care_model.settings_view(allowed.payload["stamp"]))
 
 
 @router.post("/select")
@@ -45,19 +50,27 @@ def select(body: care_model.Choice, request: Request, db: Annotated[Session, Dep
     allowed = guarded(db, request, "choice_requested", **chosen)
     if allowed.status != 200:
         return send(allowed)
+    asked = {**chosen, "stamp": allowed.payload["stamp"]} if chosen else {}
+    noted = {}
     try:
-        care_model.ask("POST", "/select", chosen, 4096, 15)
+        care_model.ask("POST", "/select", asked, 4096, 15)
     except wire.Unavailable as error:
-        done = guarded(
-            db, request, "choice_failed", outcome="failed", reason=error.reason, **chosen
-        )
-        if done.status != 200:
-            return send(done)
-        return JSONResponse(
-            {"detail": "The model was not changed", "code": error.reason}, status_code=409
-        )
-    done = guarded(db, request, "chosen", **chosen)
-    return send(done) if done.status != 200 else JSONResponse(care_model.settings_view())
+        # The answer can be lost after the choice was written: then what the relay holds now is what counts. The other
+        # reasons are the relay's own refusal.
+        now = care_model.in_force(asked) if error.reason in ("slow", "failed") else False
+        if not now:
+            event, code, detail = "choice_failed", error.reason, "The model was not changed"
+            if now is None:
+                event, code, detail = "choice_unknown", "unknown", "The result is not known"
+            done = guarded(db, request, event, outcome="failed", reason=error.reason, **chosen)
+            if done.status != 200:
+                return send(done)
+            return JSONResponse({"detail": detail, "code": code}, status_code=409)
+        noted = {"confirmed_after": error.reason}
+    done = guarded(db, request, "chosen", **chosen, **noted)
+    if done.status != 200:
+        return send(done)
+    return JSONResponse(care_model.settings_view(done.payload["stamp"]))
 
 
 @router.post("/try")
@@ -65,4 +78,4 @@ def try_one(body: care_model.Chosen, request: Request, db: Annotated[Session, De
     allowed = guarded(db, request, "tried", name=body.name, digest=body.digest)
     if allowed.status != 200:
         return send(allowed)
-    return JSONResponse(care_model.try_model(body.name, body.digest))
+    return JSONResponse(care_model.try_model(body.name, body.digest, allowed.payload["stamp"]))

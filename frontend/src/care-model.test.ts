@@ -17,6 +17,8 @@ it("shows any model the computer has, by the name Ollama gives it", () => {
   expect(gigabytes(model.size)).toBe("22.4 GB");
   expect(parseSettings({ state: "off", models: [], selected: null }).state).toBe("off");
   expect(stateText.changed).toContain("Choose a model again");
+  expect(parseSettings({ ...settings, state: "restored" }).state).toBe("restored");
+  expect(stateText.restored).toContain("Choose a model again");
 });
 it("refuses a response in another shape", () => {
   for (const bad of [null, { ...settings, state: "fine" }, { ...settings, models: [{ ...model, digest: "x" }] }, { ...settings, models: [{ ...model, name: "../x" }] }, { ...settings, models: [{ ...model, size: "1" }] }, { ...settings, selected: { name: model.name } }]) expect(() => parseSettings(bad)).toThrow("Invalid model");
@@ -31,6 +33,8 @@ it("chooses, goes back to the rules and explains a refusal", async () => {
   expect(sent).toEqual([["/api/v1/childcare-model/read", { scope: "technical_admin" }], ["/api/v1/childcare-model/select", { scope: "technical_admin", name: model.name, digest: A }], ["/api/v1/childcare-model/select", { scope: "technical_admin", name: null, digest: null }]]);
   vi.stubGlobal("fetch", vi.fn(async () => reply(409, { code: "changed" })));
   await expect(chooseModel(session, { name: model.name, digest: A })).rejects.toThrow("updated or removed");
+  vi.stubGlobal("fetch", vi.fn(async () => reply(409, { code: "unknown" })));
+  await expect(chooseModel(session, null)).rejects.toThrow("could not check");
   vi.stubGlobal("fetch", vi.fn(async () => reply(403, {})));
   await expect(readModels(session)).rejects.toThrow("administrator");
 });
@@ -43,6 +47,7 @@ it("tells the parent what read the text", async () => {
   const reader = { mode: "model", model: model.name, reason: null, seconds: 2.4 };
   expect(readerNote(parseReader(reader))).toBe("Read by qwen4:synthetic in 2.4 s. Check it before saving.");
   expect(readerNote(parseReader({ mode: "rules", model: null, reason: "slow", seconds: null }))).toContain("took too long");
+  expect(readerNote(parseReader({ mode: "rules", model: null, reason: "restored", seconds: null }))).toContain("restored");
   expect(readerNote(parseReader(null))).toBe("");
   expect(() => parseReader({ ...reader, mode: "cloud" })).toThrow("Invalid journal");
   let body: unknown;

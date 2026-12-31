@@ -3,12 +3,12 @@ import type { Session } from "./api";
 // Spec 143: which local model reads the childcare journal. The list is what Ollama on the home computer holds now.
 export type LocalModel = { name: string; digest: string; size: number; parameters: string; quantization: string; loaded: boolean; always_thinks: boolean };
 export type Chosen = { name: string; digest: string };
-export type State = "ready" | "none" | "changed" | "off" | "slow" | "failed" | "busy";
+export type State = "ready" | "none" | "changed" | "restored" | "off" | "slow" | "failed" | "busy";
 export type ModelSettings = { state: State; models: LocalModel[]; selected: Chosen | null };
 export type Trial = { name: string; digest: string; of: number; results: { text: string; right: boolean; seconds: number | null; reason: string | null }[] };
 export class ModelError extends Error {
   constructor(public status: number, public code = "") {
-    super(status === 409 ? (code === "changed" ? "That model was updated or removed. The list below is new: choose again." : "The model was not changed. Try again.") : status === 401 ? "Your session has ended. Sign in again." : status === 403 ? "Only an administrator can change this." : "The settings are unavailable. Try again.");
+    super(status === 409 ? (code === "changed" ? "That model was updated or removed. The list below is new: choose again." : code === "unknown" ? "Butler could not check whether the model was changed. Reload the list to see which one is in use." : "The model was not changed. Try again.") : status === 401 ? "Your session has ended. Sign in again." : status === 403 ? "Only an administrator can change this." : "The settings are unavailable. Try again.");
   }
 }
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -18,7 +18,7 @@ const short = (v: unknown, max: number): v is string => typeof v === "string" &&
 function invalid(): never { throw new Error("Invalid model response"); }
 
 export function parseSettings(v: unknown): ModelSettings {
-  if (!object(v) || !["ready", "none", "changed", "off", "slow", "failed", "busy"].includes(v.state as string) || !Array.isArray(v.models) || v.models.length > 64) return invalid();
+  if (!object(v) || !["ready", "none", "changed", "restored", "off", "slow", "failed", "busy"].includes(v.state as string) || !Array.isArray(v.models) || v.models.length > 64) return invalid();
   const models = v.models.map((m): LocalModel => {
     if (!object(m) || !name(m.name) || !digest(m.digest) || !Number.isSafeInteger(m.size) || (m.size as number) <= 0 || !short(m.parameters, 32) || !short(m.quantization, 32) || typeof m.loaded !== "boolean" || typeof m.always_thinks !== "boolean") return invalid();
     return { name: m.name, digest: m.digest, size: m.size as number, parameters: m.parameters, quantization: m.quantization, loaded: m.loaded, always_thinks: m.always_thinks };
@@ -46,6 +46,7 @@ export const gigabytes = (size: number) => `${(size / 1e9).toFixed(1)} GB`;
 export const stateText: Record<State, string> = {
   ready: "", none: "No model is chosen: Butler's simple rules read what you write.",
   changed: "The chosen model was updated or removed, so the simple rules are used. Choose a model again.",
+  restored: "The database was restored after this model was chosen, so the simple rules are used. Choose a model again.",
   off: "Local AI for the journal is switched off on this installation. The simple rules are used.",
   slow: "Ollama did not answer in time. Is it running on the home computer?", failed: "Ollama could not be reached. Is it running on the home computer?", busy: "Ollama is busy. Try again in a moment.",
 };

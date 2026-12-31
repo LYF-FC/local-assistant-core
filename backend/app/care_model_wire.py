@@ -67,7 +67,7 @@ CHOICES = {
 
 
 class Unavailable(Exception):
-    """``reason`` is one of ``off``, ``none``, ``changed``, ``busy``, ``slow``, ``failed``."""
+    """``reason`` is one of ``off``, ``none``, ``changed``, ``restored``, ``busy``, ``slow``, ``failed``."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
