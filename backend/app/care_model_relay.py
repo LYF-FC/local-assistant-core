@@ -5,7 +5,9 @@ alone also joins a host-facing one. It offers four things: the list of local mod
 of one, one reading of a short text, and nothing else. It writes the prompt itself, so a caller cannot use it as a
 general way to a model. A model that would run anywhere but on this computer is never listed and never used.
 
-The choice is one small file in the relay's own volume: a name and a digest. It holds nothing about the family.
+The choice is one small file in the relay's own volume: a name, a digest and the stamp of the database it was made with.
+The volume outlives a restore of the database, so the stamp is what ends the choice then: the API sends the stamp of
+the database it uses now, and another one means "choose again". The file holds nothing about the family.
 """
 
 import os
@@ -255,25 +257,30 @@ class Relay(ThreadingHTTPServer):
         try:
             value = wire.strict_json(self.choice.read_bytes()[:4096])
             if (
-                set(value) == {"name", "digest"}
+                set(value) == {"name", "digest", "stamp"}
                 and wire.MODEL.fullmatch(value["name"])
                 and wire.DIGEST.fullmatch(value["digest"])
+                and wire.DIGEST.fullmatch(value["stamp"])
             ):
                 return value
         except (OSError, ValueError, TypeError):
             pass
         return None
 
-    def select(self, name, digest) -> dict:
+    def select(self, name, digest, stamp) -> dict:
         with self.lock:
             if name is None and digest is None:
                 self.choice.unlink(missing_ok=True)
                 return {"selected": None}
-        self.find(name, digest, time.monotonic() + 10)
+        # The API waits longer than this. Nothing is written later, so what it then reads back is final.
+        deadline = time.monotonic() + 10
+        self.find(name, digest, deadline)
         with self.lock:
+            if time.monotonic() > deadline:
+                raise TimeoutError
             fresh = self.choice.with_suffix(".new")
             with open(fresh, "wb") as file:
-                file.write(wire.dumps({"name": name, "digest": digest}))
+                file.write(wire.dumps({"name": name, "digest": digest, "stamp": stamp}))
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(fresh, self.choice)
@@ -297,6 +304,8 @@ class Relay(ThreadingHTTPServer):
         chosen = body["model"] if trying else self.selected()
         if chosen is None:
             raise wire.Unavailable("none")
+        if not trying and chosen["stamp"] != body["stamp"]:
+            raise wire.Unavailable("restored")
         deadline = started + (wire.TRY_SECONDS if trying else wire.READ_SECONDS)
         # The other parent may be asking at the same moment: wait for a turn inside the same limit.
         if not self.generation.acquire(timeout=deadline - started):
@@ -330,9 +339,11 @@ class Relay(ThreadingHTTPServer):
 
 
 def reading_body(value) -> dict:
-    if not isinstance(value, dict) or set(value) != {"now", "text", "model"}:
+    if not isinstance(value, dict) or set(value) != {"now", "text", "model", "stamp"}:
         raise ValueError("Unlisted request")
-    model, text = value["model"], value["text"]
+    model, text, stamp = value["model"], value["text"], value["stamp"]
+    if not isinstance(stamp, str) or not wire.DIGEST.fullmatch(stamp):
+        raise ValueError("Unlisted request")
     if not isinstance(text, str) or not 1 <= len(text) <= wire.MAX_TEXT:
         raise ValueError("Unlisted request")
     if not isinstance(value["now"], str) or not wire.LOCAL_TIME.fullmatch(value["now"]):
@@ -352,6 +363,18 @@ def model_body(value) -> dict:
         or not wire.MODEL.fullmatch(value["name"])
         or not wire.DIGEST.fullmatch(value["digest"])
     ):
+        raise ValueError("Unlisted request")
+    return value
+
+
+def choice_body(value) -> dict:
+    """Nothing for the rules only, or a model with the stamp of the database it is chosen for."""
+    if value == {}:
+        return value
+    if not isinstance(value, dict) or set(value) != {"name", "digest", "stamp"}:
+        raise ValueError("Unlisted request")
+    model_body({"name": value["name"], "digest": value["digest"]})
+    if not isinstance(value["stamp"], str) or not wire.DIGEST.fullmatch(value["stamp"]):
         raise ValueError("Unlisted request")
     return value
 
@@ -389,12 +412,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(route, 503, {"reason": reason}, f" {reason} {time.monotonic() - started:.1f}s")
 
     def do_GET(self):
-        if self.path != "/models":
-            return self.reply("refused", 403, {})
-        self.answer("models", self.server.listing)
+        if self.path == "/models":
+            return self.answer("models", self.server.listing)
+        if self.path == "/choice":  # needs no Ollama, so it also answers when Ollama does not
+            return self.answer("choice", lambda: {"selected": self.server.selected()})
+        self.reply("refused", 403, {})
 
     def do_POST(self):
-        checks = {"/read": reading_body, "/select": lambda v: v if v == {} else model_body(v)}
+        checks = {"/read": reading_body, "/select": choice_body}
         try:
             length = self.headers.get("Content-Length", "")
             if self.path not in checks or self.headers.get("Transfer-Encoding"):
@@ -406,7 +431,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply("refused", 403, {})
         if self.path == "/read":
             return self.answer("read", lambda: self.server.read(body))
-        self.answer("select", lambda: self.server.select(body.get("name"), body.get("digest")))
+        self.answer(
+            "select",
+            lambda: self.server.select(body.get("name"), body.get("digest"), body.get("stamp")),
+        )
 
 
 def main():

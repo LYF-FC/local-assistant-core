@@ -25,7 +25,7 @@ export type Question =
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
 export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>> };
 /** Who read the text (spec 143). `reason` says why the rules did it when a local model was expected. */
-export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "busy" | "slow" | "failed" | null; seconds: number | null };
+export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "restored" | "busy" | "slow" | "failed" | null; seconds: number | null };
 export type Draft = { proposals: Proposal[]; reader: Reader | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
@@ -162,14 +162,14 @@ function valuesByType(v: unknown): Partial<Record<EntryType, Values>> {
 }
 export function parseReader(v: unknown): Reader | null {
   if (v === undefined || v === null) return null;
-  if (!object(v) || !["model", "rules"].includes(v.mode as string) || !(v.model === null || text(v.model, 200)) || !(v.reason === null || ["off", "none", "changed", "busy", "slow", "failed"].includes(v.reason as string)) || !(v.seconds === null || (typeof v.seconds === "number" && v.seconds >= 0))) invalid();
+  if (!object(v) || !["model", "rules"].includes(v.mode as string) || !(v.model === null || text(v.model, 200)) || !(v.reason === null || ["off", "none", "changed", "restored", "busy", "slow", "failed"].includes(v.reason as string)) || !(v.seconds === null || (typeof v.seconds === "number" && v.seconds >= 0))) invalid();
   return { mode: v.mode as Reader["mode"], model: v.model, reason: v.reason as Reader["reason"], seconds: v.seconds };
 }
 /** One line under the review: what read the text, or why the simple rules did. */
 export function readerNote(reader: Reader | null): string {
   if (reader === null) return "";
   if (reader.mode === "model") return `Read by ${reader.model}${reader.seconds === null ? "" : ` in ${reader.seconds} s`}. Check it before saving.`;
-  const why = { off: "The AI model is switched off", none: "No AI model is chosen in the settings", changed: "The chosen AI model was updated or removed: choose it again in the settings", busy: "The AI model was busy", slow: "The AI model took too long", failed: "The AI model could not read this" };
+  const why = { off: "The AI model is switched off", none: "No AI model is chosen in the settings", changed: "The chosen AI model was updated or removed: choose it again in the settings", restored: "The database was restored: choose the AI model again in the settings", busy: "The AI model was busy", slow: "The AI model took too long", failed: "The AI model could not read this" };
   return `${reader.reason ? why[reader.reason] : "The AI model was not used"}. Butler's simple rules read it instead.`;
 }
 const reviewCodes: ReviewCode[] = ["decision_required", "stale_decision", "conflicts_require_review"];

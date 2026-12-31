@@ -14,6 +14,10 @@ Sign in as an administrator and open **AI model settings**.
 
 On the home computer: `ollama pull <name>`. Then press **Reload the list**. Cloud models never appear. If you pull a newer version of the model in use, choose it again.
 
+## After restoring a backup
+
+The simple rules read until you choose the model again in the settings.
+
 ## Compare models
 
 This takes a few minutes for each model. It writes and chooses nothing.

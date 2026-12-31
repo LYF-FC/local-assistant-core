@@ -4,6 +4,7 @@ The relay is replaced by an invented one; its own behaviour is in ``test_care_mo
 """
 
 # ruff: noqa: F811  (the ``world`` and ``clock`` fixtures are imported from test_care_journal)
+import hashlib
 import json
 import uuid
 
@@ -18,6 +19,9 @@ from app.config import settings
 from app.models import AuditEvent, User
 
 NAME, DIGEST = "qwen4:synthetic", "a" * 64
+STAMP = hashlib.sha256(
+    b"no-stamp"
+).hexdigest()  # what a database without PostgreSQL's numbers gives
 MODEL = {
     "name": NAME, "digest": DIGEST, "size": 1000, "parameters": "35B", "quantization": "Q4_K_M",
     "loaded": True, "always_thinks": False,
@@ -43,20 +47,28 @@ EVENTS = [
 
 class Relay:
     def __init__(self):
-        self.calls, self.selected, self.models = [], {"name": NAME, "digest": DIGEST}, [MODEL]
+        self.calls, self.models = [], [MODEL]
+        self.selected = {"name": NAME, "digest": DIGEST, "stamp": STAMP}
         self.events, self.error, self.during = EVENTS, None, lambda: None
+        self.lost = self.unreachable = False  # the answer to a change, or everything after it
 
     def ask(self, method, path, payload, limit, seconds):
         if not settings.childcare_model_enabled:
             raise wire.Unavailable("off")
         self.calls.append((path, payload))
         self.during()
+        if path == "/choice":
+            if self.unreachable:
+                raise wire.Unavailable("failed")
+            return {"selected": self.selected}
         if self.error:
             raise wire.Unavailable(self.error)
         if path == "/models":
             return {"models": self.models, "selected": self.selected}
         if path == "/select":
             self.selected = payload or None
+            if self.lost:
+                raise wire.Unavailable("slow")
             return {"selected": self.selected}
         return {"model": NAME, "events": self.events, "seconds": 2.4}
 
@@ -99,10 +111,13 @@ def test_the_model_reads_and_the_parent_still_saves(world, relay):
         == NAME
     )
     (call,) = relay.calls
-    assert call == ("/read", {"now": "2026-12-22 16:00", "text": TEXT, "model": None})
+    assert call == (
+        "/read",
+        {"now": "2026-12-22 16:00", "text": TEXT, "model": None, "stamp": STAMP},
+    )
 
 
-@pytest.mark.parametrize("reason", ["none", "changed", "busy", "slow", "failed"])
+@pytest.mark.parametrize("reason", ["none", "changed", "restored", "busy", "slow", "failed"])
 def test_without_the_model_the_rules_answer_and_say_why(world, relay, reason):
     relay.error = reason
     body = draft(world.actor("parent-a"), world, "wet diaper at 9:00").json()
@@ -200,6 +215,12 @@ def test_the_list_follows_the_computer(world, relay):
         {**MODEL, "digest": "d" * 64}
     ]  # pulled again: another version under the same name
     assert setting(admin, "/read").json()["state"] == "changed"
+    relay.models, relay.selected = [MODEL], {"name": NAME, "digest": DIGEST, "stamp": "9" * 64}
+    restored = setting(admin, "/read").json()
+    assert restored["state"] == "restored" and restored["selected"] == {
+        "name": NAME,
+        "digest": DIGEST,
+    }
     relay.selected = None
     assert setting(admin, "/read").json()["state"] == "none"
     relay.error = "failed"
@@ -209,6 +230,7 @@ def test_the_list_follows_the_computer(world, relay):
 def test_choosing_is_audited_and_the_rules_alone_can_be_chosen(world, relay):
     admin = world.actor("admin")
     assert setting(admin, "/select", name=NAME, digest=DIGEST).json()["state"] == "ready"
+    assert relay.selected["stamp"] == STAMP
     assert setting(admin, "/select", name=None, digest=None).json()["state"] == "none"
     relay.error = "changed"
     refused = setting(admin, "/select", name=NAME, digest=DIGEST)
@@ -233,6 +255,31 @@ def test_choosing_is_audited_and_the_rules_alone_can_be_chosen(world, relay):
         ],
         key=str,
     )
+
+
+def outcomes(world):
+    with world.store() as db:
+        rows = db.scalars(
+            select(AuditEvent).where(AuditEvent.event_type.like("childcare_model.cho%"))
+        )
+        return {(r.event_type.split(".")[1], r.result_status) for r in rows}
+
+
+def test_a_change_whose_answer_was_lost_is_checked_before_it_is_told(world, relay):
+    admin = world.actor("admin")
+    relay.selected, relay.lost = None, True
+    done = setting(admin, "/select", name=NAME, digest=DIGEST)
+    assert done.status_code == 200 and done.json()["state"] == "ready"
+    assert outcomes(world) == {("choice_requested", "success"), ("chosen", "success")}
+    # Back to the rules only, with a lost answer too.
+    assert setting(admin, "/select", name=None, digest=None).json()["state"] == "none"
+
+
+def test_a_change_that_cannot_be_checked_is_told_as_unknown(world, relay):
+    relay.lost = relay.unreachable = True
+    done = setting(world.actor("admin"), "/select", name=NAME, digest=DIGEST)
+    assert done.status_code == 409 and done.json()["code"] == "unknown"
+    assert outcomes(world) == {("choice_requested", "success"), ("choice_unknown", "failed")}
 
 
 @pytest.mark.parametrize(
