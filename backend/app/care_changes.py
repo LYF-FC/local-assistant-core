@@ -167,9 +167,8 @@ def value_like(new: str) -> bool:
     first = old_and_new(new)[0]
     if not first or re.search(r"\b(?:he|she|it|il|elle|did|does|has|a|est|was|no|ha)$", first):
         return False  # "Il a pas voulu", "she did not want": the word says no, it does not replace one by another
-    rest = first
-    for pattern in (LONG, AT, AMOUNT):
-        rest = pattern.sub(" ", rest)
+    # Times first, and only real ones: the 5 of "5 mg" is no hour.
+    rest = AMOUNT.sub(" ", without_times(LONG.sub(" ", first)))
     if worded := rules.worded_duration(first):
         rest = first[: worded[1][0]] + first[worded[1][1] :]
     if rest != first and not FILLER.sub(" ", rest).strip():
@@ -215,6 +214,13 @@ def clocks(text: str) -> list[tuple[int, int, bool]]:
         written = m["h"].startswith("0") or hour > 12 or hour == 0 or m["sep"] == ":"
         found.append((hour, int(m["m"] or 0), bool(half) or written))
     return found
+
+
+def without_times(text: str) -> str:
+    for m in reversed(list(AT.finditer(text))):
+        if m["at"] or m["sep"] or m["half"]:
+            text = text[: m.start()] + " " + text[m.end() :]
+    return text
 
 
 def find(change: Change, items: list[Item], now: datetime, zone: ZoneInfo) -> Found:
@@ -367,10 +373,7 @@ def read_new(item, text, change, now, zone) -> list[tuple[dict | None, datetime 
                 for pair in with_values({"duration_min": int((at - item.at).total_seconds() // 60)})
             ]
         return [(None, at) for at in moments]
-    rest = text
-    for m in reversed(list(AT.finditer(text))):
-        if m["at"] or m["sep"] or m["half"]:
-            rest = rest[: m.start()] + " " + rest[m.end() :]
+    rest = without_times(text)
     amounts = list(AMOUNT.finditer(rest))
     if len(amounts) > 1 or len(times) > 1 or FILLER.sub(" ", AMOUNT.sub(" ", rest)).strip():
         return []
