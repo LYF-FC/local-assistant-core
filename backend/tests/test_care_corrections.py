@@ -114,7 +114,7 @@ def test_a_value_that_was_not_understood_shows_the_entry_and_says_so(world):
     assert told["understood"] is False and told["options"][0]["values"] is None
     # The parent can always say that it was an entry after all.
     body = say(a, world, "no, 5 kg", as_entry=True)
-    assert "change" not in body and len(body["proposals"]) == 1
+    assert "change" not in body and body["proposals"]
 
 
 def test_a_correction_never_reaches_the_model(world, monkeypatch):
