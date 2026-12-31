@@ -249,6 +249,15 @@ def test_a_change_that_was_made_is_told_also_when_ollama_does_not_answer(url, ho
     assert ask(url, "POST", "/settle", {"attempt": "2" * 32})[1] == {"made": True, "selected": None}
 
 
+def test_two_identical_changes_are_told_apart(url):
+    change(url, choosing("small:4b", B), "1" * 32)
+    # The second was never made, although its choice is the one in use.
+    told = ask(url, "POST", "/settle", {"attempt": "2" * 32})[1]
+    assert told == {"made": False, "selected": choosing("small:4b", B)}
+    assert change(url, choosing("small:4b", B), "2" * 32)[0] == 503
+    assert ask(url, "POST", "/settle", {"attempt": "1" * 32})[1]["made"] is True
+
+
 def test_a_slow_change_that_was_settled_is_not_made_afterwards(tmp_path, monkeypatch):
     """The relay still looks for the model when the API gives up and asks. The change then comes too late."""
     with relay.Relay(("127.0.0.1", 0), choice=tmp_path / "choice.json") as server:

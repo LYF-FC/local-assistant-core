@@ -39,7 +39,7 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 - **R17** Access to the journal is checked before the text leaves the API and again before the result is shown. No transaction is open in between.
 - **R18** The choice is kept in the relay's own volume. It is not in the database backup.
 - **R18b** After a restore the rules read until the owner chooses again, also when the relay's volume was not touched. Each choice carries a stamp of the database it was made with: PostgreSQL's own numbers for the installation, the database and two of its tables, hashed. A dump does not carry them, so a restored database has another stamp and the relay refuses. Rebuilding those tables also asks for a new choice; that is the safe side. Limit: a copy of PostgreSQL's files, which is not a supported backup here, keeps the numbers.
-- **R18c** Each change has its own number. When the answer to a change is lost, Butler asks the relay what became of that number. Asking also ends it: a change that was not made by then is refused if it arrives later, so "not changed" stays true. If the relay cannot be asked, Butler says that it does not know, never "not changed".
+- **R18c** Each change has its own number. When the answer to a change is lost, Butler asks the relay what became of that number. Asking also ends it: a change that was not made by then is refused if it arrives later, so "not changed" stays true. If the same choice is in use but this change did not make it, the page shows what is in use and the audit says "in force", not "chosen". If the relay cannot be asked, Butler says that it does not know, never "not changed".
 
 **No migration, grant or role.** New: one host-facing network for the relay, one volume, one switch.
 
@@ -50,7 +50,15 @@ Capture reads text with keyword rules. They are fast and predictable, and they m
 
 ## Limits
 
-- **First measurement, 31 December 2026, on the Mac mini, before R9b:** qwen3.5:4b (0.8 s typical, 2.7 s longest) and gpt-oss:20b (4.3 s, 24.5 s) did no better than the rules on the 45 sentences, with 4 wrong in 90 each. The 35B model is not measured. No model is recommended yet, and none should be switched on until one is clearly better than the rules with fewer wrong entries.
+- **Measurement on 31 December 2026, on the Mac mini, with R9b (`beb64bf`):** 45 invented sentences, each read twice.
+
+  | Reader | Right | Asked | Wrong | Typical time |
+  |---|---|---|---|---|
+  | Rules (read once) | 27 of 45 | 16 of 45 | 2 of 45 | at once |
+  | Qwen4 35B | 60 of 90 | 30 of 90 | 0 of 90 | 2.0 s |
+  | qwen3.5:4b | 56 of 90 | 32 of 90 | 2 of 90 | 1.1 s |
+
+  Qwen4 35B is the candidate: a few more right than the rules, and none wrong. It is a small sample of invented sentences. gpt-oss:20b did no better than the rules before R9b and was not measured again. Choosing a model and switching it on stay the owner's decisions.
 - The model and the rules can both misread the same words. The parent's check stays the last one.
 - The model must be able to answer in JSON. One that always reasons first will usually be too slow; the settings say so.
 - Trying a second large model can push the first out of memory.

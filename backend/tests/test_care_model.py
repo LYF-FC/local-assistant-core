@@ -300,6 +300,24 @@ def test_a_change_told_as_not_made_is_not_made_later(world, relay):
     assert setting(admin, "/read").json()["state"] == "none"
 
 
+def test_the_same_choice_by_another_administrator_is_not_told_as_this_change(world, relay):
+    """Two identical changes at once: one is made, the other is still under way when its answer is given up."""
+    admin = world.actor("admin")
+    relay.selected, relay.late = None, {}
+    relay.during = lambda: (
+        relay.calls[-1][0] == "/settle"
+        and relay.change({"attempt": "f" * 32, "name": NAME, "digest": DIGEST, "stamp": STAMP})
+    )
+    done = setting(admin, "/select", name=NAME, digest=DIGEST)
+    # The page is told what is in use, which is true. The audit does not say that this request did it.
+    assert done.status_code == 200 and done.json()["state"] == "ready"
+    assert outcomes(world) == {("choice_requested", "success"), ("choice_in_force", "success")}
+    assert relay.made == {"f" * 32}
+    relay.during = lambda: None
+    relay.change(relay.late)
+    assert relay.made == {"f" * 32}
+
+
 def test_a_change_that_cannot_be_checked_is_told_as_unknown(world, relay):
     relay.lost = relay.unreachable = True
     done = setting(world.actor("admin"), "/select", name=NAME, digest=DIGEST)
