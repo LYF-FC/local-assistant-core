@@ -318,6 +318,10 @@ def one(event: dict, quote: str, *, asked: bool, text: str, now: datetime, zone:
     seen = rules.classify(folded)
     unsure = event.get("happened", "yes") != "yes"
     other = seen[0] if len(seen) == 1 and seen[0] != entry_type else None
+    # Spec 145: a kind or a number that only the model read is never saved without a tap.
+    item["model_only"] = entry_type not in seen or bool(
+        (set(values) - set(mine)) & {"amount_ml", "duration_min"}
+    )
     if unsure or other or rules.doubtful(folded, seen or [entry_type], asked=asked):
         return ask_type(
             item, entry_type, other, unsure=other is None, quote=quote, now=now, zone=zone

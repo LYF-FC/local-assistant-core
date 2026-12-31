@@ -75,6 +75,66 @@ test("a parent does not have to wait for a slow model", async ({ page }) => {
   await expect(journal(page).getByRole("button", { name: "Review entries", exact: true })).toBeEnabled();
 });
 
+test("everyday entries are saved at once with Undo, medicines wait, and a text from the address always waits (specs 145 and 148)", async ({ page }) => {
+  // Before the other parent saves a bottle: a feed of the last half hour by the other parent is asked about, not saved.
+  test.setTimeout(180000);
+  await signIn(page, "browser-care-parent-a");
+  await go(page, "Childcare journal");
+  const saved = page.getByRole("region", { name: "Saved at once", exact: true });
+  await journal(page).getByRole("checkbox", { name: /^Save milk, meals, diapers/ }).check();
+  await write(page, "bottle 37 ml");
+  // The slow model of the test before is still reading for up to 25 seconds, and this reading waits for its turn.
+  await expect(saved).toContainText("37 ml", { timeout: 40000 });
+  await expect(reviewing(page)).toHaveCount(0);
+  await saved.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(saved).toContainText("Undone: Feeding");
+  await write(page, "doliprane 2.5 ml");
+  await expect(reviewing(page)).toBeVisible();
+  await expect(saved).toHaveCount(0);
+
+  // The answer to a save is lost and the page is closed: the reloaded page finds out by itself, and saves nothing twice.
+  await journal(page).getByLabel("What happened?", { exact: true }).fill("");
+  await page.route("**/api/v1/care/confirm", async route => { await route.fetch(); await route.abort(); });
+  await write(page, "bottle 39 ml");
+  await expect(journal(page)).toContainText("The connection was lost");
+  await page.unroute("**/api/v1/care/confirm");
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("bottle");
+  await page.reload();
+  await go(page, "Childcare journal");
+  await expect(saved).toContainText("39 ml");
+  await saved.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(saved).toContainText("Undone: Feeding");
+  await page.route("**/api/v1/care/confirm", route => route.abort());
+  await write(page, "bottle 38 ml");
+  await expect(journal(page)).toContainText("The connection was lost");
+  await page.unroute("**/api/v1/care/confirm");
+  await page.reload();
+  await go(page, "Childcare journal");
+  await expect(journal(page)).toContainText("It is not known yet");
+  await expect(journal(page)).not.toContainText("was not saved before the page closed");
+  await expect(journal(page)).toContainText("was not saved before the page closed", { timeout: 75000 });
+
+  // Butler is already open when the phone opens the address: the box is empty again, so the text is read alone.
+  await journal(page).getByLabel("What happened?", { exact: true }).fill("");
+  await page.evaluate(() => { location.hash = "#say=bottle%2041%20ml"; });
+  await expect(reviewing(page)).toContainText("41 ml");
+  await expect(saved).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+
+  // A text that is too long is shown as cut and is not read by itself.
+  await journal(page).getByLabel("What happened?", { exact: true }).fill("");
+  await page.evaluate(() => { location.hash = `#say=${"bottle%2044%20ml%20".repeat(90)}`; });
+  await expect(journal(page)).toContainText("What was said is too long");
+  await expect(reviewing(page)).not.toContainText("44 ml");
+
+  // Butler is opened by the address, with the session of this phone.
+  await page.goto("about:blank");
+  await page.goto("/#say=bottle%2043%20ml");
+  await expect(reviewing(page)).toContainText("43 ml", { timeout: 30000 });
+  await expect(saved).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("");
+});
+
 test("a parent asks a question, reads the handover and prepares the doctor's page (specs 144 and 149)", async ({ page }) => {
   // The slow model of the test before is still reading for up to 25 seconds, and this reading waits for its turn.
   test.setTimeout(90000);

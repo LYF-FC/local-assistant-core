@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Session } from "./api";
 import { privateFirstScopes } from "./scope-preference";
 import DiscoveryPanel from "./DiscoveryPanel";
@@ -25,6 +25,7 @@ import OperationsPanel from "./OperationsPanel";
 import WorkPanel from "./WorkPanel";
 import CarePanel from "./CarePanel";
 import CareModelPanel from "./CareModelPanel";
+import { onSpoken, spokenText } from "./spoken";
 import HomeDashboardPanel from "./HomeDashboardPanel";
 import type { HomeTarget, SearchHandoff } from "./home-dashboard";
 
@@ -35,10 +36,12 @@ export default function RecordsWorkspace(props: { session: Session; onUnauthoriz
   const [documentTarget,setDocumentTarget]=useState<Document|null>(null);
   const [identityTarget,setIdentityTarget]=useState<DocumentIdentity|null>(null);
   const [reminderTarget,setReminderTarget]=useState<{scope:TaskScope;task_id:string}|null>(null);
-  const [view, setView] = useState<"home" | "memory" | "discovery" | "context" | "work" | "tasks" | "reminders" | "documents" | "answers" | "calendar" | "routines" | "installation" | "overview" | "finance" | "operations" | "search" | "inbox" | "approvals" | "care" | "care-model">("home");
+  const [view, setView] = useState<"home" | "memory" | "discovery" | "context" | "work" | "tasks" | "reminders" | "documents" | "answers" | "calendar" | "routines" | "installation" | "overview" | "finance" | "operations" | "search" | "inbox" | "approvals" | "care" | "care-model">(() => spokenText() && session.user.scopes.includes("parents_child") ? "care" : "home");
   const [searchHandoff,setSearchHandoff]=useState<SearchHandoff|null>(null);
   const [approvalTarget,setApprovalTarget]=useState<ApprovalTarget|null>(null);
   const [destination,setDestination]=useState<Destination|null>(null);
+  const mayCare=session.user.scopes.includes("parents_child");
+  useEffect(()=>mayCare?onSpoken(()=>setView("care")):undefined,[mayCare]);
   function chooseView(next:typeof view){setSearchHandoff(null);setApprovalTarget(null);setIdentityTarget(null);setReminderTarget(null);setSourceTarget(null);setDocumentTarget(null);setDestination(null);setView(next);}
   function openOverviewTarget(target:Destination){setIdentityTarget(null);setReminderTarget(null);setSourceTarget(null);const scope=target.view==="calendar"?target.selection.scope:target.scope;if(!session.user.scopes.includes(scope))return;setDocumentTarget(target.view==="documents"?target.document??null:null);setDestination(target);setView(target.view);}
   function openSearchTarget(target:SourceTarget){if(!session.user.scopes.includes(target.scope))return;setSearchHandoff(null);setIdentityTarget(null);setReminderTarget(null);setDocumentTarget(null);setDestination(null);setSourceTarget(target);setView(target.kind==="task"?"tasks":"documents");}
