@@ -1,0 +1,39 @@
+# Spec 144: ask the childcare journal a question
+
+**Status:** design, 31 December 2026. Nothing is built. Part of [the childcare assistant](../../docs/CHILDCARE_ASSISTANT.md).
+
+**Approval needed to build:** none beyond spec 143's relay. No migration, grant or role.
+
+## What the parent sees
+
+- **R1** The box that takes entries also takes questions, typed or dictated, in English, French or Spanish: "When was the last Doliprane?", "How much milk today?", "How did he sleep this week?", "Has he had pear?".
+- **R2** The answer is one or two sentences, with the entries it comes from below. A tap opens each entry.
+- **R3** The answer says its period and how many entries it used. When nothing is recorded it says "Nothing recorded", never "no" or "zero".
+- **R4** A question never creates an entry. If Butler is not sure whether a text is a question or an entry, it asks with two buttons.
+
+## How it works
+
+- **R5** The local model only turns the question into one of a fixed set of requests: last, first, count, total, list, usual value or "ever", with a kind, a name and a period. It never sees the journal and never writes the answer.
+- **R6** Code works out the answer from the saved entries and writes the sentence from a template. The same question on the same entries always gives the same answer.
+- **R7** A name must be in the question. A brand and its substance count as the same medicine, as in spec 129.
+- **R8** A request outside the set gets "I can't answer that yet", with three examples.
+- **R9** Without a model, word rules answer the most common ones: the last of a kind, and today's totals.
+
+## Never
+
+- **R10** No advice. "Can I give another Doliprane?" shows the last dose, and the next possible time only from the instruction a parent wrote (spec 140). It never says yes or no.
+- **R11** No cause, score, or comparison with other children.
+
+## Access
+
+The same check as the timeline: active members of the journal only. The question and the answer are not stored. The audit says that a question was asked, not which.
+
+## Build
+
+- `care_model_relay.py`: one more fixed request, `/ask`, with its own schema and prompt.
+- `care_questions.py`: pure; the requests, the calculations and the sentences.
+- `POST /api/v1/care/ask`; the shared box in `CarePanel.tsx`.
+
+## Proof
+
+40 invented questions in three languages with known answers, for the rules and each model. Clock changes, midnight, voided and corrected entries, unknown times, strangers refused, PostgreSQL with the restricted role, a browser test on a phone screen.
