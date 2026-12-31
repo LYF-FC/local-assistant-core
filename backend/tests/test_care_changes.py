@@ -217,6 +217,82 @@ def test_a_value_that_does_not_fit_is_not_offered(text, saved):
     assert changes.recognise(text) is None or options(text, just_saved(saved))[1] == []
 
 
+EVENING = item(
+    "milk", "feeding", "2026-12-30T18:00", saved=2, kind="bottle", amount_ml="180"
+)  # 19:00 in Paris
+MORNING = item(
+    "milk", "feeding", "2026-12-31T06:00", saved=2, kind="bottle", amount_ml="180"
+)  # 07:00 in Paris
+
+
+@pytest.mark.parametrize(
+    ("entry", "text", "times"),
+    [
+        (EVENING, "it was at 8 pm, not at 7 pm", ["30 20:00"]),
+        (EVENING, "it was at 20:00, not 19:00", ["30 20:00"]),
+        (EVENING, "it was at 8 pm, not at 7", ["30 20:00"]),  # "at 7" can be the evening
+        (EVENING, "c'était à 20h, pas à 19h", ["30 20:00"]),
+        (MORNING, "it was at 8 am, not at 7 am", ["31 08:00"]),
+        # The other half of the day is another time.
+        (EVENING, "it was at 8 pm, not at 7 am", []),
+        (EVENING, "it was at 20:00, not 07:00", []),
+        (MORNING, "it was at 8 am, not at 7 pm", []),
+        # A second time or anything else that was not understood is asked, not left out.
+        (EVENING, "it was at 8 pm at 9 pm, not at 7 pm", []),
+        (EVENING, "it was at 8 pm and 5, not at 7 pm", []),
+        (EVENING, "it was 150 ml at 8 pm, not at 7 pm", []),
+        (EVENING, "it was at 8 pm, not at 7 pm at 6 pm", []),
+        (EVENING, "it was at 8 pm at home, not at 7 pm", []),
+    ],
+)
+def test_a_time_is_replaced_only_by_one_time_and_only_if_the_old_one_is_right(entry, text, times):
+    _, found = options(text, [entry])
+    assert [f[2] for f in found] == times and all(f[1] is None for f in found)
+
+
+GROWN = item("grown", "growth", "2026-12-31T13:00", saved=2, weight_g="9000", length_cm="75")
+SYRUP = item(
+    "syrup",
+    "medicine",
+    "2026-12-31T13:00",
+    saved=2,
+    kind="medicine",
+    name="synthetic",
+    amount="5",
+    unit="ml",
+)
+HOT = item("hot", "temperature", "2026-12-31T13:00", saved=2, value="38.5", unit="C")
+
+
+@pytest.mark.parametrize(
+    ("entry", "text", "changed"),
+    [
+        (SYRUP, "it was 7 ml, not 5 ml", {"amount": "7"}),
+        (SYRUP, "it was 7, not 5", {"amount": "7"}),
+        (SYRUP, "it was 7 mg, not 5 ml", {"amount": "7", "unit": "mg"}),
+        (SYRUP, "it was 7 ml, not 5 mg", None),
+        (SYRUP, "it was 7, not 5 drops", None),
+        (GROWN, "it was 9.2 kg, not 9 kg", {"weight_g": "9200"}),
+        (GROWN, "it was 9200 g, not 9 kg", {"weight_g": "9200"}),
+        (GROWN, "it was 76 cm, not 75 cm", {"length_cm": "76"}),
+        (GROWN, "it was 76 cm, not 9 kg", None),
+        (GROWN, "it was 9 kg, not 75 cm", None),
+        (HOT, "it was 38.7, not 38.5", {"value": "38.7"}),
+        (HOT, "it was 38.7 c, not 38.5 f", None),
+    ],
+)
+def test_an_amount_is_replaced_only_if_the_old_one_is_right_with_its_unit(entry, text, changed):
+    _, found = options(text, [entry])
+    assert [f[1] for f in found] == ([] if changed is None else [{**entry.values, **changed}])
+
+
+def test_an_entry_named_by_its_time_is_the_one_of_that_half_of_the_day():
+    both = [EVENING, changes.Item(**{**MORNING.__dict__, "entry_id": "morning"})]
+    assert [o[0] for o in options("change the 7 pm bottle to 160", both)[1]] == ["milk"]
+    assert [o[0] for o in options("change the 7 am bottle to 160", both)[1]] == ["morning"]
+    assert {o[0] for o in options("change the bottle at 7 to 160", both)[1]} == {"milk", "morning"}
+
+
 def test_an_hour_that_can_be_two_times_is_offered_as_both():
     late = [item("milk", "feeding", "2026-12-30T10:00", saved=2, kind="bottle", amount_ml="180")]
     assert [o[2] for o in options("no, it was at 9", late)[1]] == ["30 09:00", "30 21:00"]

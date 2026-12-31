@@ -17,7 +17,7 @@
 ## How it works
 
 - **R5** Code reads what kind of change it is, which words describe the entry and what the new value is, and finds the entry among the last 48 hours. If any word of the new value is not understood, nothing is offered: the entry is shown with "Open".
-- **R5b** "It was 150, not 180" is offered only if the entry says 180. An hour that can be two times of the day is offered as both.
+- **R5b** "It was 150, not 180" is offered only if the entry says 180. The old value counts with its unit (5 mg is not 5 ml) and, for a time, with its half of the day (7 am is not 19:00). An hour that can be two times of the day is offered as both.
 - **R6** "No, it was ..." right after a save means that parent's own last save, never the other parent's. After ten minutes the entry has to be named.
 - **R7** The change is the existing correction or void, with its history and its check that nobody changed the entry in between.
 - **R8** A changed medicine amount shows both amounts in full and repeats the duplicate check.
