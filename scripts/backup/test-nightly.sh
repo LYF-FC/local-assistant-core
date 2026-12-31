@@ -352,6 +352,42 @@ check "with a limit of 1 and a damaged newer copy the run exits 0" test "$rc" = 
 check "the damaged copy is not counted as the verified one: this run's copy survives" test -n "$NEW_COPY" -a -f "$NEW_COPY/manifest.json" -a "$(copies | grep -c .)" = 2
 check "the older valid copy was pruned" test ! -e "$OUT/butler-backup-20260102T020000Z"
 check "the damaged newest copy is left for a person, not deleted" test -d "$OUT/butler-backup-20991231T235959Z"
+# The folder can be written but not listed (macOS privacy protection, a scheduled job): never a silent success.
+cat >"$SHIM/ls" <<'FAKELS'
+#!/usr/bin/env bash
+case "$(cat "$FAKE/ls_mode" 2>/dev/null)" in
+  refused) echo 'ls: Operation not permitted' >&2; exit 1 ;;
+  empty) exit 0 ;;
+  *) exec /bin/ls "$@" ;;
+esac
+FAKELS
+chmod +x "$SHIM/ls"
+for mode in refused empty; do
+  reset_stack
+  echo "$mode" >"$FAKE/ls_mode"
+  OUT="$T/out11$mode"
+  mkdir -p "$OUT"
+  cp -R "$SRC" "$OUT/butler-backup-20260102T020000Z"
+  run BACKUP_KEEP_COPIES=1 >/dev/null 2>"$T/err11$mode" && rc=0 || rc=$?
+  check "listing '$mode' exits 8" test "$rc" = 8
+  check "listing '$mode' keeps the new and the old backup" test "$(copies | wc -l | tr -d ' ')" = 2
+  check "listing '$mode' is recorded as exit 8" grep -q '"exit_code": 8' "$OUT/.state/failures.jsonl"
+  check "listing '$mode' says why" grep -Eq 'cannot be listed|shows no backup' "$T/err11$mode"
+  check "listing '$mode' writes one succeeded row and no failed row: the backup itself is good" test "$(obs_count succeeded)" = 1 -a "$(obs_count failed)" = 0
+done
+rm -f "$FAKE/ls_mode" "$SHIM/ls"
+# A shell that ends early with status 0, as bash 3.2 can, is a failed run. The copy of the script ends before retention.
+reset_stack
+OUT="$T/out11early"
+mkdir -p "$T/early"
+sed 's/^prune_local || fail 8 .*/exit 0/' "$SCRIPT" >"$T/early/nightly.sh"
+check "the copy of the script really ends early" bash -c "! cmp -s '$SCRIPT' '$T/early/nightly.sh'"
+KEEP_SCRIPT=$SCRIPT
+SCRIPT="$T/early/nightly.sh"
+run >/dev/null 2>&1 && rc=0 || rc=$?
+SCRIPT=$KEEP_SCRIPT
+check "an early end with status 0 exits 1" test "$rc" = 1
+check "an early end with status 0 is recorded" grep -q '"exit_code": 1' "$OUT/.state/failures.jsonl"
 for bad in 0 abc -3 1.5; do
   run BACKUP_KEEP_COPIES="$bad" >/dev/null 2>&1 && rc=0 || rc=$?
   check "BACKUP_KEEP_COPIES=$bad is refused" test "$rc" = 2
