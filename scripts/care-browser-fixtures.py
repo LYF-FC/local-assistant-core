@@ -57,8 +57,8 @@ with SessionLocal.begin() as db:
         voids = db.scalar(
             select(func.count()).select_from(CareEntryRevision).where(CareEntryRevision.source == "typed_void")
         )
-        if voids != 1:
-            raise RuntimeError(f"Expected exactly one voided entry from the browser run, found {voids}")
+        if voids != 3:  # one by hand, and two with Undo after a save at once (spec 145)
+            raise RuntimeError(f"Expected exactly three voided entries from the browser run, found {voids}")
         authors = db.scalar(select(func.count(func.distinct(CareEntryRevision.actor_id))))
         if authors != 2:
             raise RuntimeError("Both synthetic parents should have contributed")

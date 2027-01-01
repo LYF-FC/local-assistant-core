@@ -389,6 +389,24 @@ def resolve_occurrence(
     )
 
 
+# Spec 145: what may be saved without a tap, by the owner's decision of 31 December 2026. Never health or medicine.
+AT_ONCE_TYPES = frozenset({"feeding", "diaper", "sleep", "hygiene"})
+AT_ONCE_HOURS = 24
+AT_ONCE_SECONDS = 60  # from the reading to the save
+
+
+def fits_at_once(entry_type: str, resolved: Resolved, now: datetime) -> bool:
+    """An everyday entry with a known time in the last day."""
+    return (
+        entry_type in AT_ONCE_TYPES
+        and resolved.precision == "exact"
+        and resolved.at is not None
+        and -FUTURE_TOLERANCE_MINUTES * 60
+        <= (now - resolved.at).total_seconds()
+        <= AT_ONCE_HOURS * 3600
+    )
+
+
 def is_planned(entry_type: str, values: dict) -> bool:
     return entry_type == "vaccine" and values.get("status") == "planned"
 
@@ -406,7 +424,28 @@ def future_problem(
     return (resolved.at - now).total_seconds() > FUTURE_TOLERANCE_MINUTES * 60
 
 
-SubmissionKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+# Spec 145: the key of a save without a tap is made by the server and carries its end, in seconds since 1970. The end
+# is part of the key, so nobody can ask about one end and save with another: another end is another key.
+ONCE_KEY = re.compile(r"once-([0-9]{10})-[a-f0-9]{32}")
+
+
+def once_key(now: datetime) -> str:
+    return f"once-{int(now.timestamp()) + AT_ONCE_SECONDS}-{uuid.uuid4().hex}"
+
+
+def seconds_left(key: str, now: datetime) -> float:
+    return int(ONCE_KEY.fullmatch(key)[1]) - now.timestamp()
+
+
+def ordinary(key: str) -> str:
+    if key.startswith("once-"):
+        raise ValueError("This key belongs to a save at once")
+    return key
+
+
+AnyKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
+SubmissionKey = Annotated[AnyKey, AfterValidator(ordinary)]
+OnceKey = Annotated[str, StringConstraints(pattern=rf"^{ONCE_KEY.pattern}$")]
 FIELD_NAME = re.compile(r"^[a-z_]{1,24}$")
 
 
@@ -466,8 +505,18 @@ class ConfirmItem(BaseModel):
 class ConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     journal_id: uuid.UUID
-    submission_key: SubmissionKey
+    submission_key: AnyKey
     items: list[ConfirmItem] = Field(min_length=1, max_length=20)
+    # Spec 145: saved without a tap on Save. Only everyday entries qualify; the server decides again.
+    at_once: StrictBool = False
+
+    @model_validator(mode="after")
+    def with_its_own_key(self):
+        if self.at_once != (ONCE_KEY.fullmatch(self.submission_key) is not None):
+            raise ValueError("Only a save at once has a key with an end")
+        if not self.at_once:
+            ordinary(self.submission_key)
+        return self
 
 
 class DraftRequest(BaseModel):
@@ -475,11 +524,50 @@ class DraftRequest(BaseModel):
     journal_id: uuid.UUID
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
     language: Literal["en", "fr", "es"]
+    # Spec 143: "rules" skips the local model, when the parent does not want to wait for it.
+    reader: Literal["model", "rules"] = "model"
 
 
 class JournalOnly(BaseModel):
     model_config = ConfigDict(extra="forbid")
     journal_id: uuid.UUID
+
+
+class ReceiptRequest(JournalOnly):
+    """Spec 145: was the save with this key done? Asked after the answer to it was lost."""
+
+    submission_key: OnceKey
+
+
+class AskRequest(JournalOnly):
+    """Spec 144. "rules" skips the local model, as for a draft."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    reader: Literal["model", "rules"] = "model"
+
+
+class HandoverRequest(JournalOnly):
+    since: AwareDatetime
+
+
+class DoctorRequest(JournalOnly):
+    days: Annotated[int, Field(strict=True, ge=1, le=90)]
+    parts: Annotated[
+        list[
+            Literal[
+                "symptoms",
+                "temperatures",
+                "medicines",
+                "growth",
+                "vaccines",
+                "notes",
+                "moods",
+                "feeding",
+                "sleep",
+            ]
+        ],
+        Field(min_length=1, max_length=9),
+    ]
 
 
 class TimelineRequest(JournalOnly):

@@ -189,8 +189,14 @@ def entry_views(db, journal_id: uuid.UUID, rows) -> list[dict]:
     ]
 
 
+# Kept as "how", not as a "kind": a kind says that the entry was imported (see ``imported_among``).
+AT_ONCE = "saved_at_once"
+
+
 def public_provenance(value) -> dict | None:
     """The part of an import provenance record a parent sees: where in the note, never the line key."""
+    if isinstance(value, dict) and value.get("how") == AT_ONCE:
+        return {"kind": AT_ONCE}
     if not isinstance(value, dict) or value.get("kind") != "note_import":
         return None
     return {
@@ -865,16 +871,31 @@ def nights(db, token, csrf, body: t.JournalOnly):
     )
 
 
-def draft(db, token, csrf, body: t.DraftRequest):
+def draft_allowed(db, token, csrf, body: t.DraftRequest):
+    """Before a local model is asked (spec 143): may this parent use this journal, and in which timezone is it?"""
+    current = authority(db, token, csrf, body.journal_id)
+    if isinstance(current, identity.Result):
+        return current
+    return identity.Result(200, {"timezone": load_journal(db, body.journal_id).timezone})
+
+
+def draft(db, token, csrf, body: t.DraftRequest, reading: dict | None = None):
+    """Proposals for the text. ``reading`` is what a local model and the rules made of it, or says why the rules alone
+    read it (spec 143)."""
     current = authority(db, token, csrf, body.journal_id)
     if isinstance(current, identity.Result):
         return current
     user, session = current
     journal = load_journal(db, body.journal_id)
     now = identity.now_utc()
-    proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
+    reading = reading or {}
+    proposals = reading.get("proposals")
+    if proposals is None:
+        proposals = care_proposals.propose(body.text, now, ZoneInfo(journal.timezone))
     for proposal in proposals:
         proposal["possible_duplicate"] = None
+        unconfirmed = proposal.pop("model_only", False)
+        proposal["at_once"] = False
         if proposal["status"] != "clear":
             continue
         resolved = t.resolve_occurrence(
@@ -885,9 +906,22 @@ def draft(db, token, csrf, body: t.DraftRequest):
         )
         if found:
             proposal["possible_duplicate"] = one_view(db, journal.id, found)
+        # Spec 145: ready for a save without a tap, if this parent switched that on.
+        proposal["at_once"] = (
+            not found and not unconfirmed and t.fits_at_once(proposal["type"], resolved, now)
+        )
     session.last_seen_at = now
-    audit(db, user, "care.draft_proposed", journal.id)
-    return identity.Result(200, {"journal_id": str(journal.id), "proposals": proposals})
+    reader = reading.get("reader")
+    audit(db, user, "care.draft_proposed", journal.id, **({"reader": reader} if reader else {}))
+    return identity.Result(
+        200,
+        {
+            "journal_id": str(journal.id),
+            "proposals": proposals,
+            "reader": reader,
+            "at_once_key": t.once_key(now),
+        },
+    )
 
 
 def problem_view(db, journal_id, index, item, problem) -> dict:
@@ -942,6 +976,26 @@ def replay(db, session, user, journal_id, key: str, digest: str, now):
     return identity.Result(200, receipt_payload(db, receipt, replayed=True))
 
 
+def find_receipt(db, token, csrf, body: t.ReceiptRequest):
+    """Whether this parent's save with this key was done, and if not, whether it still can be.
+
+    Both this and ``confirm`` read the clock while they hold the journal's lock. Once the end in the key has passed here, a
+    request that comes later is refused there: "not saved" is then final. Before that it is only "not yet".
+    """
+    current = authority(db, token, csrf, body.journal_id, write=True)
+    if isinstance(current, identity.Result):
+        return current
+    user, session = current
+    receipt = db.get(CareConfirmationReceipt, (body.journal_id, user.id, body.submission_key))
+    now = session.last_seen_at = identity.now_utc()
+    audit(db, user, "care.save_checked", body.journal_id, found=receipt is not None)
+    if receipt is None:
+        left = min(t.seconds_left(body.submission_key, now), t.AT_ONCE_SECONDS)
+        # Rounded up, and never zero while the save can still be made.
+        return identity.Result(200, {"saved": False, "wait_seconds": max(0, int(left) + 1)})
+    return identity.Result(200, receipt_payload(db, receipt, replayed=True))
+
+
 def confirm(db, token, csrf, body: t.ConfirmRequest):
     current = authority(db, token, csrf, body.journal_id, write=True)
     if isinstance(current, identity.Result):
@@ -952,8 +1006,37 @@ def confirm(db, token, csrf, body: t.ConfirmRequest):
     stored = replay(db, session, user, body.journal_id, body.submission_key, digest, now)
     if stored is not None:
         return stored
+    if not body.at_once:
+        return apply_items(
+            db, user, session, body.journal_id, body.submission_key, digest, body.items, now
+        )
+    if not 0 <= t.seconds_left(body.submission_key, now) <= t.AT_ONCE_SECONDS:
+        return identity.Result(
+            422, {"detail": "This took too long. Check before saving", "code": "too_late"}
+        )
+    for index, item in enumerate(body.items):
+        resolved = t.resolve_occurrence(item.occurrence, now)
+        if item.duplicate_decision or item.note or not t.fits_at_once(item.type, resolved, now):
+            return identity.Result(
+                422,
+                {
+                    "detail": "This entry has to be checked before saving",
+                    "code": "check_first",
+                    "index": index,
+                },
+            )
+    # A possible duplicate still comes back as a question, as for any entry.
     return apply_items(
-        db, user, session, body.journal_id, body.submission_key, digest, body.items, now
+        db,
+        user,
+        session,
+        body.journal_id,
+        body.submission_key,
+        digest,
+        body.items,
+        now,
+        provenance=[{"how": AT_ONCE}] * len(body.items),
+        extra={"at_once": True},
     )
 
 

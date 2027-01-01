@@ -346,6 +346,17 @@ MEAL = re.compile(
     + "|".join(f"(?P<{name}>{words})" for name, words in MEALS.items())
     + r")\b"
 )
+AFTER_MEAL = re.compile(r"^\s*[:\u2013\u2014-]\s*(?P<foods>.+)$")
+MEAL_LIST = re.compile(rf"\b(?:{'|'.join(MEALS.values())})\s*[:\u2013\u2014-]\s*\S")
+# Words that say nothing more about a meal. Any other word beside a meal is shown, never dropped in silence.
+MEAL_FILLER = re.compile(
+    r"\b(?:"
+    r"the|and|for|with|has|had|his|her|him|she|was|got|some|good|nice|fine|big|small|little"
+    r"|all|finished|done|today|les|des|une|son|ses|elle|ils|pour|avec|bien|bon|bonne|petit"
+    r"|petite|tout|toute|fini|aujourd|hui|los|las|del|una|con|sus|para|buen|buena|todo|toda"
+    r"|hoy|meal|repas|comida|time"
+    r")\b"
+)
 # Spoken words written out (spec 137), turned into forms the rules below already read. Only the reading uses
 # them: the parent's own words are shown, and saved in a note, as they were.
 MILLILITRES = re.compile(r"(?<=\d)\s*(?:millilit(?:re|er)s?|mililitros?)\b", re.IGNORECASE)
@@ -889,7 +900,7 @@ def listed_foods(pieces: list[str]) -> list[str]:
     index = 0
     while index < len(pieces):
         end = index
-        if EAT_VERBS.search(pieces[index]):
+        if EAT_VERBS.search(pieces[index]) or MEAL_LIST.search(fold(pieces[index])):
             for later in range(index + 1, len(pieces)):
                 if items(pieces[later]) is None:
                     break
@@ -1273,7 +1284,8 @@ def values_for(entry_type: str, fragment: str, folded: str, used: dict) -> dict:
         if len(folded) == len(fragment):  # "carrots for lunch": the food is "carrots"
             for m in reversed(list(MEAL.finditer(folded))):
                 eaten = eaten[: m.start()] + " " * (m.end() - m.start()) + eaten[m.end() :]
-        eaten = EAT_VERBS.search(eaten)
+        # "Lunch: carrots and chicken" names the foods without a verb.
+        eaten = EAT_VERBS.search(eaten) or (AFTER_MEAL.search(eaten) if "meal" in values else None)
         if eaten:
             body = CLOCK.sub("", eaten["foods"])
             foods = [f.strip(" .") for f in CONJUNCTION.split(body)]
@@ -1585,6 +1597,172 @@ def ask_question(
     return {"kind": "choose_occurrence", "prompt": " ".join(parts)[:200], "options": options}
 
 
+def blank_proposal(index: int, fragment: str) -> dict:
+    return {
+        "ref": f"p{index}",
+        "source_text": fragment[:500],
+        "note": None,
+        "followups": [],
+        "when_question": None,
+    }
+
+
+def doubtful(folded: str, matches: list[str], *, asked: bool) -> bool:
+    """The text says or suggests that it did not happen: refused, planned, a question, or not sure."""
+    given = bool({"medicine", "feeding"} & set(matches))
+    return (
+        NEGATION.search(folded) is not None
+        or NOT_DONE.search(folded) is not None
+        or asked
+        or ("medicine" in matches and ALMOST.search(folded) is not None)
+        or (given and UNSURE.search(folded) is not None)
+        or (matches != ["appointment"] and PLANNED.search(folded) is not None)
+        or (given and GIVEN_BACK.search(folded) is not None)
+    )
+
+
+def bare_hours(word: str, now: datetime, zone: ZoneInfo) -> list[tuple[str, dict]]:
+    """ "At 10" as the times it can mean today: 10:00 and 22:00, without the ones that have not come yet."""
+    match = re.fullmatch(r"(?:at|a las?|vers|a)\s+(\d{1,2})", fold(word).strip())
+    if match is None or int(match[1]) > 23:
+        return []
+    hour, today, found = int(match[1]), now.astimezone(zone).date(), []
+    for candidate in sorted({hour, (hour + 12) % 24} if 1 <= hour <= 12 else {hour}):
+        for at in readings(today, (candidate, 0), zone)[:1]:
+            if (at - now).total_seconds() <= FUTURE_TOLERANCE_MINUTES * 60:
+                found.append((f"{candidate:02d}:00", {"precision": "exact", "at": iso_utc(at)}))
+    return found
+
+
+def read_as(
+    fragment: str, entry_type: str, now: datetime, zone: ZoneInfo, base: dict
+) -> tuple[dict, dict]:
+    """One fragment read as one known type: the proposal, and what was not understood (``why``)."""
+    folded = fold(fragment)
+    # A text that is saved keeps the parent's own words.
+    heard = fragment if entry_type in WRITTEN_TEXT else spoken(fragment)
+    part, phase = None, None
+    if entry_type == "sleep":
+        work, length, part, phase = sleep_words(heard, now, zone)
+    else:
+        work, length = from_to(heard, entry_type)
+    work = work if len(fold(work)) == len(work) else fold(work)
+    occurrence, question, blanked, unclear_time = read_when(work, now, zone, entry_type)
+    minutes = length
+    if length:
+        asked_starts = [o["occurrence"] for o in question["options"]] if question else []
+        minutes = elapsed(asked_starts or [occurrence], work, length, zone)
+        if question is None:
+            question = ends_later(occurrence, minutes or length, now, zone)
+            if question is not None:
+                asked_starts = [o["occurrence"] for o in question["options"]]
+                minutes = elapsed(asked_starts, work, length, zone)
+    used: dict = {}
+    values = values_for(entry_type, blanked, fold(blanked), used)
+    if part:
+        values["part"] = part
+        if part == "waking" and "duration_min" in values:
+            values.pop("phase", None)
+        elif part == "night":
+            values["phase"] = phase
+    clock_change = length is not None and minutes is None and "duration_min" in values
+    if clock_change:
+        del values["duration_min"]
+    elif length is not None and "duration_min" in values:
+        values["duration_min"] = minutes
+    if value_problem(entry_type, values):
+        # A half-understood value is dropped rather than guessed; it is then shown as unused.
+        values = {k: v for k, v in values.items() if not value_problem(entry_type, {k: v})}
+        if value_problem(entry_type, values):
+            values = {}
+    leftover = blanked
+    for key, (start, end) in used.items():
+        if key in values or (key == "duration_min" and clock_change):
+            leftover = leftover[:start] + " " * (end - start) + leftover[end:]
+    sentence, extra_followups = None, []
+    if entry_type == "temperature" and "value" not in values:
+        sentence, extra_followups, leftover = unit_check(leftover, values)
+    if entry_type == "sleep" and "duration_min" in values and length is None:
+        sentence = length_or_start(heard)
+    if (check := amount_check(entry_type, values)) is not None:
+        sentence = f"{sentence} {check}" if sentence else check
+    if entry_type == "feeding" and set(values) == {"meal"}:
+        rest = TIME_HINT.sub(" ", MEAL.sub(" ", fold(leftover)))
+        if re.search(r"[^\W\d_]{3,}", MEAL_FILLER.sub(" ", rest)):
+            unread = f"Not saved as food: {shown(' '.join(rest.split()))}."
+            sentence = f"{sentence} {unread}" if sentence else unread
+    hint_words, numbers = unclear_parts(entry_type, leftover)
+    keep_label, length_followups = None, []
+    ask_length = {
+        "field": "duration_min",
+        "kind": "number",
+        "label": "How long, in minutes? (optional)",
+    }
+    if clock_change:
+        change = "The clocks changed then. Enter the length after, or save without it."
+        sentence = f"{sentence} {change}" if sentence else change
+        keep_label = "Save without the length"
+        length_followups = [ask_length]
+    elif entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded):
+        # The length was written but not read: ask for the length, never for the time.
+        length = [
+            w for w in hint_words if DURATION_HINT.search(fold(w)) and not time_of_day(w, heard)
+        ]
+        words = [*length, *numbers][:4]
+        if words:
+            hint_words = [w for w in hint_words if w not in length]
+            numbers = []
+            shown_words = ", ".join(shown(w) for w in words)
+            length_sentence = f"Not understood: {shown_words}. Enter the sleep length after, or"
+            if sentence is None and not (unclear_time or hint_words):
+                sentence = f"{length_sentence} save without it."
+                keep_label = "Save without the length"
+            else:
+                sentence = f"{length_sentence} leave it out."
+                keep_label = None
+            length_followups = [ask_length]
+    if question is None and not unclear_time and occurrence == NO_WRITTEN_TIME:
+        hours = bare_hours(hint_words[0], now, zone) if len(hint_words) == 1 else []
+        if hours:
+            question = choose_when(
+                f"Not understood: {shown(hint_words[0])}. Which time was it?",
+                [*hours, *NOW_OR_NO_TIME],
+            )
+            hint_words = []
+    why = {
+        "question": question,
+        "time": [*unclear_time, *hint_words],
+        "numbers": numbers,
+        "sentence": sentence,
+        "keep_label": keep_label,
+    }
+    question = ask_question(
+        question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
+    )
+    return (
+        {
+            **base,
+            "type": entry_type,
+            "occurrence": occurrence,
+            "values": canonical_values(entry_type, values)
+            if not value_problem(entry_type, values)
+            else {},
+            # A medicine without a name has no question of its own: the card asks for the name (spec 129).
+            "status": "needs_decision"
+            if question or (entry_type == "medicine" and "name" not in values)
+            else "clear",
+            "question": question,
+            "followups": [
+                *followups_for(entry_type, values),
+                *which_sleep(entry_type, values, occurrence, now, zone),
+                *extra_followups,
+                *length_followups,
+            ],
+        },
+        why,
+    )
+
+
 def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
     """Return proposals for ``text``. Every proposal has ``status`` clear or needs_decision."""
     proposals = []
@@ -1592,25 +1770,8 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
     for index, (fragment, sentence_number) in enumerate(pieces, start=1):
         folded = fold(fragment)
         matches = classify(folded)
-        negated = (
-            NEGATION.search(folded) is not None
-            or NOT_DONE.search(folded) is not None
-            or sentence_number in asked
-            or ("medicine" in matches and ALMOST.search(folded) is not None)
-            or (bool({"medicine", "feeding"} & set(matches)) and UNSURE.search(folded) is not None)
-            or (matches != ["appointment"] and PLANNED.search(folded) is not None)
-            or (
-                GIVEN_BACK.search(folded) is not None
-                and bool({"medicine", "feeding"} & set(matches))
-            )
-        )
-        base = {
-            "ref": f"p{index}",
-            "source_text": fragment[:500],
-            "note": None,
-            "followups": [],
-            "when_question": None,
-        }
+        negated = doubtful(folded, matches, asked=sentence_number in asked)
+        base = blank_proposal(index, fragment)
         if negated or len(matches) != 1:
             options = type_options(matches, negated)
             # The time is read here too (D2): a clear time is carried to whatever type is chosen; a
@@ -1635,110 +1796,7 @@ def propose(text: str, now: datetime, zone: ZoneInfo) -> list[dict]:
                 }
             )
             continue
-        entry_type = matches[0]
-        # A text that is saved keeps the parent's own words.
-        heard = fragment if entry_type in WRITTEN_TEXT else spoken(fragment)
-        part, phase = None, None
-        if entry_type == "sleep":
-            work, length, part, phase = sleep_words(heard, now, zone)
-        else:
-            work, length = from_to(heard, entry_type)
-        work = work if len(fold(work)) == len(work) else fold(work)
-        occurrence, question, blanked, unclear_time = read_when(work, now, zone, entry_type)
-        minutes = length
-        if length:
-            asked_starts = [o["occurrence"] for o in question["options"]] if question else []
-            minutes = elapsed(asked_starts or [occurrence], work, length, zone)
-            if question is None:
-                question = ends_later(occurrence, minutes or length, now, zone)
-                if question is not None:
-                    asked_starts = [o["occurrence"] for o in question["options"]]
-                    minutes = elapsed(asked_starts, work, length, zone)
-        used: dict = {}
-        values = values_for(entry_type, blanked, fold(blanked), used)
-        if part:
-            values["part"] = part
-            if part == "waking" and "duration_min" in values:
-                values.pop("phase", None)
-            elif part == "night":
-                values["phase"] = phase
-        clock_change = length is not None and minutes is None and "duration_min" in values
-        if clock_change:
-            del values["duration_min"]
-        elif length is not None and "duration_min" in values:
-            values["duration_min"] = minutes
-        if value_problem(entry_type, values):
-            # A half-understood value is dropped rather than guessed; it is then shown as unused.
-            values = {k: v for k, v in values.items() if not value_problem(entry_type, {k: v})}
-            if value_problem(entry_type, values):
-                values = {}
-        leftover = blanked
-        for key, (start, end) in used.items():
-            if key in values or (key == "duration_min" and clock_change):
-                leftover = leftover[:start] + " " * (end - start) + leftover[end:]
-        sentence, extra_followups = None, []
-        if entry_type == "temperature" and "value" not in values:
-            sentence, extra_followups, leftover = unit_check(leftover, values)
-        if entry_type == "sleep" and "duration_min" in values and length is None:
-            sentence = length_or_start(heard)
-        if (check := amount_check(entry_type, values)) is not None:
-            sentence = f"{sentence} {check}" if sentence else check
-        hint_words, numbers = unclear_parts(entry_type, leftover)
-        keep_label, length_followups = None, []
-        ask_length = {
-            "field": "duration_min",
-            "kind": "number",
-            "label": "How long, in minutes? (optional)",
-        }
-        if clock_change:
-            change = "The clocks changed then. Enter the length after, or save without it."
-            sentence = f"{sentence} {change}" if sentence else change
-            keep_label = "Save without the length"
-            length_followups = [ask_length]
-        elif (
-            entry_type == "sleep" and "duration_min" not in values and DURATION_UNIT.search(folded)
-        ):
-            # The length was written but not read: ask for the length, never for the time.
-            length = [
-                w for w in hint_words if DURATION_HINT.search(fold(w)) and not time_of_day(w, heard)
-            ]
-            words = [*length, *numbers][:4]
-            if words:
-                hint_words = [w for w in hint_words if w not in length]
-                numbers = []
-                shown_words = ", ".join(shown(w) for w in words)
-                length_sentence = f"Not understood: {shown_words}. Enter the sleep length after, or"
-                if sentence is None and not (unclear_time or hint_words):
-                    sentence = f"{length_sentence} save without it."
-                    keep_label = "Save without the length"
-                else:
-                    sentence = f"{length_sentence} leave it out."
-                    keep_label = None
-                length_followups = [ask_length]
-        question = ask_question(
-            question, occurrence, [*unclear_time, *hint_words], numbers, sentence, keep_label
-        )
-        proposals.append(
-            {
-                **base,
-                "type": entry_type,
-                "occurrence": occurrence,
-                "values": canonical_values(entry_type, values)
-                if not value_problem(entry_type, values)
-                else {},
-                # A medicine without a name has no question of its own: the card asks for the name (spec 129).
-                "status": "needs_decision"
-                if question or (entry_type == "medicine" and "name" not in values)
-                else "clear",
-                "question": question,
-                "followups": [
-                    *followups_for(entry_type, values),
-                    *which_sleep(entry_type, values, occurrence, now, zone),
-                    *extra_followups,
-                    *length_followups,
-                ],
-            }
-        )
+        proposals.append(read_as(fragment, matches[0], now, zone, base)[0])
     share_times(proposals, [sentence for _, sentence in pieces])
     one_night(proposals, [sentence for _, sentence in pieces])
     if not all(p["type"] is None or p["type"] in ENTRY_TYPES for p in proposals):

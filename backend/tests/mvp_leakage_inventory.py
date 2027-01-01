@@ -325,6 +325,20 @@ group(
     ],
 )
 group(
+    "/api/v1/childcare-model",
+    [
+        (
+            "POST",
+            path,
+            credited(
+                "names of the local models and the choice of one (spec 143): technical_admin only, no journal data",
+                "test_care_model.py::test_only_an_administrator_sees_tries_or_chooses",
+            ),
+        )
+        for path in ("/read", "/select", "/try")
+    ],
+)
+group(
     "/api/v1/invoices",
     [
         ("POST", "/{identifier}/read", swept("invoices", "read")),
@@ -507,6 +521,27 @@ group(
                 CARE_REASON,
                 CARE_ACCESS,
                 "test_care_journal.py::test_the_day_follows_the_journal_timezone_and_precisions_stay_explicit",
+            ),
+        ),
+        *(
+            (
+                "POST",
+                path,
+                credited(
+                    CARE_REASON,
+                    CARE_ACCESS,
+                    "test_care_answers.py::test_everyone_else_is_refused_alike",
+                ),
+            )
+            for path in ("/ask", "/handover", "/doctor")
+        ),
+        (
+            "POST",
+            "/receipt",
+            credited(
+                CARE_REASON,
+                CARE_ACCESS,
+                "test_care_at_once.py::test_a_save_can_be_looked_up_by_its_key_and_only_by_who_made_it",
             ),
         ),
         (

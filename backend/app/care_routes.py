@@ -2,16 +2,18 @@
 
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import care_import, care_reviewed, identity
+from app import care_answers, care_import, care_model, care_questions, care_reviewed, identity
 from app import care_journal as care
 from app import care_reminders as reminders
 from app import care_types as t
 from app.auth_routes import get_db, run
+from app.config import settings
 
 router = APIRouter(prefix="/api/v1/care", tags=["childcare journal"])
 
@@ -89,14 +91,77 @@ def doses(body: t.DoseHistoryRequest, request: Request, db: Annotated[Session, D
     return execute(db, request, lambda token, csrf: reminders.doses(db, token, csrf, body))
 
 
+def allowed_to_ask(db, request, body) -> identity.Result:
+    """Before a text leaves for the model: who asks, the journal's timezone and which database this is."""
+    token, csrf = request.cookies.get(identity.COOKIE), request.headers.get("x-csrf-token")
+
+    def operation():
+        found = care.draft_allowed(db, token, csrf, body)
+        if found.status == 200:
+            found.payload["stamp"] = care_model.database_stamp(db)
+        return found
+
+    return run(db, request, operation, unsafe=True)
+
+
 @router.post("/draft")
 def draft(body: t.DraftRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
-    return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
+    if body.reader == "rules" or not settings.childcare_model_enabled:
+        return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body))
+    allowed = allowed_to_ask(db, request, body)
+    if allowed.status != 200:
+        return JSONResponse(allowed.payload, status_code=allowed.status)
+    # No transaction is open while the model reads. Access is checked again before anything is shown.
+    try:
+        zone = ZoneInfo(allowed.payload["timezone"])
+        reading = care_model.read(body.text, identity.now_utc(), zone, allowed.payload["stamp"])
+    except care_model.wire.Unavailable as error:
+        reading = {"reader": care_model.rules_reader(error.reason)}
+    return execute(db, request, lambda token, csrf: care.draft(db, token, csrf, body, reading))
+
+
+@router.post("/ask")
+def ask(body: t.AskRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    """Spec 144. The rules answer the common questions at once; only the others go to the local model."""
+    if (
+        body.reader == "rules"
+        or not settings.childcare_model_enabled
+        or care_questions.by_rules(body.text)
+    ):
+        return execute(db, request, lambda token, csrf: care_answers.ask(db, token, csrf, body))
+    allowed = allowed_to_ask(db, request, body)
+    if allowed.status != 200:
+        return JSONResponse(allowed.payload, status_code=allowed.status)
+    try:
+        zone = ZoneInfo(allowed.payload["timezone"])
+        reading = care_model.read_question(
+            body.text, identity.now_utc(), zone, allowed.payload["stamp"]
+        )
+    except care_model.wire.Unavailable as error:
+        reading = {"reader": care_model.rules_reader(error.reason)}
+    return execute(
+        db, request, lambda token, csrf: care_answers.ask(db, token, csrf, body, reading)
+    )
+
+
+@router.post("/handover")
+def handover(body: t.HandoverRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care_answers.handover(db, token, csrf, body))
+
+
+@router.post("/doctor")
+def doctor(body: t.DoctorRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care_answers.doctor(db, token, csrf, body))
 
 
 @router.post("/confirm")
 def confirm(body: t.ConfirmRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
     return execute(db, request, lambda token, csrf: care.confirm(db, token, csrf, body))
+
+
+@router.post("/receipt")
+def receipt(body: t.ReceiptRequest, request: Request, db: Annotated[Session, Depends(get_db)]):
+    return execute(db, request, lambda token, csrf: care.find_receipt(db, token, csrf, body))
 
 
 @router.post("/entries/{entry_id}/read")

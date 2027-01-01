@@ -23,7 +23,12 @@ export type Question =
   | { kind: "choose_type"; prompt: string; options: string[] }
   | { kind: "choose_occurrence"; prompt: string; options: { label: string; occurrence: OccurrenceInput }[] };
 export type Followup = { field: string; kind: "number" | "choice" | "text"; label: string; options?: string[] };
-export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null };
+export type Proposal = { ref: string; source_text: string; type: EntryType | null; occurrence: OccurrenceInput; values: Values; note: string | null; status: "clear" | "needs_decision"; question: Question | null; when_question: Question | null; followups: Followup[]; possible_duplicate: Entry | null; values_by_type?: Partial<Record<EntryType, Values>>; at_once?: boolean };
+/** Who read the text (spec 143). `reason` says why the rules did it when a local model was expected. */
+export type Reader = { mode: "model" | "rules"; model: string | null; reason: "off" | "none" | "changed" | "restored" | "busy" | "slow" | "failed" | null; seconds: number | null };
+/** The key of a save without a tap (spec 145): the server makes it, and its end is part of it. */
+export const onceKey = /^once-\d{10}-[a-f0-9]{32}$/;
+export type Draft = { proposals: Proposal[]; reader: Reader | null; at_once_key: string | null };
 export type Decision = { decision: "same" | "different"; candidate_id: string; candidate_revision: number; resolutions?: Record<string, "keep_existing" | "use_incoming"> };
 export type ConfirmItem = { ref?: string; type: EntryType; occurrence: OccurrenceInput; values: Values; note?: string; duplicate_decision?: Decision };
 export type Conflict = { field: string; existing: unknown; incoming: unknown };
@@ -31,7 +36,7 @@ export type ReviewItem = { index: number; ref: string | null; code: ReviewCode; 
 export type ReviewCode = "decision_required" | "stale_decision" | "conflicts_require_review";
 export type Saved = { kind: "saved"; replayed: boolean; entries: Entry[]; receipt: { submission_key: string; confirmed_at: string; entry_ids: string[] } };
 export type Review = { kind: "review"; code: ReviewCode; items: ReviewItem[] };
-export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null };
+export type Revision = { revision: number; source: string; actor: Person | null; revised_at: string; occurrence: Occurrence; values: Values; note: string | null; voided: boolean; void_reason: string | null; imported_paragraph: number | null; saved_at_once: boolean };
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -150,8 +155,24 @@ export function parseProposals(v: unknown, journal: string): Proposal[] {
   return v.proposals.map(p => {
     if (!object(p) || !/^p\d{1,2}$/.test(String(p.ref)) || !text(p.source_text, 500) || !(p.type === null || entryTypes.includes(p.type as EntryType)) || !["clear", "needs_decision"].includes(p.status as string) || !Array.isArray(p.followups) || p.followups.length > 4) invalid();
     const note = p.note === null ? null : invalid();
-    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate) };
+    return { ref: p.ref as string, source_text: p.source_text, type: p.type as EntryType | null, occurrence: occurrenceInput(p.occurrence), values: values(p.values), note, status: p.status as Proposal["status"], question: question(p.question), when_question: whenQuestion(p.when_question), followups: p.followups.map(followup), possible_duplicate: p.possible_duplicate === null || p.possible_duplicate === undefined ? null : parseEntry(p.possible_duplicate), ...(p.values_by_type === undefined ? {} : { values_by_type: valuesByType(p.values_by_type) }), ...(p.at_once === true ? { at_once: true } : {}) };
   });
+}
+function valuesByType(v: unknown): Partial<Record<EntryType, Values>> {
+  if (!object(v) || !Object.keys(v).every(k => entryTypes.includes(k as EntryType))) invalid();
+  return Object.fromEntries(Object.entries(v).map(([k, found]) => [k, values(found)]));
+}
+export function parseReader(v: unknown): Reader | null {
+  if (v === undefined || v === null) return null;
+  if (!object(v) || !["model", "rules"].includes(v.mode as string) || !(v.model === null || text(v.model, 200)) || !(v.reason === null || ["off", "none", "changed", "restored", "busy", "slow", "failed"].includes(v.reason as string)) || !(v.seconds === null || (typeof v.seconds === "number" && v.seconds >= 0))) invalid();
+  return { mode: v.mode as Reader["mode"], model: v.model, reason: v.reason as Reader["reason"], seconds: v.seconds };
+}
+/** One line under the review: what read the text, or why the simple rules did. */
+export function readerNote(reader: Reader | null): string {
+  if (reader === null) return "";
+  if (reader.mode === "model") return `Read by ${reader.model}${reader.seconds === null ? "" : ` in ${reader.seconds} s`}. Check it before saving.`;
+  const why = { off: "The AI model is switched off", none: "No AI model is chosen in the settings", changed: "The chosen AI model was updated or removed: choose it again in the settings", restored: "The database was restored: choose the AI model again in the settings", busy: "The AI model was busy", slow: "The AI model took too long", failed: "The AI model could not read this" };
+  return `${reader.reason ? why[reader.reason] : "The AI model was not used"}. Butler's simple rules read it instead.`;
 }
 const reviewCodes: ReviewCode[] = ["decision_required", "stale_decision", "conflicts_require_review"];
 function parseReview(v: unknown, journal: string, count: number): Review {
@@ -177,12 +198,12 @@ export function parseHistory(v: unknown, entry: string): Revision[] {
   return v.revisions.map((r, i) => {
     if (!object(r) || r.revision !== i + 1 || !text(r.source, 24) || !when(r.revised_at) || !(r.note === null || text(r.note, 500))) invalid();
     const proof = r.provenance === null || r.provenance === undefined ? null : r.provenance;
-    if (proof !== null && (!object(proof) || proof.kind !== "note_import" || !(proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))) invalid();
-    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph: number | null }).paragraph ?? null) };
+    if (proof !== null && (!object(proof) || !(proof.kind === "saved_at_once" || (proof.kind === "note_import" && (proof.paragraph === null || Number.isSafeInteger(proof.paragraph)))))) invalid();
+    return { revision: r.revision as number, source: r.source, actor: r.actor === null ? null : person(r.actor), revised_at: r.revised_at, occurrence: occurrence(r.occurrence), values: values(r.values), note: r.note as string | null, voided: r.voided === true, void_reason: typeof r.void_reason === "string" ? r.void_reason : null, imported_paragraph: proof === null ? null : ((proof as { paragraph?: number | null }).paragraph ?? null), saved_at_once: object(proof) && proof.kind === "saved_at_once" };
   });
 }
 
-async function request(path: string, body: object, csrf: string, signal?: AbortSignal): Promise<{ status: number; json: unknown }> {
+export async function careRequest(path: string, body: object, csrf: string, signal?: AbortSignal): Promise<{ status: number; json: unknown }> {
   const response = await fetch(`/api/v1/care${path}`, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(body) });
   let json: unknown = null;
   try { json = await response.json(); } catch { json = null; }
@@ -200,58 +221,65 @@ export async function exportJournal(journal: string, csrf: string, signal?: Abor
   return { blob: new Blob([bytes], { type: "application/json" }), filename: `butler-care-journal-${journal}.json` };
 }
 export async function listJournals(csrf: string, signal?: AbortSignal): Promise<Journal[]> {
-  const { status, json } = await request("/journals", {}, csrf, signal);
+  const { status, json } = await careRequest("/journals", {}, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   if (!object(json) || !Array.isArray(json.journals) || json.journals.length > 8) invalid();
   return json.journals.map(j => { if (!object(j) || !uuid(j.id) || !text(j.timezone, 64)) invalid(); return { id: j.id, timezone: j.timezone }; });
 }
 export async function loadTimeline(journal: string, dayValue: string | null, csrf: string, signal?: AbortSignal): Promise<Timeline> {
-  const { status, json } = await request("/timeline", { journal_id: journal, ...(dayValue ? { day: dayValue } : {}) }, csrf, signal);
+  const { status, json } = await careRequest("/timeline", { journal_id: journal, ...(dayValue ? { day: dayValue } : {}) }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseTimeline(json, journal);
 }
 export async function loadFoods(journal: string, csrf: string, signal?: AbortSignal): Promise<Foods> {
-  const { status, json } = await request("/foods", { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest("/foods", { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseFoods(json, journal);
 }
 /** One parent's decision about a food. "changed" means the food or its symptom moved on since it was shown. */
 export async function decideFood(journal: string, food: { name: string; decision: number; symptom?: { entry_id: string } }, action: FoodAction, csrf: string, signal?: AbortSignal): Promise<"saved" | "changed"> {
-  const { status, json } = await request("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
+  const { status, json } = await careRequest("/foods/decide", { journal_id: journal, food: food.name, action, expected_decision: food.decision, symptom_id: food.symptom?.entry_id ?? null }, csrf, signal);
   if (status === 200 || status === 201) return "saved";
   if (status === 404 || (status === 409 && object(json) && json.code === "food_changed")) return "changed";
   throw new CareError(status, json);
 }
 export async function loadVaccines(journal: string, csrf: string, signal?: AbortSignal): Promise<Vaccines> {
-  const { status, json } = await request("/vaccines", { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest("/vaccines", { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseVaccines(json, journal);
 }
-export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal): Promise<Proposal[]> {
-  const { status, json } = await request("/draft", { journal_id: journal, text: textValue, language }, csrf, signal);
+export async function draftEntries(journal: string, textValue: string, language: Language, csrf: string, signal?: AbortSignal, reader: "model" | "rules" = "model"): Promise<Draft> {
+  const { status, json } = await careRequest("/draft", { journal_id: journal, text: textValue, language, reader }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
-  return parseProposals(json, journal);
+  return { proposals: parseProposals(json, journal), reader: object(json) ? parseReader(json.reader) : null, at_once_key: object(json) && typeof json.at_once_key === "string" && onceKey.test(json.at_once_key) ? json.at_once_key : null };
+}
+/** Whether a save with this key was done, after its answer was lost. A number: not yet, ask again after so many seconds; 0: it was not saved, and no longer can be. */
+export async function findSaved(journal: string, key: string, csrf: string, signal?: AbortSignal): Promise<Saved | number> {
+  const { status, json } = await careRequest("/receipt", { journal_id: journal, submission_key: key }, csrf, signal);
+  if (status !== 200) throw new CareError(status, json);
+  if (object(json) && json.saved === false) return Number.isSafeInteger(json.wait_seconds) && (json.wait_seconds as number) >= 0 ? json.wait_seconds as number : invalid();
+  return parseSaved(json, journal);
 }
 export async function confirmEntries(journal: string, key: string, items: ConfirmItem[], csrf: string, signal?: AbortSignal): Promise<Saved | Review> {
-  const { status, json } = await request("/confirm", { journal_id: journal, submission_key: key, items }, csrf, signal);
+  const { status, json } = await careRequest("/confirm", { journal_id: journal, submission_key: key, items, ...(onceKey.test(key) ? { at_once: true } : {}) }, csrf, signal);
   if (status === 201 || status === 200) return parseSaved(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, items.length);
   throw new CareError(status, json);
 }
 export async function correctEntry(journal: string, entry: string, body: { expected_revision: number; occurrence?: OccurrenceInput; values?: Values; note?: string; clear_values?: string[]; clear_note?: true }, csrf: string, signal?: AbortSignal): Promise<{ kind: "saved"; entry: Entry } | { kind: "conflict"; current: Entry }> {
-  const { status, json } = await request(`/entries/${entry}/correct`, { journal_id: journal, ...body }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/correct`, { journal_id: journal, ...body }, csrf, signal);
   if (status === 200) return { kind: "saved", entry: parseEntry(json) };
   if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
   throw new CareError(status, json);
 }
 export async function voidEntry(journal: string, entry: string, expectedRevision: number, reason: string, csrf: string, signal?: AbortSignal): Promise<{ kind: "voided" } | { kind: "conflict"; current: Entry }> {
-  const { status, json } = await request(`/entries/${entry}/void`, { journal_id: journal, expected_revision: expectedRevision, reason }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/void`, { journal_id: journal, expected_revision: expectedRevision, reason }, csrf, signal);
   if (status === 200 && object(json) && json.voided === true) return { kind: "voided" };
   if (status === 409 && object(json) && json.code === "revision_conflict") return { kind: "conflict", current: parseEntry(json.current) };
   throw new CareError(status, json);
 }
 export async function entryHistory(journal: string, entry: string, csrf: string, signal?: AbortSignal): Promise<Revision[]> {
-  const { status, json } = await request(`/entries/${entry}/history`, { journal_id: journal }, csrf, signal);
+  const { status, json } = await careRequest(`/entries/${entry}/history`, { journal_id: journal }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseHistory(json, entry);
 }
@@ -397,12 +425,12 @@ export function parseImportDone(v: unknown, journal: string): ImportDone {
   return { kind: "saved", replayed: v.replayed, imported: imported as number, already_imported: skipped as number, entries: list };
 }
 export async function previewImport(journal: string, content: string, csrf: string, signal?: AbortSignal): Promise<ImportPreview> {
-  const { status, json } = await request("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
+  const { status, json } = await careRequest("/import/preview", { journal_id: journal, content_base64: content }, csrf, signal);
   if (status !== 200) throw new CareError(status, json);
   return parseImportPreview(json, journal);
 }
 export async function confirmImport(journal: string, key: string, content: string, choices: ImportChoice[], csrf: string, signal?: AbortSignal): Promise<ImportDone | Review> {
-  const { status, json } = await request("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
+  const { status, json } = await careRequest("/import/confirm", { journal_id: journal, submission_key: key, content_base64: content, choices }, csrf, signal);
   if (status === 201 || status === 200) return parseImportDone(json, journal);
   if (status === 409 && object(json) && reviewCodes.includes(json.code as ReviewCode)) return parseReview(json, journal, choices.length);
   throw new CareError(status, json);

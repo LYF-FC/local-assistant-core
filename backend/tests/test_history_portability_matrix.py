@@ -93,6 +93,7 @@ OUTSIDE_FAMILIES = {
     "system": "disabled; returns nothing",
     "filing": "open gap outside the spec 089 registry: stored filing executions have no export",
     "jobs": "open gap outside the spec 089 registry: stored synthetic jobs have no export",
+    "childcare-model": "configuration: which local model reads the journal (spec 143), not household history",
     "care": "outside the spec 089 registry: the parent-only childcare journal has its own parent-only export, /api/v1/care/export (spec 121 S1); erase and retention stay open (Q5)",
     "needs": "open gap outside the spec 089 registry: stored candidate choices have no export",
     "policy": "open gap outside the spec 089 registry: stored connector permissions have no export",

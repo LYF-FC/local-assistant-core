@@ -482,3 +482,14 @@ dialog::backdrop { background: rgba(25, 24, 20, .5); }
 .care-summary circle { fill: #23231f; stroke: #f4f1ea; stroke-width: 1.5; }
 .care-emoji [role="group"] button { min-width: 2.75rem; font-size: 1.25rem; }
 .care-hours { display: flex; justify-content: space-between; margin: 0; }
+
+/* Spec 149: only the doctor's page is printed. */
+.care-print table { border-collapse: collapse; width: 100%; }
+.care-print th, .care-print td { border: 1px solid currentColor; padding: .25rem .4rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+@media print {
+  body:has(.care-print) * { visibility: hidden; }
+  body:has(.care-print) .care-print, body:has(.care-print) .care-print * { visibility: visible; color: #000; background: none; }
+  body:has(.care-print) .care-print { position: absolute; inset: 0 0 auto 0; font-size: 11pt; }
+  .care-print tr { break-inside: avoid; }
+  @page { size: A4; margin: 15mm; }
+}

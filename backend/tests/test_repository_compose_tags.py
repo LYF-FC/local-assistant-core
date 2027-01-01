@@ -24,7 +24,13 @@ def test_the_committed_files_pass():
 
 
 @pytest.mark.parametrize(
-    "name", ["compose.yml", "invoice-drafts.override.yml", "answers-local.override.yml"]
+    "name",
+    [
+        "compose.yml",
+        "invoice-drafts.override.yml",
+        "answers-local.override.yml",
+        "childcare-model.override.yml",
+    ],
 )
 def test_the_files_with_security_rules_carry_no_tag(name):
     policy.load_rules((ROOT / "infra/core" / name).read_text())

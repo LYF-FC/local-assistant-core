@@ -39,6 +39,8 @@ cleanup() {
   status=$?
   set +e
   if [[ "$status" != 0 ]]; then compose logs --no-color --tail 80; fi
+  [[ -z "${SYNTHETIC_OLLAMA:-}" ]] || kill "$SYNTHETIC_OLLAMA" 2>/dev/null
+  docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model down --volumes --remove-orphans
   answers_compose down --volumes --remove-orphans
   external_compose down --volumes --remove-orphans
   oidc_compose down --volumes --remove-orphans
@@ -254,6 +256,22 @@ PYLANES
   # Note import (spec 121): a second run in the same fresh journal, after the typed test, so the two do not
   # race for the same timeline. The .docx files are synthetic and built inside the test.
   BUTLER_CARE_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-import.spec.ts
+  # Spec 143: the same journal read by a local model, through the real relay and networks, with an invented Ollama.
+  python3 -B scripts/synthetic-ollama.py 11434 & SYNTHETIC_OLLAMA=$!
+  model_compose() { BUTLER_CHILDCARE_MODEL_ENABLED=true docker compose -f infra/core/compose.yml -f infra/core/childcare-model.override.yml --profile childcare-model "$@"; }
+  model_compose up -d --wait --wait-timeout 180 api childcare_model_relay
+  # The API itself has no way to the host: only the relay does.
+  if model_compose exec -T api python -c "import socket; socket.create_connection(('host.docker.internal', 11434), 3)" 2>/dev/null; then
+    echo 'The API reached the host model without the relay' >&2; exit 1
+  fi
+  BUTLER_CARE_MODEL_BROWSER_TESTS=1 bash scripts/test-ci-browser.sh care-model.spec.ts
+  # The choice outlives a new relay container, and nothing a parent wrote is in the relay's log.
+  model_compose up -d --force-recreate --no-deps childcare_model_relay
+  sleep 3
+  model_compose exec -T childcare_model_relay python -c "from app.care_model_relay import CHOICE; assert b'someone/brand-new:12b' in CHOICE.read_bytes()"
+  if model_compose logs childcare_model_relay | grep -ciE 'pear|diaper' >/dev/null; then echo 'The relay logged what a parent wrote' >&2; exit 1; fi
+  kill "$SYNTHETIC_OLLAMA"
+  model_compose stop childcare_model_relay
   compose run --rm -T migrate python - check < scripts/care-browser-fixtures.py
   # Full erase and the guard against older backups (spec 142), on the journal the browser tests filled. The guard
   # refuses to start the API without a record, and when an older backup brings the erased journal back.
@@ -287,6 +305,13 @@ PYLANES
   guarded_start
   opens 'with a new record'
   compose exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$BUTLER_ERASURE_FOLDER/older.dump"
+  # Spec 143: a restore of the database ends the choice of a model, although the relay's own volume survives it.
+  model_stamp() { compose run --rm -T migrate python -c 'from app.care_model import database_stamp
+from app.db import SessionLocal
+with SessionLocal() as db:
+    print(database_stamp(db))' | tr -d '\r'; }
+  STAMP=$(model_stamp)
+  [[ "$STAMP" =~ ^[a-f0-9]{64}$ && "$(model_stamp)" == "$STAMP" ]]
   CARE_JOURNAL=$(compose run --rm -T migrate python -c 'from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import CareJournal
@@ -339,6 +364,7 @@ sys.stdout.buffer.write(care_journal.export_bytes(document))' > "$BUTLER_ERASURE
   stopped
   guarded_start
   opens 'after the recovery steps'
+  [[ "$(model_stamp)" =~ ^[a-f0-9]{64}$ && "$(model_stamp)" != "$STAMP" ]] || { echo 'The restored database looks like the old one' >&2; exit 1; }
   # The database comes up after the API, as it can after a restart of the computer: the API waits and then opens.
   compose stop postgres
   docker restart "$API_CONTAINER"

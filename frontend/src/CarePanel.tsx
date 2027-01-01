@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "./api";
-import { CareError, confirmEntries, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, shiftDay, submissionKey, voidEntry } from "./care-api";
+import { CareError, confirmEntries, findSaved, correctable, correctEntry, describeValues, diffValues, draftEntries, editedOccurrence, entryHistory, exportJournal, listJournals, loadTimeline, occurrenceFields, occurrenceLabel, readerNote, shiftDay, submissionKey, voidEntry } from "./care-api";
 import CareImport from "./CareImport";
-import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Revision, Timeline, Values } from "./care-api";
+import type { ConfirmItem, Decision, Entry, EntryType, Journal, Language, OccurrenceInput, Proposal, Reader, Revision, Timeline, Values } from "./care-api";
 import CareDaySummary from "./CareDaySummary";
 import CareDayEmoji from "./CareDayEmoji";
 import CareFoods from "./CareFoods";
+import CareHandover from "./CareHandover";
 import CareNights from "./CareNights";
 import CareReminders from "./CareReminders";
 import CareVaccines from "./CareVaccines";
 import { answerWhen, chooseType as typeChoice, editWhen, needsName, ready, toItem } from "./care-review";
 import type { Item } from "./care-review";
+import { askJournal, isQuestion } from "./care-questions";
+import type { Answer } from "./care-questions";
+import { atOnceOn, forgetOpen, openSave, rememberOpen, setAtOnce, split } from "./care-at-once";
+import type { Attempt, SavedAtOnce } from "./care-at-once";
+import { clearSpoken, fit, MOST_SPOKEN, onSpoken, spokenText } from "./spoken";
 
 // Spec 121: one phone screen. Capture text is held only in memory and is never stored by the browser.
 const title = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
@@ -56,7 +62,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const [journalId, setJournalId] = useState("");
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [day, setDay] = useState<string | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => fit(spokenText()).text);
   const [language, setLanguage] = useState<Language>("en");
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
@@ -66,7 +72,24 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const [history, setHistory] = useState<Revision[] | null>(null);
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const reading = useRef<AbortController | null>(null);
+  const entryOnly = useRef(false);
+  const me = session.user.id;
+  const [checking, setChecking] = useState(false);
+  const boxed = useRef("");
+  const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [round, setRound] = useState(0);
+  const [quick, setQuick] = useState(() => atOnceOn(me));
+  const [lost, setLost] = useState(() => openSave(me));
+  const [saved, setSaved] = useState<SavedAtOnce | null>(null);
+  const [unsure, setUnsure] = useState<Attempt | null>(null);
+  const fromAddress = useRef(spokenText() !== "");
+  const [spoken, setSpoken] = useState(() => spokenText() !== "" && !fit(spokenText()).cut);
+  const [tooLong, setTooLong] = useState(() => fit(spokenText()).cut);
+  const [waiting, setWaiting] = useState(false);
+  const [reader, setReader] = useState<Reader | null>(null);
+  const [answer, setAnswer] = useState<(Answer & { question: string }) | null>(null);
+  useEffect(() => { live.current = true; return () => { live.current = false; reading.current?.abort(); }; }, []);
   const timezone = timeline?.journal.timezone ?? journals?.find(j => j.id === journalId)?.timezone ?? "UTC";
   const today = timeline?.today ?? new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date());
 
@@ -98,15 +121,101 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   }, [journalId, day, csrf, fail]);
 
   const update = (ref: string, change: Partial<Item>) => setItems(list => list.map(item => item.proposal.ref === ref ? { ...item, ...change } : item));
-  async function review(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !text.trim() || !journalId) return;
-    setBusy(true); setError(""); setMessage("");
+  /** A local model can take some seconds (spec 143). The parent can stop waiting: the rules then read the same text at once. */
+  async function review(mode: "model" | "rules", asEntry = false) {
+    if (!text.trim() || !journalId || unsure || lost || (busy && !reading.current)) return;
+    // Another page could open this address too, so a text from the address is never saved without a tap (spec 148).
+    const mayGoAtOnce = quick && !fromAddress.current;
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller; entryOnly.current = asEntry;
+    setBusy(true); setWaiting(mode === "model"); setError(""); setMessage(""); setAnswer(null); setSaved(null);
     try {
-      const proposals = await draftEntries(journalId, text.trim(), language, csrf);
-      if (live.current) { setItems(proposals.map(toItem)); attempt.current = null; }
-    } catch (err) { fail(err); } finally { if (live.current) setBusy(false); }
+      if (!asEntry && isQuestion(text)) {
+        const question = text.trim(), found = await askJournal(journalId, question, csrf, controller.signal, mode);
+        if (live.current && !controller.signal.aborted) setAnswer({ ...found, question });
+        return;
+      }
+      const draft = await draftEntries(journalId, text.trim(), language, csrf, controller.signal, mode);
+      if (!live.current || controller.signal.aborted) return;
+      const { attempt: now, rest } = mayGoAtOnce ? split(draft.proposals, draft.at_once_key) : { attempt: null, rest: draft.proposals };
+      setItems(rest.map(toItem)); setReader(draft.reader); attempt.current = null;
+      if (now) await sendAtOnce(now, rest.length === 0);
+    } catch (err) { if (!controller.signal.aborted) fail(err); }
+    finally { if (live.current && reading.current === controller) { reading.current = null; setWaiting(false); setBusy(false); } }
   }
+  /** Spec 145. A refusal or a possible duplicate goes to the review; a lost answer is tried again with the same key. */
+  async function sendAtOnce(now: Attempt, all: boolean) {
+    rememberOpen(me, { journal: journalId, key: now.key });
+    const toReview = () => setItems(list => [...now.proposals.map(toItem), ...list]);
+    try {
+      const result = await confirmEntries(journalId, now.key, now.items, csrf);
+      forgetOpen(me);
+      if (!live.current) return;
+      setUnsure(null);
+      if (result.kind === "saved") { setSaved({ entries: result.entries, undone: [] }); if (all) setText(""); await refresh(); }
+      else { toReview(); setMessage("Something similar was already saved. Check before saving."); }
+    } catch (err) {
+      const refused = err instanceof CareError && err.status < 500;
+      if (refused) forgetOpen(me);
+      if (!live.current) return;
+      if (refused) { setUnsure(null); toReview(); if (err.status !== 422) fail(err); else setMessage("This was not saved at once. Check it and save."); }
+      else setUnsure(now);
+    }
+  }
+  async function tryAgain() {
+    if (!unsure || busy) return;
+    setBusy(true); setError("");
+    try { await sendAtOnce(unsure, items.length === 0); } finally { if (live.current) setBusy(false); }
+  }
+  /** After a reload the text is gone, but its key still tells whether it was saved. */
+  const lookUp = useCallback(async () => {
+    if (!lost) return;
+    setChecking(true);
+    try {
+      const done = await findSaved(lost.journal, lost.key, csrf);
+      if (typeof done === "number" && done > 0) {
+        // It may still arrive. Nothing is said about it until it no longer can.
+        if (live.current) again.current = setTimeout(() => setRound(n => n + 1), done * 1000);
+        return;
+      }
+      forgetOpen(me);
+      if (!live.current) return;
+      setLost(null);
+      if (typeof done !== "number" && !done.entries.length) setMessage("The last text was saved, and its entries were removed since.");
+      else if (typeof done !== "number") setSaved({ entries: done.entries, undone: [] });
+      else setMessage("The last text was not saved before the page closed. Say it again.");
+    } catch (err) {
+      if (!live.current) return;
+      if (err instanceof CareError && err.status === 401) fail(err); // The key is kept: it is asked again after signing in.
+      else if (err instanceof CareError && err.status < 500) { forgetOpen(me); setLost(null); fail(err); }
+    } finally { if (live.current) setChecking(false); }
+  }, [lost, csrf, me, fail]);
+  // When the journal is opened, and again once the save can no longer arrive.
+  useEffect(() => { void lookUp(); return () => clearTimeout(again.current); }, [round]);
+  async function undo(entry: Entry) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      const result = await voidEntry(entry.journal_id, entry.id, entry.revision, "Undone", csrf);
+      if (!live.current) return;
+      if (result.kind === "voided") setSaved(old => old && { ...old, undone: [...old.undone, entry.id] });
+      else { setSelected(result.current); setMessage("This entry changed in the meantime. The current version is shown."); }
+      await refresh();
+    } catch (err) { fail(err); await refresh(); } finally { if (live.current) setBusy(false); }
+  }
+  // Spec 148: what was said to the phone is read as soon as the journal is known. It never replaces what is in the box.
+  useEffect(() => onSpoken(() => {
+    const said = spokenText(); clearSpoken();
+    fromAddress.current = true;
+    const all = fit(boxed.current.trim() ? `${boxed.current.trimEnd()}\n${said}` : said);
+    // A text that was cut is never read by itself: the parent first sees that something is missing.
+    setText(all.text); setTooLong(all.cut); setSpoken(!all.cut);
+  }), []);
+  useEffect(() => { clearSpoken(); }, []);
+  useEffect(() => { boxed.current = text; }, [text]);
+  useEffect(() => { if (!text.trim()) { fromAddress.current = false; setTooLong(false); } }, [text]);
+  useEffect(() => { if (spoken && journalId && !busy && text.trim()) { setSpoken(false); void review("model"); } }); // Runs review with the current text.
   const addToReview = (proposal: Proposal) => setItems(list => [...list.filter(i => i.proposal.ref !== proposal.ref), toItem(proposal)]);
   function chooseType(item: Item, option: string) { update(item.proposal.ref, typeChoice(item, option)); }
   function setFollowup(item: Item, field: string, kind: "number" | "choice" | "text", raw: string) {
@@ -203,17 +312,28 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
   const cut = timeline ? (Object.keys(lists) as (keyof typeof lists)[]).filter(k => timeline.truncated[k]) : [];
   const sendable = items.filter(ready).length;
   return <section className="memory-panel care-panel" aria-label="Childcare journal"><h2>Childcare journal</h2>
-    {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
+    {journals.length > 1 && <label>Journal<select aria-label="Journal" value={journalId} disabled={busy} onChange={e => { setJournalId(e.target.value); setTimeline(null); setItems([]); setSelected(null); setDay(null); }}>{journals.map(j => <option key={j.id} value={j.id}>{j.id.slice(0, 8)}</option>)}</select></label>}
     <section aria-label="Latest entry" className="care-latest"><h3>Latest entry</h3>{timeline?.latest ? <ul className="memory-list"><EntryLine entry={timeline.latest} timezone={timezone} onOpen={open} /></ul> : <p>No entry yet.</p>}
       {others.length > 0 && <><h4>Last of each kind</h4><ul className="memory-list">{others.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul></>}</section>
     {journalId && <CareReminders key={`r-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} onChanged={() => void refresh()} />}
-    <form className="care-capture" aria-label="Add to the journal" onSubmit={review}>
-      <label>What happened?<textarea aria-label="What happened?" value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper" /></label>
+    <form className="care-capture" aria-label="Add to the journal" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!busy) void review("model"); }}>
+      <label>What happened, or what do you want to know?<textarea aria-label="What happened?" value={text} readOnly={waiting} onChange={e => setText(e.target.value)} rows={3} maxLength={1000} placeholder="For example: bottle 120 ml at 14:30, wet diaper. Or: when was the last nap?" /></label>
       <div className="care-capture-row"><label>Language<select aria-label="Language" value={language} onChange={e => setLanguage(e.target.value as Language)}><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
-        <button type="submit" disabled={busy || !text.trim()}>Review entries</button></div>
+        <button type="submit" disabled={busy || !text.trim()}>{waiting ? "Reading…" : isQuestion(text) ? "Ask" : "Review entries"}</button>{waiting && <button type="button" onClick={() => void review("rules", entryOnly.current)}>Don't wait</button>}</div>
+      {waiting && <p role="status" className="hint">Reading what you wrote. Nothing is saved yet.</p>}
     </form>
+    <label className="hint"><input type="checkbox" checked={quick} onChange={e => { setQuick(e.target.checked); setAtOnce(me, e.target.checked); }} />Save milk, meals, diapers, sleep and baths at once when they are clear. You can undo. This is your own choice on this phone.</label>
+    {tooLong && <p role="alert">What was said is too long: only the first {MOST_SPOKEN.toLocaleString("en")} characters are in the box. Check the end, then press Review entries, and say the rest afterwards.</p>}
+    {lost && <div role="alert"><p>The page closed before Butler answered. It is not known yet whether the last text was saved. Butler finds out within a minute.</p><button type="button" disabled={checking} onClick={() => void lookUp()}>{checking ? "Checking…" : "Check again"}</button></div>}
+    {unsure && <div role="alert"><p>The connection was lost. Butler does not know yet whether {unsure.items.length === 1 ? "this entry was" : "these entries were"} saved.</p><button type="button" disabled={busy} onClick={() => void tryAgain()}>Check and finish</button></div>}
+    {saved && <section aria-label="Saved at once" className="care-answer"><h3>Saved</h3><ul className="memory-list">{saved.entries.map(e => <li key={e.id}>{saved.undone.includes(e.id) ? <p>Undone: {title(e.type)}</p> : <><p role="status"><strong>{title(e.type)}</strong> · {occurrenceLabel(e.occurrence, timezone)}{describeValues(e.values) && ` · ${describeValues(e.values)}`}</p>
+      <button type="button" disabled={busy} onClick={() => void undo(e)}>Undo</button> <button type="button" onClick={() => void open(e)}>Change</button></>}</li>)}</ul><button type="button" onClick={() => setSaved(null)}>Close</button></section>}
+    {answer && <section aria-label="Answer" className="care-answer"><h3>{answer.question}</h3><p role="status">{answer.text}</p>
+      {answer.entries.length > 0 && <ul className="memory-list">{answer.entries.map(e => <EntryLine key={e.id} entry={e} timezone={timezone} onOpen={open} />)}</ul>}
+      {answer.used > answer.entries.length && answer.entries.length > 0 && <p className="hint">The last {answer.entries.length} of {answer.used} entries are shown.</p>}
+      <button type="button" onClick={() => { setAnswer(null); setText(""); }}>Close</button> <button type="button" disabled={busy || text.trim() !== answer.question} onClick={() => void review("model", true)}>It is an entry, not a question</button></section>}
     <CareImport key={`i-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onFailure={fail} onDone={async done => { setMessage(done); await refresh(); }} />
-    {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>
+    {items.length > 0 && <section aria-label="Review before saving" className="care-review"><h3>Review before saving</h3>{readerNote(reader) && <p className="hint">{readerNote(reader)}</p>}
       <ul className="memory-list">{items.map(item => <li key={item.proposal.ref} className={item.left ? "care-left" : undefined}>
         {item.left ? <p>Left out. <button type="button" onClick={() => update(item.proposal.ref, { left: false })}>Put back</button></p> : <>
           <p><strong>{item.type ? title(item.type) : "Needs your choice"}</strong> · {occurrenceLabel(item.occurrence, timezone)}{describeValues(item.values) && ` · ${describeValues(item.values)}`}{item.proposal.note && ` · ${item.proposal.note}`}</p>
@@ -236,6 +356,7 @@ export default function CarePanel({ session, onUnauthorized }: { session: Sessio
       <button type="button" disabled={busy || sendable === 0} onClick={() => void save()}>Save confirmed entries{sendable ? ` (${sendable})` : ""}</button>
       {items.some(i => !i.left && !ready(i)) && <p className="hint">Items that need your answer stay here; the clear ones can be saved now.</p>}
     </section>}
+    {journalId && <CareHandover key={`h-${journalId}`} journalId={journalId} csrf={csrf} timezone={timezone} onError={fail} />}
     {journalId && <CareNights key={`n-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} />}
     <CareVaccines key={`v-${journalId}`} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} timezone={timezone} onOpen={open} onError={fail} onReview={addToReview} />
     <CareFoods key={journalId} journalId={journalId} readAt={timeline?.now ?? ""} csrf={csrf} onError={fail} />
@@ -264,7 +385,7 @@ function Correction({ entry, timezone, today, busy, history, onCorrect, onVoid, 
   const shown = (
     <>
       <button type="button" onClick={onHistory}>Entry history</button><button type="button" onClick={onClose}>Close</button>
-      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values, true) || "no details"}{r.imported_paragraph !== null && ` · imported from note, line ${r.imported_paragraph}`}</li>)}</ul></section>}
+      {history && <section aria-label="Entry history"><ul>{history.map(r => <li key={r.revision}>Revision {r.revision} · {r.source.replace("typed_", "")}{r.saved_at_once && " · saved at once"} · {r.actor?.display_name ?? "A parent"} · {r.voided ? `Voided: ${r.void_reason ?? "no reason given"}` : describeValues(r.values, true) || "no details"}{r.imported_paragraph !== null && ` · imported from note, line ${r.imported_paragraph}`}</li>)}</ul></section>}
     </>
   );
   if (entry.voided) return <article aria-label="Selected entry" className="memory-detail"><h3>{title(entry.type)} · voided</h3>
