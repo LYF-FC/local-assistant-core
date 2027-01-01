@@ -4,7 +4,7 @@
     "date": "2026-12-19",
     "main_sha": "74df659841a608bf00cf13ce63b0ac4c1704e7f1",
     "merged_through_pr": 158,
-    "register_rows_sha256": "53dddd75871a6abb425249295490fab6dcc30be0209a757e02ed485aae2eae91",
+    "register_rows_sha256": "dd2bcd511c3eeb50e50d096c99a42117063bd095e89eb1df69f3ecc40ed92bd3",
     "ci_evidence": {
       "run_id": 50426012837,
       "event": "push",

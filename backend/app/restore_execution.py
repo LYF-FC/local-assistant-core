@@ -56,8 +56,11 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
-def _plan(db, request):
-    validate_target(settings.env)
+def _plan(db, request, check=None):
+    # `check` is the isolated production-class target proof of app.restore_isolated, and returns the
+    # fields that bind a review to that target; without it the development/test rule and plan are unchanged.
+    if check is None:
+        validate_target(settings.env)
     if (
         not isinstance(request, Request)
         or db.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
@@ -73,6 +76,7 @@ def _plan(db, request):
     ).fetchone()
     if request.restored_database != target[0] or target[0] != settings.postgres_db:
         raise ValueError("Explicit restored database must match actual configured target")
+    binding = {} if check is None else check(db, target[0], target[1])
     db.execute("SET LOCAL lock_timeout='2s'")
     db.execute("SET LOCAL statement_timeout='5s'")
     # EXCLUSIVE conflicts with row-locking/INSERT/UPDATE worker and API transactions.
@@ -168,6 +172,7 @@ def _plan(db, request):
         "mode": "restored_noop_execution_plan",
         "database": target[0],
         "database_oid": target[1],
+        **binding,
         "operator_id": str(request.operator_id),
         "scope": request.scope_key,
         "issued_at": issued.isoformat(),
@@ -201,9 +206,9 @@ def _audit(db, request, event, entity_type, entity_id, metadata, identifier=None
     )
 
 
-def reconcile(db, request: Request):
+def reconcile(db, request: Request, check=None):
     """Caller commits; never execute, retry, unconsume or recreate authority."""
-    plan = _plan(db, request)
+    plan = _plan(db, request, check)
     if request.decision == "preview":
         return plan
     if not hmac.compare_digest(request.reviewed_hash, plan["reviewed_hash"]):

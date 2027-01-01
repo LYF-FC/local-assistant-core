@@ -43,8 +43,11 @@ def _fresh(db, issued):
         raise ValueError("Use a current server-issued review")
 
 
-def _plan(db, request):
-    validate_target(settings.env)
+def _plan(db, request, check=None):
+    # `check` is the isolated production-class target proof of app.restore_isolated, and returns the
+    # fields that bind a review to that target; without it the development/test rule and plan are unchanged.
+    if check is None:
+        validate_target(settings.env)
     if (
         not isinstance(request, Request)
         or db.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
@@ -60,6 +63,7 @@ def _plan(db, request):
     ).fetchone()
     if request.restored_database != target[0] or target[0] != settings.postgres_db:
         raise ValueError("Explicit restored database must match actual configured target")
+    binding = {} if check is None else check(db, target[0], target[1])
     db.execute("SET LOCAL lock_timeout='2s'")
     db.execute("SET LOCAL statement_timeout='5s'")
     # Resolve uses FOR UPDATE; login/logout mutate this table. No new API lock path.
@@ -80,6 +84,7 @@ def _plan(db, request):
         "mode": "restored_session_quarantine_plan",
         "database": target[0],
         "database_oid": target[1],
+        **binding,
         "operator_id": str(request.operator_id),
         "issued_at": issued.isoformat(),
         "limit": request.limit,
@@ -108,9 +113,9 @@ def _plan(db, request):
     return result
 
 
-def reconcile(db, request: Request):
+def reconcile(db, request: Request, check=None):
     """Caller commits batch revocation/audit together; never change credentials."""
-    plan = _plan(db, request)
+    plan = _plan(db, request, check)
     if request.decision == "preview":
         return plan
     if not hmac.compare_digest(request.reviewed_hash, plan["reviewed_hash"]):
