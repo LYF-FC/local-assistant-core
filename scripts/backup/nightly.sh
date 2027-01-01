@@ -37,6 +37,7 @@ DB_USER=""
 DB_NAME=""
 OBS_DONE=""
 NAS_STAGE=""
+FINISHED=""
 STARTED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 NAME="butler-backup-$(date -u +%Y%m%dT%H%M%SZ)"
 
@@ -78,6 +79,8 @@ fail() { # code message [live] [expected]
 cleanup() {
   local status=$?
   trap - EXIT
+  # Success is only what reached the last line: an error inside the shell can end bash 3.2 (macOS) with status 0.
+  if [[ "$status" == 0 && -z "$FINISHED" ]]; then status=1; fi
   if [[ -n "$CHILD" ]]; then kill "$CHILD" 2>/dev/null || true; fi
   if [[ -n "$STAGE" && -d "$STAGE" ]]; then rm -rf "$STAGE"; fi
   if [[ -n "$NAS_STAGE" && -d "$NAS_STAGE" ]]; then rm -rf "$NAS_STAGE" 2>/dev/null || true; fi
@@ -372,10 +375,14 @@ record_observation succeeded || fail 7 "the backup is complete but the recovery_
 
 # ---- retention: only after a fully successful run, never the newest verified copy ---------------------------------
 prune_local() {
-  local names=() n verified="" i=0 removed=0
+  local names=() listing n verified="" i=0 removed=0
+  # macOS can let a scheduled job write into a folder (Documents, Desktop, Downloads) and still refuse to list it.
+  listing=$(ls -1 "$OUT") || { log "the backup folder cannot be listed (on macOS: use a folder outside Documents, Desktop and Downloads)"; return 1; }
   while IFS= read -r n; do
     if [[ -d "$OUT/$n" && ! -L "$OUT/$n" ]]; then names+=("$n"); fi
-  done < <(ls -1 "$OUT" | grep -E '^butler-backup-[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort -r || true)
+  done < <(printf '%s\n' "$listing" | grep -E '^butler-backup-[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort -r || true)
+  # This run's own backup is there. bash 3.2 also takes an empty list for an unset variable, and then ends with status 0.
+  ((${#names[@]} > 0)) || { log "the backup folder shows no backup, not even this one"; return 1; }
   for n in "${names[@]}"; do
     if folder_verified "$OUT/$n"; then verified=$n; break; fi
   done
@@ -392,3 +399,4 @@ prune_local() {
 prune_local || fail 8 "pruning old copies failed; the new backup $NAME is complete"
 
 printf '%s\n' "$OUT/$NAME"
+FINISHED=1
